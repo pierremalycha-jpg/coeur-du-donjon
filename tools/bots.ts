@@ -12,6 +12,9 @@ const bossKind = process.argv[4] ?? "boss";
 const flags = process.argv.slice(5);
 const geared = flags.includes("equipes");
 const possess = flags.includes("incarne");   // le MJ-bot pilote lui-même son boss
+const explore = flags.includes("explore");   // les héros-bots explorent et ouvrent les coffres avant d'aller au cœur
+const smartDm = flags.includes("malin");     // le MJ-bot défend le chemin du cœur
+const biomeArg = flags.find((f) => f.startsWith("lieu="))?.slice(5);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (...a: unknown[]) => console.log(`[${new Date().toISOString().slice(14, 19)}]`, ...a);
 
@@ -32,6 +35,7 @@ dm.send("role", { role: "dm" });
 heroes.forEach((h, i) => { h.send("role", { role: "hero" }); h.send("cls", { cls: CLASS_IDS[i % 4] }); });
 await sleep(300);
 dm.send("boss", { k: bossKind });
+if (biomeArg) dm.send("biome", { k: biomeArg });
 dm.send("start");
 await sleep(500);
 const s = dm.state;
@@ -39,7 +43,39 @@ log("phase", s.phase, "| cœur", s.heart.maxHp, "PV | classes", [...s.players.va
 const grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
 const heartDist = bfs(grid, [{ tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) }]);
 
-for (let i = 0; i < 60 && s.gold >= 20; i++) {
+const er = { x: s.entranceRoom[0], y: s.entranceRoom[1], w: s.entranceRoom[2], h: s.entranceRoom[3] };
+const inEntrance = (tx: number, ty: number) => tx >= er.x - 2 && ty >= er.y - 2 && tx < er.x + er.w + 2 && ty < er.y + er.h + 2;
+// chemin le plus court entrée → cœur (en tuiles)
+const pathToHeart: { tx: number; ty: number }[] = [];
+{
+  let tx = Math.floor(s.entranceX / TILE), ty = Math.floor(s.entranceY / TILE);
+  for (let n = 0; n < 2000 && heartDist[ty * grid.w + tx] > 0; n++) {
+    let best = heartDist[ty * grid.w + tx], bx = tx, by = ty;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const v = heartDist[(ty + dy) * grid.w + tx + dx]; if (v >= 0 && v < best) { best = v; bx = tx + dx; by = ty + dy; } }
+    if (bx === tx && by === ty) break;
+    tx = bx; ty = by; pathToHeart.push({ tx, ty });
+  }
+}
+const dmPlace = async (a: "trap" | "spawn", k: string, tx: number, ty: number) => { dm.send("dm", { a, k, x: (tx + 0.5) * TILE, y: (ty + 0.5) * TILE }); await sleep(25); };
+if (smartDm) {
+  // MJ-bot « malin » : gardiens solides près du cœur, pièges et monstres en relais sur le chemin
+  const P = pathToHeart.filter((t) => !inEntrance(t.tx, t.ty) && grid.tileAt(t.tx, t.ty) === 1);
+  const n = P.length;
+  const plan: [("trap" | "spawn"), string, number][] = [
+    ["spawn", "brute", 0.92], ["spawn", "archer", 0.88], ["spawn", "necro", 0.85], ["spawn", "grunt", 0.9],
+    ["trap", "flames", 0.7], ["spawn", "archer", 0.6], ["trap", "pit", 0.5], ["spawn", "grunt", 0.45],
+    ["trap", "spikes", 0.35], ["trap", "flames", 0.25], ["spawn", "grunt", 0.75], ["trap", "spikes", 0.8],
+  ];
+  for (const [a, k, f] of plan) {
+    if (!n) break;
+    const t = P[Math.min(n - 1, Math.floor(f * n))];
+    const jx = a === "spawn" ? Math.round(Math.random() * 2 - 1) : 0, jy = a === "spawn" ? Math.round(Math.random() * 2 - 1) : 0;
+    const tx = grid.isFloor(t.tx + jx, t.ty + jy) ? t.tx + jx : t.tx, ty = grid.isFloor(t.tx + jx, t.ty + jy) ? t.ty + jy : t.ty;
+    await dmPlace(a, k, tx, ty);
+  }
+  // reste de l'or : squelettes autour du cœur
+  for (let i = 0; i < 20 && s.gold >= 20; i++) { const t = P[Math.max(0, n - 1 - Math.floor(Math.random() * 12))]; if (t) await dmPlace("spawn", "grunt", t.tx, t.ty); }
+} else for (let i = 0; i < 60 && s.gold >= 20; i++) {
   const tx = Math.floor(Math.random() * s.mapW), ty = Math.floor(Math.random() * s.mapH);
   if (!grid.isFloor(tx, ty)) continue;
   const trap = Math.random() < 0.4;
@@ -47,6 +83,7 @@ for (let i = 0; i < 60 && s.gold >= 20; i++) {
   dm.send("dm", { a: trap ? "trap" : "spawn", k, x: (tx + 0.5) * TILE, y: (ty + 0.5) * TILE });
   await sleep(20);
 }
+log(`MJ-bot ${smartDm ? "malin" : "au hasard"} : or restant ${s.gold} · héros ${explore ? "explorateurs" : "directs"}`);
 await sleep(200);
 dm.send("ready");
 await sleep(200);
@@ -113,6 +150,21 @@ const dmLoop = setInterval(() => {
   if (s.cdRocks <= 0 && s.mana >= 50 && Math.random() < 0.5) { dm.send("dm", { a: "spell", k: "rocks", x: me.x, y: me.y }); return; }
   if (s.cdCurse <= 0 && s.mana >= 60) { dm.send("dm", { a: "spell", k: "curse", x: me.x + 10, y: me.y }); return; }
   if (s.cdDark <= 0 && s.mana >= 75) { dm.send("dm", { a: "spell", k: "dark", x: me.x, y: me.y }); return; }
+  if (smartDm) {
+    // on vise le héros le plus avancé et on fait surgir un monstre entre lui et le cœur
+    const lead: any = alive.reduce((b: any, p: any) => { const d = heartDist[Math.floor(p.y / TILE) * grid.w + Math.floor(p.x / TILE)]; return !b || d < b.d ? { p, d } : b; }, null);
+    const hd = lead.d;
+    for (let k = 0; k < 40; k++) {
+      const a = Math.random() * Math.PI * 2, d = GAME.spawnMinDist + 20 + Math.random() * 100;
+      const x = lead.p.x + Math.cos(a) * d, y = lead.p.y + Math.sin(a) * d;
+      if (!grid.isFloorAt(x, y)) continue;
+      const v = heartDist[Math.floor(y / TILE) * grid.w + Math.floor(x / TILE)];
+      if (v < 0 || v >= hd) continue;
+      const kinds = s.mana > 80 ? ["brute", "necro", "archer"] : ["grunt", "archer", "grunt"];
+      dm.send("dm", { a: "spawn", k: kinds[Math.floor(Math.random() * kinds.length)], x, y });
+      return;
+    }
+  }
   for (let k = 0; k < 30; k++) {
     const a = Math.random() * Math.PI * 2, d = GAME.spawnMinDist + 20 + Math.random() * 120;
     const x = me.x + Math.cos(a) * d, y = me.y + Math.sin(a) * d;
@@ -123,6 +175,24 @@ const dmLoop = setInterval(() => {
   }
 }, 1500);
 
+// Exploration : l'équipe va de coffre en coffre (le plus proche du groupe), puis au cœur
+// après exploreTime secondes de partie ou quand il n'y a plus de coffre.
+const exploreTime = 100;
+let wpId = "", wpField: Int32Array = heartDist, chestsOpened = 0;
+const exploreField = (): Int32Array => {
+  if (GAME.runTime - s.timer > exploreTime) return heartDist;
+  if (wpId && s.pickups.has(wpId)) return wpField;
+  if (wpId) chestsOpened++;
+  const alive = [...s.players.values()].filter((p: any) => p.role === "hero" && p.alive);
+  if (!alive.length) return heartDist;
+  const cx = alive.reduce((a: number, p: any) => a + p.x, 0) / alive.length, cy = alive.reduce((a: number, p: any) => a + p.y, 0) / alive.length;
+  let best: any = null, bd = Infinity;
+  s.pickups.forEach((p: any, id: string) => { if (p.kind === "potion") return; const d = Math.hypot(p.x - cx, p.y - cy); if (d < bd) { bd = d; best = { id, p }; } });
+  if (!best) { wpId = ""; return heartDist; }
+  wpId = best.id;
+  wpField = bfs(grid, [{ tx: Math.floor(best.p.x / TILE), ty: Math.floor(best.p.y / TILE) }]);
+  return wpField;
+};
 const seqs = heroes.map(() => 0);
 const skillsUsed: Record<string, number> = {};
 const t0 = Date.now();
@@ -140,11 +210,13 @@ while (s.phase === "run" && Date.now() - t0 < 260_000) {
     if (!target && dh < (ranged ? 200 : 80)) target = s.heart;
     let mx = 0, my = 0;
     const tx = Math.floor(me.x / TILE), ty = Math.floor(me.y / TILE);
-    if (dh > (ranged ? 150 : 50)) {
-      let best = heartDist[ty * grid.w + tx], bx = tx, by = ty;
+    const field = explore ? exploreField() : heartDist;
+    const goal = field === heartDist ? dh > (ranged ? 150 : 50) : true;
+    if (goal) {
+      let best = field[ty * grid.w + tx], bx = tx, by = ty;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         if ((dx && dy) && (!grid.isFloor(tx + dx, ty) || !grid.isFloor(tx, ty + dy))) continue;
-        const v = heartDist[(ty + dy) * grid.w + tx + dx];
+        const v = field[(ty + dy) * grid.w + tx + dx];
         if (v >= 0 && v < best) { best = v; bx = tx + dx; by = ty + dy; }
       }
       mx = (bx + 0.5) * TILE - me.x; my = (by + 0.5) * TILE - me.y;
@@ -180,6 +252,7 @@ log(`BOSS ${bossKind} : réveil à t=${Math.round(bossWokeAt)}s, mort à t=${bos
   + ` (${bossDiedAt < 0 ? "survit" : Math.round(bossWokeAt - bossDiedAt) + " s de combat"}) · ordres du MJ : ${orders}${geared ? " · héros équipés" : ""}`);
 log("FIN — phase", s.phase, "gagnant", s.winner, "| compétences utilisées", skillsUsed);
 log("fx reçus", fx, "| refus MJ", dmErrors);
+log(`coffres visés et ouverts par les héros-bots : ${chestsOpened}`);
 log(`lieu : ${s.biome} · coffres piégés par le MJ : ${mimicsSet} · mimiques réveillées : ${fx.mimic ?? 0}`);
 log("pièges restants", [...s.traps.values()].map((t: any) => t.kind).join(","));
 s.players.forEach((p: any) => {
