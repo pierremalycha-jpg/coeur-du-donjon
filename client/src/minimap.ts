@@ -103,6 +103,7 @@ export function installMinimap(scene: GameScene) {
   document.addEventListener("keydown", (e) => {
     if ((e.target as HTMLElement)?.tagName === "INPUT") return;
     if (!box.classList.contains("on")) return;
+    if (document.getElementById("pause")?.classList.contains("show")) return;   // menu de pause ouvert
     if (e.key === "Tab") { e.preventDefault(); e.stopPropagation(); setBig(!big); }
     else if (e.key === "Escape" && big) { e.stopPropagation(); setBig(false); }
   }, true);
