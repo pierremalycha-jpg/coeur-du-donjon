@@ -8,6 +8,7 @@ import { HERO_COLORS, MONSTERS, TILE, isBoss } from "../../shared/constants";
 import type { GameScene } from "./GameScene";
 import { PIXEL_FONT } from "./fonts";
 import { play } from "./sfx";
+import { camPan, iso, isoLift, viewCenter, worldToScreen } from "./iso";
 import "./dmwatch.css";
 
 const hex = (c: number) => "#" + c.toString(16).padStart(6, "0");
@@ -26,7 +27,7 @@ export function installDmWatch(scene: GameScene) {
   const state = () => scene.room?.state as any;
   const heroName = (id: string) => esc(state()?.players.get(id)?.name ?? "Un héros");
   const heroColor = (id: string) => { const p = state()?.players.get(id); return p ? hex(HERO_COLORS[p.color % 4]) : "#e8b65a"; };
-  const panTo = (x: number, y: number) => { if (!scene.possessed) scene.cameras.main.pan(x, y, 450, "Sine.easeInOut", true); };
+  const panTo = (x: number, y: number) => { if (!scene.possessed) camPan(scene.cameras.main, x, y, 450); };
 
   // ── Annonce au centre ────────────────────────────────────────
   let annT = 0;
@@ -148,7 +149,7 @@ export function installDmWatch(scene: GameScene) {
     const on = isDm() && !!s?.tiles && (s.phase === "prep" || s.phase === "run") && body.dataset.screen === "game";
     arrows.classList.toggle("on", on);
     if (!on) return;
-    const cam = scene.cameras.main, wv = cam.worldView, z = cam.zoom;
+    const cam = scene.cameras.main;
     const W = window.innerWidth, H = window.innerHeight;
     // on évite le panneau du Maître en bas de l'écran
     const hudEl = document.getElementById("dm-hud");
@@ -160,7 +161,7 @@ export function installDmWatch(scene: GameScene) {
     const top = rectOf("top"), mm = rectOf("minimap");
     const seen = new Set<string>();
     const place = (key: string, x: number, y: number, col: string, glyph: string, sub: string, title: string, cls: string) => {
-      const sx = (x - wv.x) * z, sy = (y - wv.y) * z;
+      const { x: sx, y: sy } = worldToScreen(cam, x, y);
       if (sx > L - 10 && sx < R + 10 && sy > T - 10 && sy < B + 10) return;   // à l'écran
       seen.add(key);
       let el = arrowEls.get(key);
@@ -183,7 +184,8 @@ export function installDmWatch(scene: GameScene) {
       el.querySelector("small")!.textContent = sub;
       el.title = title;
     };
-    const dist = (x: number, y: number) => `${Math.round(Math.hypot(x - wv.centerX, y - wv.centerY) / TILE)} m`;
+    const vc = viewCenter(cam);
+    const dist = (x: number, y: number) => `${Math.round(Math.hypot(x - vc.x, y - vc.y) / TILE)} m`;
     s.players.forEach((p: any, id: string) => {
       if (p.role !== "hero" || !p.alive) return;
       const v = scene.heroes.get(id);
@@ -211,6 +213,11 @@ export function installDmWatch(scene: GameScene) {
     t.setText(text).setColor(color).setVisible(true);
     return t;
   }
+  /** Étiquette posée au-dessus d'un cercle au sol de rayon R (en isométrique, le cercle s'aplatit en ellipse). */
+  function over(t: any, x: number, y: number, R: number, k: number) {
+    const lift = (iso.on ? R * 0.71 : R) + 6 * k;
+    return isoLift(t.setPosition(x, y - lift), y);
+  }
   function updateBeacons(now: number) {
     const s = state();
     const on = isDm() && !!s?.tiles && !!s.heart && (s.phase === "prep" || s.phase === "run") && !!scene.sys?.displayList;
@@ -225,7 +232,7 @@ export function installDmWatch(scene: GameScene) {
       const done = f.v >= 2;
       if (done) {
         gfx.lineStyle(2 * k, 0x8a8a8a, 0.6).strokeCircle(f.x, f.y, 22 * k);
-        label("lv" + id, "levier ✓", "#a0a0a0").setPosition(f.x, f.y - 26 * k).setScale(k * 0.8);
+        over(label("lv" + id, "levier ✓", "#a0a0a0"), f.x, f.y, 22 * k, k).setScale(k * 0.8);
         return;
       }
       const R = Math.max(40, 30 * k);
@@ -239,14 +246,14 @@ export function installDmWatch(scene: GameScene) {
         gfx.lineStyle(6 * k, 0xff5030, 0.95);
         gfx.beginPath(); gfx.arc(f.x, f.y, R + 6 * k, -Math.PI / 2, -Math.PI / 2 + f.v * Math.PI * 2); gfx.strokePath();
       }
-      label("lv" + id, hot ? "LEVIER ATTAQUÉ !" : "LEVIER", hot ? "#ff7a5a" : "#ffd65a").setPosition(f.x, f.y - R - 6 * k).setScale(k);
+      over(label("lv" + id, hot ? "LEVIER ATTAQUÉ !" : "LEVIER", hot ? "#ff7a5a" : "#ffd65a"), f.x, f.y, R, k).setScale(k);
     });
     const h = s.heart, R = Math.max(70, 44 * k);
     gfx.fillStyle(0xff2040, 0.07 + 0.05 * pu).fillCircle(h.x, h.y, R);
     gfx.lineStyle(3.5 * k, 0xff3048, 0.6 + 0.35 * pu).strokeCircle(h.x, h.y, R);
     gfx.lineStyle(2 * k, 0xff3048, 0.4 * (1 - pu)).strokeCircle(h.x, h.y, R + 18 * k * pu);
     const pct = h.maxHp ? Math.round((100 * h.hp) / h.maxHp) : 100;
-    label("heart", `CŒUR DU DONJON · ${pct} %`, "#ff6a7a").setPosition(h.x, h.y - R - 6 * k).setScale(k);
+    over(label("heart", `CŒUR DU DONJON · ${pct} %`, "#ff6a7a"), h.x, h.y, R, k).setScale(k);
   }
 
   // ── Branchement ──────────────────────────────────────────────
