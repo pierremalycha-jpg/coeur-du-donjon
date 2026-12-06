@@ -7,7 +7,7 @@
 //  « equipes » (serveur lancé avec CDD_TEST=1) : chaque héros reçoit d'office une arme rare,
 //  une relique et un grimoire, pour mesurer l'équilibrage d'une équipe qui a pillé le donjon.
 import { Client } from "../client/node_modules/@colyseus/sdk/build/index.mjs";
-import { BOSS_ORDERS, CLASS_IDS, GAME, INPUT_DT, INVASION, LAIR, LAIR_KINDS, TILE, isBoss, lairTier, packSize } from "../shared/constants";
+import { BOSS_ORDERS, CLASS_IDS, GAME, INPUT_DT, INVASION, LAIR, LAIR_KINDS, TILE, isBoss, lairTier, packSize, paceOf } from "../shared/constants";
 import { Grid, bfs } from "../shared/dungeon";
 
 const url = process.argv[2] ?? "http://localhost:2567";
@@ -21,6 +21,7 @@ const smartDm = flags.includes("malin");     // le MJ-bot défend le chemin du c
 const solo = flags.includes("solo");           // héros-bots du serveur
 const invasion = flags.includes("invasion");   // le MJ-bot lâche des pillards
 const lairs = !flags.includes("unite");        // le MJ-bot pose des repaires (sinon des monstres à l'unité)
+const minutesArg = Number(flags.find((f) => f.startsWith("duree="))?.slice(6)) || 0;   // durée en minutes (5, 10, 15, 20)
 const biomeArg = flags.find((f) => f.startsWith("lieu="))?.slice(5);
 const SPEED = Math.max(1, Number(process.env.CDD_SPEED) || 1);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms / SPEED));
@@ -48,6 +49,9 @@ heroes.forEach((h, i) => { h.send("role", { role: "hero" }); h.send("cls", { cls
 await sleep(300);
 dm.send("boss", { k: bossKind });
 if (biomeArg) dm.send("biome", { k: biomeArg });
+if (minutesArg) dm.send("minutes", { m: minutesArg });
+const secsArg = Number(flags.find((f) => f.startsWith("secs="))?.slice(5)) || 0;   // durée libre en secondes (serveur CDD_TEST=1), ex. secs=240 = anciennes parties
+if (secsArg) dm.send("test", { runTime: secsArg });
 dm.send("start");
 await sleep(500);
 const s = dm.state;
@@ -278,7 +282,7 @@ const leverField = (withChests: boolean): Int32Array => {
   wpField = bfs(grid, [{ tx: Math.floor(best.p.x / TILE), ty: Math.floor(best.p.y / TILE) }]);
   return wpField;
 };
-const exploreField = (): Int32Array => leverField(explore && GAME.runTime - s.timer < exploreTime);
+const exploreField = (): Int32Array => leverField(explore && s.runTime - s.timer < exploreTime * paceOf(s.runTime));
 const atLever = (me: any) => !!wpLever && Math.hypot(wpLever.x - me.x, wpLever.y - me.y) < 24;
 const seqs = heroes.map(() => 0);
 const skillsUsed: Record<string, number> = {};
@@ -289,9 +293,9 @@ let tick = 0;
 const guards = new Set<string>();
 const exitAt = (p: any) => { const v = exitDist[Math.floor(p.y / TILE) * grid.w + Math.floor(p.x / TILE)]; return v < 0 ? 1e9 : v; };
 let guardTicks = 0, runLeft = 0, gatesAt = -1;
-while (s.phase === "run" && (Date.now() - t0) * SPEED < 260_000) {
+while (s.phase === "run" && (Date.now() - t0) * SPEED < (s.runTime + 20) * 1000) {
   runLeft = s.timer;
-  if (gatesAt < 0 && openGridNow()) gatesAt = Math.round(GAME.runTime - s.timer);
+  if (gatesAt < 0 && openGridNow()) gatesAt = Math.round(s.runTime - s.timer);
   const scoutsN = [...s.monsters.values()].filter((m: any) => m.kind === "scout").length;
   {
     const team = heroes.map((r) => [r.sessionId, s.players.get(r.sessionId)] as [string, any]).filter(([, p]) => p?.alive);
@@ -369,7 +373,7 @@ log(`BOSS ${bossKind} : réveil à t=${Math.round(bossWokeAt)}s, mort à t=${bos
   + ` (${bossDiedAt < 0 ? "survit" : Math.round(bossWokeAt - bossDiedAt) + " s de combat"}) · ordres du MJ : ${orders}${geared ? " · héros équipés" : ""}`);
 log("FIN — phase", s.phase, "gagnant", s.winner, "| compétences utilisées", skillsUsed);
 const levers = [...s.features.values()].filter((f: any) => f.kind === "lever");
-console.log(`RESULTAT gagnant=${s.winner || "?"} raison=${s.endWhy || "?"} heros=${nHeroes} invasion=${s.invasion}/${s.invasionMax} meutes=${waves} coeur=${Math.round(s.heart.hp)}/${s.heart.maxHp} leviers=${levers.filter((f: any) => f.v >= 2).length}/${levers.length} reste=${tLeft}s grilles=${gatesAt}s garde=${Math.round(guardTicks * (solo ? 0.25 : INPUT_DT))}s mjniv=${s.dmLevel} pic=${peakMon} repairesDetruits=${fx.lairdown ?? 0} repaires=${lairCount()} poses=${lairSent}`);
+console.log(`RESULTAT duree=${s.runTime}s gagnant=${s.winner || "?"} raison=${s.endWhy || "?"} heros=${nHeroes} invasion=${s.invasion}/${s.invasionMax} meutes=${waves} coeur=${Math.round(s.heart.hp)}/${s.heart.maxHp} leviers=${levers.filter((f: any) => f.v >= 2).length}/${levers.length} reste=${tLeft}s grilles=${gatesAt}s garde=${Math.round(guardTicks * (solo ? 0.25 : INPUT_DT))}s mjniv=${s.dmLevel} hniv=${[...s.players.values()].filter((p: any) => p.role === "hero").map((p: any) => p.level).join(",")} pic=${peakMon} repairesDetruits=${fx.lairdown ?? 0} repaires=${lairCount()} poses=${lairSent}`);
 log("fx reçus", fx, "| refus MJ", dmErrors, errKinds);
 log(`coffres visés et ouverts par les héros-bots : ${chestsOpened}`);
 log(`lieu : ${s.biome} · coffres piégés par le MJ : ${mimicsSet} · mimiques réveillées : ${fx.mimic ?? 0}`);

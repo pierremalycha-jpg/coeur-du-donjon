@@ -1,7 +1,7 @@
 // Test de la progression du Maître (XP, niveaux, talents), de sa main (pièges déplacés, gifle) et de l'incarnation du boss.
 // Usage : lancer le serveur avec CDD_TEST=1, puis  npx tsx tools/test-maitre.ts
 import { Client } from "../client/node_modules/@colyseus/sdk/build/index.mjs";
-import { DM_PROG, DM_T, ELITE, GAME, HAND, MONSTERS, MST, TILE, dmXpForLevel, isBoss } from "../shared/constants";
+import { DM_PROG, DM_T, ELITE, GAME, HAND, MONSTERS, MST, TILE, dmXpForLevel, hourglassCut, isBoss, paceOf } from "../shared/constants";
 import { Grid, tileInRect } from "../shared/dungeon";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -115,7 +115,7 @@ dm.send("test", { spawn: { k: "brute", x: me().x + 30, y: me().y } });
 await sleep(2500);
 const lost = me().maxHp - me().hp;
 const xpGain = (s.dmLevel - lv0) * 1000 + s.dmXp - xp0;
-check(`XP du Maître quand un héros est blessé (−${Math.round(lost)} PV → +${Math.round(xpGain)} XP)`, lost > 0 && xpGain >= lost * DM_PROG.xpDmg - 1);
+check(`XP du Maître quand un héros est blessé (−${Math.round(lost)} PV → +${Math.round(xpGain)} XP)`, lost > 0 && xpGain >= (lost * DM_PROG.xpDmg) / paceOf(s.runTime) - 1);
 dm.send("test", { clear: true, heroHp: 999 }); await sleep(100);
 
 // ── Incarnation ──
@@ -156,7 +156,7 @@ check("le Maître relâche son boss", !s.possessed);
 // ── Sablier noir ──
 const t0 = s.timer;
 dm.send("test", { talent: "hourglass" }); await sleep(150);
-check(`Sablier noir : temps ${Math.round(t0)} s → ${Math.round(s.timer)} s`, t0 - s.timer > 14 && t0 - s.timer < 16);
+check(`Sablier noir : temps ${Math.round(t0)} s → ${Math.round(s.timer)} s`, Math.abs(t0 - s.timer - hourglassCut(s.runTime)) < 1.5);
 
 console.log(ok ? "\nTout est bon." : "\nCertains contrôles ont échoué.");
 await hero.leave(); await dm.leave();

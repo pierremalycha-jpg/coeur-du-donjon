@@ -153,6 +153,8 @@ export const GameState = schema({
   bossKind: t.string().default("boss"),     // boss choisi par le Maître
   biomePick: t.string().default("random"), // lieu choisi par le Maître dans le salon (« random » = au hasard)
   biome: t.string().default("crypt"),      // lieu de la partie en cours
+  minutes: t.uint8().default(10),          // durée choisie par le Maître dans le salon (5, 10, 15 ou 20 min)
+  runTime: t.uint16().default(600),        // durée (s) de la partie en cours, fixée au lancement
   // invasion : pillards évadés par la porte du donjon (côté ouest de la salle d'entrée)
   exitX: t.number().default(0),
   exitY: t.number().default(0),

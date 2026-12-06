@@ -4,7 +4,7 @@
 // Vérifie les règles (recharge, distance, coût, grilles, fin par invasion), puis mesure combien de
 // pillards d'une meute de 4 héros (9) passent selon le nombre de héros-bots qui défendent la porte.
 import { Client } from "../client/node_modules/@colyseus/sdk/build/index.mjs";
-import { INVASION, TILE, invasionMax, packSize } from "../shared/constants";
+import { INVASION, TILE, invasionMax, packSize, invasionCd } from "../shared/constants";
 import { Grid, bfs } from "../shared/dungeon";
 
 const url = process.argv[2] ?? "http://localhost:2567";
@@ -59,7 +59,7 @@ async function settle(s: any, maxS = 40) {
   dm.send("dm", { a: "wave", x: far.x, y: far.y }); await sleep(3500);
   const n = packSize(4);
   check(`meute de ${n} pillards lâchée (${scouts(s)} en jeu, alerte ${fx.wave ?? 0}, mana ${Math.round(s.mana)})`, scouts(s) === n && fx.wave === 1 && s.mana < 120 - INVASION.costPer * n + 35);
-  check(`recharge lancée (${Math.round(s.cdWave)} s)`, s.cdWave > INVASION.cd - 5);
+  check(`recharge lancée (${Math.round(s.cdWave)} s)`, s.cdWave > invasionCd(s.runTime) - 5);
   await settle(s);
   check(`meute terminée : ${fx.escape ?? 0} évadés, jauge ${s.invasion}/${s.invasionMax}, barricade ${Math.round(s.barricade * 100)} %`, s.invasion === (fx.escape ?? 0));
   dm.send("test", { gates: true, cdWave: 0, mana: 500 }); await sleep(200);
