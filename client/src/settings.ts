@@ -12,8 +12,10 @@ export interface Settings {
   glow: boolean;    // lueurs (les flammes, la lave, les cristaux et les sorts rayonnent)
   toon: boolean;    // rendu cel shading (aplats de lumière en paliers, contours encrés)
   fxAuto: boolean;  // alléger ces effets tout seul si le jeu n'est pas fluide
+  heroView: "fps" | "top";   // héros : vue à la première personne ou vue de dessus
+  mouseSens: number;         // 0.3–2.5 : sensibilité de la souris en vue à la première personne
 }
-export const DEFAULTS: Settings = { volume: 0.8, music: 0.5, sfx: 0.9, shake: 1, flash: true, hand: true, glow: true, toon: true, fxAuto: true };
+export const DEFAULTS: Settings = { volume: 0.8, music: 0.5, sfx: 0.9, shake: 1, flash: true, hand: true, glow: true, toon: true, fxAuto: true, heroView: "fps", mouseSens: 1 };
 const KEY = "cdd-settings";
 
 function load(): Settings {
@@ -26,6 +28,8 @@ function load(): Settings {
   } catch { /* réglages illisibles : valeurs par défaut */ }
   out.volume = clamp(out.volume, 0, 1); out.music = clamp(out.music, 0, 1); out.sfx = clamp(out.sfx, 0, 1);
   out.shake = clamp(out.shake, 0, 1.5);
+  out.mouseSens = clamp(out.mouseSens, 0.3, 2.5);
+  if (out.heroView !== "top") out.heroView = "fps";
   return out;
 }
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, Number.isFinite(v) ? v : a));
