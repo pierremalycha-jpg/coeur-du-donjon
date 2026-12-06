@@ -107,7 +107,7 @@ export interface ClassDef {
   desc: string;
   attack: "melee" | "arrow" | "fire";
   hp: number; hpPerLevel: number;
-  speed: number;
+  speed: number;          // px/s (réduit de 15 % le 06/12 : laisser au Maître le temps de voir venir)
   dmg: number; dmgPerLevel: number;
   atkCd: number;
   range: number;          // portée de mêlée (px)
@@ -120,28 +120,28 @@ export const CLASSES: Record<HeroClass, ClassDef> = {
   warrior: {
     name: "Guerrier", role: "Tank · mêlée",
     desc: "Robuste. Le 3e coup enchaîné est un coup final dévastateur.",
-    attack: "melee", hp: 125, hpPerLevel: 18, speed: 185, dmg: 14, dmgPerLevel: 4,
+    attack: "melee", hp: 125, hpPerLevel: 18, speed: 157, dmg: 14, dmgPerLevel: 4,
     atkCd: 0.3, range: 58, halfArc: Math.PI / 3, knock: 260,
     skill: { name: "Tourbillon", desc: "Frappe tout autour de lui et repousse", cd: 6 },
   },
   ranger: {
     name: "Archère", role: "Distance · mobile",
     desc: "Rapide et fragile. Tire des flèches à longue portée.",
-    attack: "arrow", hp: 80, hpPerLevel: 12, speed: 210, dmg: 10, dmgPerLevel: 3,
+    attack: "arrow", hp: 80, hpPerLevel: 12, speed: 179, dmg: 10, dmgPerLevel: 3,
     atkCd: 0.34, range: 0, halfArc: 0, knock: 120,
     skill: { name: "Volée", desc: "7 flèches en éventail", cd: 5 },
   },
   mage: {
     name: "Mage", role: "Zone · contrôle",
     desc: "Boules de feu qui explosent. Gèle les groupes de monstres.",
-    attack: "fire", hp: 75, hpPerLevel: 11, speed: 185, dmg: 15, dmgPerLevel: 4,
+    attack: "fire", hp: 75, hpPerLevel: 11, speed: 157, dmg: 15, dmgPerLevel: 4,
     atkCd: 0.6, range: 0, halfArc: 0, knock: 180,
     skill: { name: "Nova de givre", desc: "Gèle et ralentit les monstres proches", cd: 8 },
   },
   priest: {
     name: "Prêtre", role: "Soutien · soins",
     desc: "Masse lourde. Ses alliés proches régénèrent leurs PV.",
-    attack: "melee", hp: 100, hpPerLevel: 15, speed: 190, dmg: 12, dmgPerLevel: 3,
+    attack: "melee", hp: 100, hpPerLevel: 15, speed: 162, dmg: 12, dmgPerLevel: 3,
     atkCd: 0.4, range: 50, halfArc: Math.PI * 0.3, knock: 220,
     skill: { name: "Lumière sacrée", desc: "Soigne l'équipe proche et brûle les monstres", cd: 10 },
   },
@@ -472,6 +472,8 @@ export const ELITE = { hp: 2, dmg: 1.3, xp: 2 };
 export const POSSESS = {
   speed: 1.3,        // le boss incarné est plus vif que sous IA
   idle: 0.5,         // s sans entrée → le boss s'arrête
+  minionSpeed: 1.25, // un monstre ordinaire incarné est un peu plus vif que sous IA
+  windup: 0.8,       // … et frappe un peu plus vite
 };
 
 // ── Main du Maître : saisir un piège, gifler un monstre ─────────

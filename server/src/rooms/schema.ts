@@ -151,7 +151,8 @@ export const GameState = schema({
   bossKind: t.string().default("boss"),     // boss choisi par le Maître
   biomePick: t.string().default("random"), // lieu choisi par le Maître dans le salon (« random » = au hasard)
   biome: t.string().default("crypt"),      // lieu de la partie en cours
-  possessed: t.boolean().default(false),   // le Maître incarne son boss
+  possessed: t.boolean().default(false),   // le Maître incarne un monstre (son boss ou un autre)
+  possessId: t.string().default(""),       // id du monstre incarné
   dmKos: t.uint16().default(0),            // héros mis K.O. pendant la partie
   dmRenown: t.uint16().default(0),         // renommée gagnée par le Maître à la fin de la partie
   // progression du Maître

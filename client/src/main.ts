@@ -452,7 +452,11 @@ scene.onPossess = (on) => {
   if (on) cineTimer = window.setTimeout(() => body.classList.remove("cine"), 1500);
   possessBtn.classList.toggle("on", on);
   possessBtn.querySelector("span")!.textContent = on ? "Relâcher" : "Incarner";
-  if (on) banner("Tu incarnes ton boss !<small>E pour le relâcher</small>", 2400, "talents/possess");
+  if (on) {
+    const m = room?.state.possessId ? room.state.monsters.get(room.state.possessId) : null;
+    const boss = m && isBoss(m.kind);
+    banner(`Tu incarnes ${boss ? "ton boss" : `ton ${(MONSTERS[m?.kind as keyof typeof MONSTERS]?.name ?? "monstre").toLowerCase()}`} !<small>ZQSD pour bouger, clic pour frapper · E pour relâcher</small>`, 2400, "talents/possess");
+  }
 };
 scene.onToolChange = (tool) => [...slots, ...orderSlots].forEach((s) => s.el.classList.toggle("sel", s.t === tool));
 
@@ -522,8 +526,10 @@ function onFx(m: any) {
   if (m.t === "talent" && meRole !== "dm") toast(`Le Maître a acquis : ${m.n}.`);
   if (m.t === "talent" && m.k === "hourglass") toast("Le Sablier noir dévore 15 secondes !");
   if (m.t === "possess" && meRole !== "dm") {
-    if (m.on) banner("Le Maître incarne son boss !<small>Ses coups sont désormais guidés par une volonté humaine…</small>", 2600, "talents/possess");
-    else toast("Le Maître relâche son boss.");
+    const boss = isBoss(m.k), name = (MONSTERS[m.k as keyof typeof MONSTERS]?.name ?? "monstre").toLowerCase();
+    if (m.on && boss) banner("Le Maître incarne son boss !<small>Ses coups sont désormais guidés par une volonté humaine…</small>", 2600, "talents/possess");
+    else if (m.on) toast(`Le Maître prend le contrôle d'un ${name} !`);
+    else toast(boss ? "Le Maître relâche son boss." : `Le Maître relâche son ${name}.`);
   }
   if (m.t === "elite" && meRole === "dm") toast("Un monstre d'élite surgit !");
   if (meRole === "dm") {
@@ -787,7 +793,7 @@ function updateHud() {
       }
     }
     if (s.phase === "run") renderDmProg(s);
-    $("dm-hint").textContent = s.possessed ? "Boss incarné · E pour relâcher"
+    $("dm-hint").textContent = s.possessed ? "Monstre incarné · E pour relâcher"
       : s.dark > 0 ? `Ténèbres : ${Math.ceil(s.dark)} s` : "";
   }
   if (s.phase === "run" && $("banner").textContent?.startsWith("Le Maître du Donjon prépare")) $("banner").classList.remove("show");

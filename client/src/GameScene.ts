@@ -48,6 +48,10 @@ export function bossOf(s: any): any {
   s?.monsters?.forEach((m: any) => { if (isBoss(m.kind)) b = m; });
   return b;
 }
+/** Monstre incarné par le Maître (ou null). */
+export function possessedOf(s: any): any {
+  return s?.possessed && s.possessId ? s.monsters?.get(s.possessId) ?? null : null;
+}
 /** Nom des objets rares → icône /ui/items/<id>.png */
 export const ITEM_ICONS = ["blade", "trollheart", "boots", "potion", "flameblade", "frostfang", "thunder", "bloodblade",
   "phoenix", "aegis", "hourglass", "lantern", "library", "forge", "prison"];
@@ -224,7 +228,7 @@ export class GameScene extends Phaser.Scene {
         if (this.possessed) {
           // Incarné : les ordres partent tout de suite vers la souris ; Échap relâche le boss
           const o = ORDER_TOOLS.find((t) => t.key === key);
-          if (o) this.orderAtPointer(o);
+          if (o && isBoss(possessedOf(this.state)?.kind)) this.orderAtPointer(o);
           if (e.key === "Escape") this.togglePossess();
           return;
         }
@@ -328,8 +332,27 @@ export class GameScene extends Phaser.Scene {
   togglePossess() {
     const s = this.state;
     if (!this.room || this.role !== "dm") return;
-    if (!s.possessed && (s.phase !== "run" || !bossOf(s))) { this.onError("Le boss dort encore : tu pourras l'incarner à son réveil."); return; }
-    this.room.send("possess", { on: !s.possessed });
+    if (s.possessed) { this.room.send("possess", { on: false }); return; }
+    if (s.phase !== "run") { this.onError("Tu pourras incarner tes monstres une fois le donjon ouvert."); return; }
+    // le monstre sous la souris, sinon le boss
+    const id = this.monsterUnderPointer();
+    if (!id && !bossOf(s)) { this.onError("Survole un de tes monstres puis appuie sur E pour l'incarner."); return; }
+    this.room.send("possess", id ? { on: true, id } : { on: true });
+  }
+
+  /** Monstre le plus proche du curseur (tolérance plus large quand la vue est dézoomée). */
+  monsterUnderPointer(): string {
+    const s = this.state, cam = this.cameras.main;
+    const wp = this.input.activePointer.positionToCamera(cam) as Phaser.Math.Vector2;
+    let best = "", bd = Infinity;
+    s.monsters?.forEach((m: any, id: string) => {
+      const v = this.monsters.get(id);
+      const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
+      const r = MONSTERS[m.kind as MonsterKind]?.radius ?? 12;
+      const d = Math.hypot(wp.x - x, wp.y - y - 4);
+      if (d < r + 10 / cam.zoom + 6 && d < bd) { bd = d; best = id; }
+    });
+    return best;
   }
 
   /** Ordre au boss incarné, vers le curseur. */
@@ -353,8 +376,8 @@ export class GameScene extends Phaser.Scene {
   /** Le Maître pilote son boss : ZQSD, clic gauche pour frapper, la caméra suit. */
   updatePossess(dt: number) {
     const s = this.state, cam = this.cameras.main;
-    const b = bossOf(s);
-    const id = b ? [...s.monsters.entries()].find(([, m]: any) => m === b)?.[0] : undefined;
+    const b = possessedOf(s);
+    const id = b ? s.possessId : undefined;
     const v = id ? this.monsters.get(id) : undefined;
     if (!b || !v) return;
     const k = this.keys;
@@ -377,7 +400,7 @@ export class GameScene extends Phaser.Scene {
     // viseur : direction et portée de l'attaque de base
     const g = this.overlay;
     const def = MONSTERS[b.kind as MonsterKind];
-    const reach = b.kind === "lich" ? def.range * 0.6 : def.range + def.radius + HERO.radius;
+    const reach = b.kind === "lich" ? def.range * 0.6 : b.kind === "archer" || b.kind === "necro" ? def.range : def.range + def.radius + HERO.radius;
     g.lineStyle(2, 0xff5ad0, 0.55);
     g.beginPath(); g.arc(v.rx, v.ry, reach, aim - 0.6, aim + 0.6); g.strokePath();
     g.lineStyle(1.5, 0xff5ad0, 0.35).lineBetween(v.rx + Math.cos(aim) * 26, v.ry + Math.sin(aim) * 26, v.rx + Math.cos(aim) * reach, v.ry + Math.sin(aim) * reach);
@@ -1211,8 +1234,8 @@ export class GameScene extends Phaser.Scene {
           v.tele.beginPath(); v.tele.arc(v.rx, v.ry, r * prog, m.dir - Math.PI * 0.42, m.dir + Math.PI * 0.42); v.tele.strokePath();
         }
       }
-      if (boss && s.possessed) {
-        // boss incarné par le Maître : sceau violet pulsant sous ses pieds
+      if (s.possessed && s.possessId === id) {
+        // monstre incarné par le Maître : sceau violet pulsant sous ses pieds
         const pu = 0.5 + 0.5 * Math.sin(this.time.now / 180);
         v.tele.lineStyle(3, 0xff5ad0, 0.45 + 0.35 * pu).strokeEllipse(v.rx, v.ry + def.radius * 0.6, def.radius * 3.2, def.radius * 1.3);
         v.tele.fillStyle(0xb040ff, 0.12 + 0.1 * pu).fillEllipse(v.rx, v.ry + def.radius * 0.6, def.radius * 3.2, def.radius * 1.3);
@@ -1221,7 +1244,7 @@ export class GameScene extends Phaser.Scene {
         v.tele.lineStyle(2, 0xffd060, 0.55).strokeEllipse(v.rx, v.ry + def.radius * 0.7, def.radius * 2.6, def.radius);
       }
       if (!visible) return;
-      if (boss && s.possessed && Math.random() < dt * 14) this.ember(v.rx, v.ry - 8, 0xff5ad0, 44);
+      if (s.possessed && s.possessId === id && Math.random() < dt * 14) this.ember(v.rx, v.ry - 8, 0xff5ad0, 44);
       if (m.elite && Math.random() < dt * 5) this.ember(v.rx, v.ry - 4, 0xffd060, def.radius * 2);
       if (m.burn > 0 && Math.random() < dt * 12) this.ember(v.rx, v.ry, 0xff7020, def.radius * 1.6);
       if (m.haste > 0 && msp > 20 && Math.random() < dt * 22) this.burst(v.rx - Math.cos(m.dir) * def.radius, v.ry + def.radius * 0.7, 0x9a8a7a, 1, 50);
