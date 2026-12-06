@@ -9,13 +9,14 @@ import {
   ITEMS, RELIC, TOMES, WEAPON, BOSS_ORDERS, TALENTS, DM_PROG, DM_RANKS, RENOWN, dmRankOf, dmStartPool, type ItemKind, type TomeKind,
   BIOMES, BIOME_IDS, MIMIC, isBiome, type Biome, INVASION, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   DURATIONS, DEFAULT_MINUTES, isDuration, invasionCd,
+  CHAMP, CHAMP_INFO, champMax, type ChampKind,
 } from "../../shared/constants";
 /** Ce qu'apporte chaque rang de repaires (bannière du Maître). */
 const LAIR_PERKS = ["",
   `Fournées de 2, les rejetons chassent les héros proches, ${LAIR.max[1]} repaires`,
   `Fournées de 3, chasse plus lointaine, des élites, ${LAIR.max[2]} repaires`,
   `La marée : fournées de 4, les rejetons traquent les héros partout, ${LAIR.max[3]} repaires`];
-import { GameScene, ORDER_TOOLS, TOOLS, bossOf, heroCount, lairCount, orderCd, orderCost, spellCd, toolCost } from "./GameScene";
+import { GameScene, ORDER_TOOLS, TOOLS, bossOf, champCount, heroCount, lairCount, orderCd, orderCost, spellCd, toolCost } from "./GameScene";
 import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
 import { Hand, type HandPose } from "./hand";
@@ -471,8 +472,9 @@ const slots = TOOLS.map((t) => {
     const L = LAIR_KINDS[t.k as keyof typeof LAIR_KINDS], name = MONSTERS[t.k as keyof typeof MONSTERS].name.toLowerCase();
     el.title = `Repaire : produit un ${name} toutes les ${L.every} s (au plus ${L.cap} vivants), plus vite et en plus grand nombre quand tu montes de niveau. Les héros peuvent le détruire.`;
   }
+  if (t.a === "champ") el.title = champTitle(t.k as ChampKind);
   el.append(paletteIcon(t.a === "lair" ? `lair_${t.k}` : t.k));
-  const name = document.createElement("span"); name.textContent = t.label;
+  const name = document.createElement("span"); name.textContent = t.a === "champ" ? CHAMP_INFO[t.k as ChampKind].short : t.label;
   if (!el.title) el.title = t.label; else el.title = `${t.label} — ${el.title}`;
   const cost = document.createElement("span"); cost.className = "cost";
   const key = document.createElement("b"); key.textContent = t.key.toUpperCase();
@@ -480,16 +482,36 @@ const slots = TOOLS.map((t) => {
   el.onclick = () => scene.setTool(scene.tool === t ? null : t);
   // un petit espace entre monstres, pièges et sorts
   const prev = TOOLS[TOOLS.indexOf(t) - 1];
-  const grp = (x: typeof t) => x.a === "spell" ? "spell" : x.a === "lair" ? "lair" : x.a === "wave" ? "wave" : "trap";
+  const grp = (x: typeof t) => x.a === "spell" ? "spell" : x.a === "lair" ? "lair" : x.a === "wave" ? "wave" : x.a === "champ" ? "champ" : "trap";
   if (prev && grp(prev) !== grp(t)) el.classList.add("grp");
   palette.append(el);
-  return { t, el, cost };
+  return { t, el, cost, name };
 });
+/** Infobulle de la case Champion (selon le champion choisi). */
+function champTitle(k: ChampKind) {
+  return `Champion : ${MONSTERS[k].name} — ${CHAMP_INFO[k].desc} Un mini-boss qui garde l'endroit où tu le poses. `
+    + `B (ou un clic sur la case) : champion suivant. ${CHAMP.max[0]} à la fois au début, jusqu'à ${CHAMP.max[3]} au niveau ${LAIR.tierAt[3]} ; un toutes les ${CHAMP.cd} s une fois les portes ouvertes. Vaincu, il lâche un coffre.`;
+}
+// Champion choisi : icône, nom et infobulle suivent le choix
+const champSlot = slots.find((sl) => sl.t.a === "champ");
+let champShown = champSlot?.t.k ?? "";
+function syncChampSlot() {
+  if (!champSlot || champSlot.t.k === champShown) return;
+  champShown = champSlot.t.k;
+  const k = champShown as ChampKind;
+  champSlot.el.querySelector("canvas")?.replaceWith(paletteIcon(k));
+  champSlot.name.textContent = CHAMP_INFO[k].short;
+  champSlot.el.title = champTitle(k);
+}
 // Repaires posés / limite et rang (au-dessus des quatre repaires)
 const lairBadge = document.createElement("span");
 lairBadge.className = "lair-badge";
 lairBadge.title = "Repaires en jeu / limite. Ils montent de rang (I à IV) avec ton niveau : niveaux " + LAIR.tierAt.join(", ") + ".";
 slots.find((sl) => sl.t.a === "lair")?.el.append(lairBadge);
+// Champions en jeu / limite (petite pastille sur la case)
+const champBadge = document.createElement("span");
+champBadge.className = "champ-badge";
+champSlot?.el.append(champBadge);
 // Ordres au boss réveillé (une rangée qui n'apparaît que pendant le combat de boss)
 const orderSlots = ORDER_TOOLS.map((t) => {
   const el = document.createElement("div");
@@ -520,7 +542,7 @@ scene.onPossess = (on) => {
     banner(`Tu incarnes ${boss ? "ton boss" : `ton ${(MONSTERS[m?.kind as keyof typeof MONSTERS]?.name ?? "monstre").toLowerCase()}`} !<small>ZQSD pour bouger, clic pour frapper · E pour relâcher</small>`, 2400, "talents/possess");
   }
 };
-scene.onToolChange = (tool) => [...slots, ...orderSlots].forEach((s) => s.el.classList.toggle("sel", s.t === tool));
+scene.onToolChange = (tool) => { syncChampSlot(); [...slots, ...orderSlots].forEach((s) => s.el.classList.toggle("sel", s.t === tool)); };
 
 // ── HUD ──────────────────────────────────────────────────────
 const fmt = (sec: number) => {
@@ -902,6 +924,16 @@ function updateHud() {
         continue;
       }
       const c = toolCost(sl.t, prep, s.bossKind, s.dmTalents);
+      if (sl.t.a === "champ") {
+        // Champion : nombre en jeu / limite, recharge une fois les portes ouvertes
+        const full = champCount(s) >= champMax(s.dmLevel), cd = prep ? 0 : s.cdChamp;
+        sl.cost.textContent = cd > 0 ? `${Math.ceil(cd)} s` : `${c}`;
+        sl.el.classList.toggle("poor", res < c || full || cd > 0);
+        sl.el.style.setProperty("--cd", String(Math.min(1, cd / CHAMP.cd)));
+        const cb = `${champCount(s)}/${champMax(s.dmLevel)}`;
+        if (champBadge.textContent !== cb) champBadge.textContent = cb;
+        continue;
+      }
       sl.cost.textContent = `${c}`;
       sl.el.classList.toggle("poor", res < c || (sl.t.a === "lair" && lairCount(s) >= LAIR.max[lairTier(s.dmLevel)]));
     }

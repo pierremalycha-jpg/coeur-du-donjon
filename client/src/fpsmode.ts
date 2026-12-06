@@ -10,7 +10,7 @@
 //    chiffres de dégâts, noms des alliés.
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
-import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, type HeroClass, type MonsterKind } from "../../shared/constants";
+import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
@@ -51,7 +51,7 @@ export class FpsMode {
   /** Jauges et noms des salles spéciales à dessiner cette image (repère du monde). */
   private widgets: { x: number; y: number; z: number; name: string; prog: number; color: number; done: boolean }[] = [];
   /** Zones annoncées au sol pour un temps donné (rochers, météores). */
-  private zones: { x: number; y: number; r: number; color: number; t: number; dur: number }[] = [];
+  private zones: { x: number; y: number; r: number; color: number; t: number; dur: number; msg?: string }[] = [];
   /** Avertissement en gros au centre de l'écran (cette image). */
   private warn = "";
   /** Direction pour sortir de l'onde du cœur (angle monde), NaN sinon. */
@@ -245,9 +245,9 @@ export class FpsMode {
     if (this.flashes.length > 30) this.flashes.shift();
   }
   /** Zone qui va être frappée (rochers du Maître, météore du Phénix…). */
-  onZone(x: number, y: number, r: number, color: number, dur: number) {
+  onZone(x: number, y: number, r: number, color: number, dur: number, msg?: string) {
     if (!this.active) return;
-    this.zones.push({ x, y, r, color, t: 0, dur });
+    this.zones.push({ x, y, r, color, t: 0, dur, msg });
   }
   /** Objet trouvé dans un coffre : carte « butin » si c'est nous (ou tout près). */
   onItem(m: any) {
@@ -412,6 +412,14 @@ export class FpsMode {
         if (m.kind !== "spider" && m.kind !== "spiderling" && m.kind !== "lair") sp.flip = Math.sin(m.dir - this.yaw) < 0;
         if (m.hp > 0 && m.hp < m.maxHp && m.kind !== "lair") sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030 };
         if (isBoss(m.kind)) sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030, boss: true };
+        const champ = isChamp(m.kind);
+        if (champ) {
+          // champion : nom à sa couleur et vie toujours affichés, liseré de sa couleur
+          const info = CHAMP_INFO[m.kind as ChampKind];
+          sp.label = { name: MONSTERS[m.kind as MonsterKind].name, hp: m.hp / Math.max(1, m.maxHp), color: info.tint, foe: true };
+          sp.aura = info.tint;
+          if (m.kind === "warlord") sp.size = Math.max(sp.size ?? 0, 1.6);
+        }
         const dist = Math.hypot(m.x - cx, m.y - cy);
         const rel = wrap(Math.atan2(m.y - cy, m.x - cx) - this.yaw);
         const alive = m.hp > 0 && m.kind !== "lair";
@@ -420,7 +428,7 @@ export class FpsMode {
         // l'ogre reste nettement plus gros que les squelettes et les archers
         if (m.kind === "brute") sp.size = Math.max(sp.size ?? 0, 1.25);
         const nearR = 0.7 * TILE * Math.max(1, sp.size ?? 1);
-        if (!isBoss(m.kind) && dist < nearR) sp.alpha = (sp.alpha ?? 1) * Math.max(0.35, dist / nearR);
+        if (!isBoss(m.kind) && dist < (champ ? nearR * 0.6 : nearR)) sp.alpha = (sp.alpha ?? 1) * Math.max(0.35, dist / nearR);
         if (wind && dist < 4 * TILE) { sp.aura = 0xff3030; this.bangs.push(sp); }
         if (wind && !isBoss(m.kind) && dist < 6 * TILE && !this.windSeen.has(id)) { this.windSeen.add(id); play("windup", m, 0.9); }
         if (!wind) this.windSeen.delete(id);
@@ -461,6 +469,18 @@ export class FpsMode {
       if (sp && img.texture.key === "chest" && (img as any).tintTopLeft === 0xffe080) {
         sp.aura = 0xffd040; sp.bright = true;
         lights.push({ x: img.x, y: img.y, r: 2.5 * TILE, k: 0.5 });
+      }
+    });
+    // Caisses et tonneaux : soulevés par la main du Maître (lueur violette) ou en vol, avec leur ombre au sol
+    sc.props.forEach((v) => {
+      const sp = add(v.img, v.rx, v.ry, { z: v.z / TILE });
+      if (!sp) return;
+      sp.size = v.img.texture.key === "barrel" ? 0.5 : 0.45;
+      sp.flip = false;
+      if (v.z > 3) {
+        sp.aura = 0x9a6cff;
+        lights.push({ x: v.rx, y: v.ry, r: 2 * TILE, k: 0.45 });
+        decals.push({ x: v.rx, y: v.ry, r: 12, color: 0x000000, a: 0.45 });
       }
     });
     // Pièges et toiles : posés au sol
@@ -556,7 +576,7 @@ export class FpsMode {
       z.t += dt;
       const prog = Math.min(1, z.t / z.dur);
       decals.push({ x: z.x, y: z.y, r: z.r, color: z.color, a: 0.2 + 0.35 * prog, prog });
-      if (Math.hypot(z.x - cx, z.y - cy) < z.r + TILE * 0.5) this.warn = "Attention : ça tombe ici !";
+      if (Math.hypot(z.x - cx, z.y - cy) < z.r + TILE * 0.5) { this.warn = z.msg ?? "Attention : ça tombe ici !"; this.warnAway = Math.atan2(cy - z.y, cx - z.x); }
     }
     this.zones = this.zones.filter((z) => z.t < z.dur);
     // invasion : zone où les héros réparent la barricade
@@ -593,6 +613,14 @@ export class FpsMode {
       if (m.atk === BATK.CHARGE) decals.push({ x, y, r: 0, color: 0xff3020, a, lane: { dir: m.dir, len: BOSS.charge.speed * BOSS.charge.time, w: def.radius + HERO.radius }, prog });
       else if (m.atk === BATK.NOVA) decals.push({ x, y, r: BOSS.nova.radius + HERO.radius, color: 0xff7a20, a, prog });
       else decals.push({ x, y, r: def.range + def.radius + HERO.radius, color: 0xff2020, a, sector: { dir: m.dir, half: BOSS.slamHalfArc }, prog });
+      return;
+    }
+    if (isChamp(m.kind)) {
+      if (m.atk === BATK.QUAKE) decals.push({ x, y, r: CHAMP.quake.radius + HERO.radius, color: 0xff4020, a: a + 0.1, prog });
+      else if (m.atk === BATK.CHARGE) decals.push({ x, y, r: 0, color: 0xff3020, a, lane: { dir: m.dir, len: CHAMP.charge.speed * CHAMP.charge.time, w: def.radius + HERO.radius }, prog });
+      else if (m.atk === BATK.VOLLEY) for (let i = 0; i < CHAMP.volley.n; i++) decals.push({ x, y, r: 0, color: 0x7ff0c0, a, lane: { dir: m.dir - CHAMP.volley.spread + (2 * CHAMP.volley.spread * i) / (CHAMP.volley.n - 1), len: 220, w: 5 }, prog });
+      else if (m.atk === BATK.RAISE) decals.push({ x, y, r: 44, color: 0x70f0c0, a: 0.5, prog });
+      else decals.push({ x, y, r: def.range + def.radius + HERO.radius, color: 0xff2020, a, sector: { dir: m.dir, half: Math.PI * 0.42 }, prog });
       return;
     }
     if (m.kind === "necro") { decals.push({ x, y, r: 40, color: 0xb070ff, a: 0.5, prog }); return; }
@@ -783,7 +811,7 @@ export class FpsMode {
       const bw = L.boss ? 0 : Math.max(26, Math.min(70, 0.9 * o.scale * kx));
       if (L.hp >= 0 && bw) {
         g.fillStyle = "rgba(0,0,0,.7)"; g.fillRect(x - bw / 2 - 1, y - 5, bw + 2, 6);
-        g.fillStyle = L.name ? "#58d068" : "#d83838"; g.fillRect(x - bw / 2, y - 4, bw * L.hp, 4);
+        g.fillStyle = L.name && !L.foe ? "#58d068" : "#d83838"; g.fillRect(x - bw / 2, y - 4, bw * L.hp, 4);
       }
       if (L.name) {
         g.font = `bold 14px ${PIXEL_FONT}`;
@@ -866,6 +894,18 @@ export class FpsMode {
       g.textAlign = "center";
       g.globalAlpha = 1;
       if (L.t > 3.2) this.loot = null;
+    }
+    // gelé : bords de l'écran givrés et compte à rebours
+    const frz = this.sc.state.players.get(this.sc.me)?.frozen ?? 0;
+    if (frz > 0 && !dead) {
+      const k = Math.min(1, frz / 0.4);
+      const grad = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.25, W / 2, H / 2, Math.max(W, H) * 0.7);
+      grad.addColorStop(0, "rgba(190,232,255,0)"); grad.addColorStop(1, `rgba(200,236,255,${0.75 * k})`);
+      g.fillStyle = grad; g.fillRect(0, 0, W, H);
+      g.font = `bold 28px ${PIXEL_FONT}`;
+      const txt = `Gelé ! ${frz.toFixed(1).replace(".", ",")} s`;
+      g.lineWidth = 6; g.strokeStyle = "#0a2030"; g.strokeText(txt, W / 2, H * 0.36);
+      g.fillStyle = "#e8f8ff"; g.fillText(txt, W / 2, H * 0.36);
     }
     // réticule
     if (!dead) {

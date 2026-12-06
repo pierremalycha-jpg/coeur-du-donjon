@@ -19,6 +19,7 @@ export const Player = schema({
   kby: t.number().default(0),
   speed: t.number().default(0),
   slow: t.float32().default(0),           // s de ralentissement (toile)
+  frozen: t.float32().default(0),         // s restantes de Gel (sort du Maître) : ni déplacement ni attaque
   lastSeq: t.uint32().default(0),
   // combat / progression
   aim: t.float32().default(0),
@@ -119,6 +120,18 @@ export const Pickup = schema({
 }, "Pickup");
 export type Pickup = SchemaType<typeof Pickup>;
 
+/** Caisse ou tonneau du décor : la main du Maître peut le saisir et le lancer sur les héros. */
+export const Prop = schema({
+  kind: t.string().default("crate"),      // crate | barrel
+  x: t.number().default(0),
+  y: t.number().default(0),
+  z: t.float32().default(0),              // hauteur (px) : soulevée par la main ou en vol
+  st: t.uint8().default(0),               // 0 au sol, 1 tenue par la main, 2 en vol
+  tx: t.float32().default(0),             // en vol : point d'impact (l'ombre et l'avertissement au sol)
+  ty: t.float32().default(0),
+}, "Prop");
+export type Prop = SchemaType<typeof Prop>;
+
 export const Heart = schema({
   x: t.number().default(0),
   y: t.number().default(0),
@@ -147,6 +160,10 @@ export const GameState = schema({
   cdDark: t.float32().default(0),          // recharges des sorts du Maître
   cdCurse: t.float32().default(0),
   cdRocks: t.float32().default(0),
+  cdFreeze: t.float32().default(0),
+  cdGust: t.float32().default(0),
+  cdChamp: t.float32().default(0),         // s avant de pouvoir poser un autre champion
+  cdThrow: t.float32().default(0),         // s avant le prochain lancer de caisse
   cdOrder0: t.float32().default(0),        // recharges des ordres au boss
   cdOrder1: t.float32().default(0),
   cdOrder2: t.float32().default(0),
@@ -180,6 +197,7 @@ export const GameState = schema({
   traps: t.map(Trap),
   projectiles: t.map(Projectile),
   pickups: t.map(Pickup),
+  props: t.map(Prop),
   heart: Heart,
 }, "GameState");
 export type GameState = SchemaType<typeof GameState>;

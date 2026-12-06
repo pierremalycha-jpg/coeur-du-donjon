@@ -13,6 +13,7 @@ export interface HeroMotion {
   kbx: number; kby: number;
   speed: number;
   slow: number;   // s restantes de ralentissement (toile d'araignée)
+  frozen: number; // s restantes de Gel : le héros ne bouge plus (le recul s'applique encore)
 }
 
 /** Une entrée joueur, échantillonnée à pas fixe (INPUT_DT). */
@@ -34,17 +35,20 @@ export function copyMotion(src: HeroMotion, dst: HeroMotion) {
   dst.kbx = src.kbx; dst.kby = src.kby;
   dst.speed = src.speed;
   dst.slow = src.slow;
+  dst.frozen = src.frozen;
 }
 
 export function stepHero(m: HeroMotion, inp: HeroInput, g: Grid, dt = INPUT_DT) {
   let mx = inp.mx, my = inp.my;
+  const ice = m.frozen > 0;
+  if (ice) { mx = 0; my = 0; m.frozen = Math.max(0, m.frozen - dt); }
   const len = Math.hypot(mx, my);
   if (len > 1) { mx /= len; my /= len; }
 
   if (m.dashCd > 0) m.dashCd = Math.max(0, m.dashCd - dt);
 
   // Déclenchement de l'esquive : direction du mouvement, sinon direction visée
-  if (inp.d && m.dashCd <= 0 && m.dashT <= 0) {
+  if (inp.d && !ice && m.dashCd <= 0 && m.dashT <= 0) {
     let ddx = mx, ddy = my;
     if (len < 0.1) { ddx = Math.cos(inp.r); ddy = Math.sin(inp.r); }
     const l = Math.hypot(ddx, ddy) || 1;

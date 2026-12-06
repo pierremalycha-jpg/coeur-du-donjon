@@ -4,11 +4,12 @@ import { BIOMES, classOf, isBiome, type Biome } from "../../shared/constants";
 
 export type HeroStats = {
   id: string; name: string; cls: string; lvl: number; bot: boolean;
-  kills: number; dmg: number; heart: number; downs: number; heal: number; lairs: number; levers: number; chests: number;
+  kills: number; dmg: number; heart: number; downs: number; heal: number; lairs: number; levers: number; chests: number; champs?: number;
 };
 export type DmStats = {
   name: string; lvl: number; kos: number; dmg: number; born: number; lairs: number; traps: number;
   gold: number; mana: number; lost: number; escaped: number; escapedMax: number;
+  champs?: number; frozen?: number; thrown?: number; crateHits?: number;
 };
 export type EndStats = {
   time: number; biome: string; winner: string; why: string; heart: number;
@@ -25,6 +26,7 @@ const TITLES: { k: keyof HeroStats; name: string; what: (n: number) => string; m
   { k: "heart", name: "Briseur de cœur", what: (n) => `${fmt(n)} dégâts au cœur`, min: 1 },
   { k: "kills", name: "Boucher", what: (n) => plural(n, "monstre") + " vaincu" + (n > 1 ? "s" : ""), min: 5 },
   { k: "heal", name: "Ange gardien", what: (n) => `${fmt(n)} PV soignés`, min: 30 },
+  { k: "champs", name: "Tueur de champions", what: (n) => plural(n, "champion") + " abattu" + (n > 1 ? "s" : ""), min: 1 },
   { k: "lairs", name: "Démolisseur", what: (n) => plural(n, "repaire") + " détruit" + (n > 1 ? "s" : ""), min: 1 },
   { k: "levers", name: "Mécanicien", what: (n) => plural(n, "levier") + " actionné" + (n > 1 ? "s" : ""), min: 1 },
   { k: "chests", name: "Pilleur", what: (n) => plural(n, "coffre") + " ouvert" + (n > 1 ? "s" : ""), min: 1 },
@@ -106,6 +108,9 @@ export function renderEndStats(box: HTMLElement, st: EndStats | null, meId: stri
       [d.lairs, d.lairs > 1 ? "repaires posés" : "repaire posé"],
       [d.traps, d.traps > 1 ? "pièges posés" : "piège posé"],
     ];
+    if (d.champs) facts.push([d.champs, d.champs > 1 ? "champions posés" : "champion posé"]);
+    if (d.frozen) facts.push([d.frozen, d.frozen > 1 ? "héros gelés" : "héros gelé"]);
+    if (d.thrown) facts.push([`${d.crateHits ?? 0}/${d.thrown}`, "caisses au but"]);
     if (d.escaped) facts.push([`${d.escaped}/${d.escapedMax}`, d.escaped > 1 ? "pillards évadés" : "pillard évadé"]);
     facts.push([fmt(d.dmg), "dégâts aux héros"]);
     html += `<div class="es-dm"><div class="es-dm-head"><span class="es-name">${esc(d.name)}</span><small>Maître du donjon · niv. ${d.lvl}</small></div>`

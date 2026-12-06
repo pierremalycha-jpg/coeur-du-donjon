@@ -6,7 +6,7 @@
 //  Maître : tout le donjon, les héros en temps réel, ses monstres et
 //    pièges ; un clic sur la carte y envoie la caméra.
 // ─────────────────────────────────────────────────────────────
-import { HERO_COLORS, TILE, isBoss } from "../../shared/constants";
+import { HERO_COLORS, TILE, isBoss, isChamp, CHAMP_INFO, type ChampKind } from "../../shared/constants";
 import { FLOOR, GATE, LAVA, WALL, WATER } from "../../shared/dungeon";
 import { LAIR_TINT, type GameScene } from "./GameScene";
 import "./minimap.css";
@@ -200,6 +200,7 @@ export function installMinimap(scene: GameScene) {
       if (m.kind === "scout") { dot(m.x, m.y, 3.5, `rgba(255, 120, 60, ${0.6 + 0.4 * blink})`, "#000"); return; }
       if (role === "hero" && !scene.heroCanSee(m.x, m.y)) return;
       if (isBoss(m.kind)) dot(m.x, m.y, 7, "#c03cff", "#000");
+      else if (isChamp(m.kind)) dot(m.x, m.y, 5, "#" + CHAMP_INFO[m.kind as ChampKind].tint.toString(16).padStart(6, "0"), "#000");
       else dot(m.x, m.y, 2.5, role === "dm" ? "#a35cff" : "#ff5a5a", "rgba(0,0,0,.6)");
     });
     // héros : points de couleur, halo qui pulse pour le Maître

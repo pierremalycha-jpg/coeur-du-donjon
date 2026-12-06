@@ -21,7 +21,8 @@
     "test:solo": "tsx tools/test-solo.ts",
     "test:invasion": "tsx tools/test-invasion.ts",
     "test:repaires": "tsx tools/test-repaires.ts",
-    "test:stats": "tsx tools/test-stats.ts"
+    "test:stats": "tsx tools/test-stats.ts",
+    "test:champions": "tsx tools/test-champions.ts"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",

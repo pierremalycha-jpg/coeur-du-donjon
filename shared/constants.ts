@@ -176,7 +176,8 @@ export const HERO_PROJ = {
   fire: { speed: 380, radius: 8, life: 1.1, splash: 42 },
 };
 
-export type MonsterKind = "grunt" | "archer" | "brute" | "necro" | "boss" | "lich" | "spider" | "spiderling" | "mimic" | "scout" | "lair";
+export type MonsterKind = "grunt" | "archer" | "brute" | "necro" | "boss" | "lich" | "spider" | "spiderling" | "mimic" | "scout" | "lair"
+  | "warlord" | "bonelord" | "blackknight";
 export interface MonsterDef {
   name: string; hp: number; speed: number; radius: number; dmg: number;
   range: number; windup: number; recover: number; xp: number;
@@ -201,6 +202,10 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
   scout: { name: "Pillard", hp: 80, speed: 132, radius: 10, dmg: 0, range: 0, windup: 1, recover: 1, xp: 12, cost: 0, prepCost: 0, knock: 0, aggro: 0 },
   // Repaire : posé par le Maître, immobile, il produit des monstres d'une espèce (voir LAIR). Les héros peuvent le détruire.
   lair: { name: "Repaire", hp: 500, speed: 0, radius: 20, dmg: 0, range: 0, windup: 1, recover: 1, xp: 90, cost: 0, prepCost: 0, knock: 0, aggro: 0 },
+  // Champions : mini-boss posés par le Maître dans le donjon (voir CHAMP)
+  warlord: { name: "Seigneur ogre", hp: 560, speed: 74, radius: 19, dmg: 30, range: 46, windup: 0.8, recover: 0.9, xp: 200, cost: 0, prepCost: 0, knock: 560, aggro: 8 * TILE },
+  bonelord: { name: "Roi des os", hp: 380, speed: 80, radius: 14, dmg: 13, range: 7 * TILE, windup: 0.8, recover: 0.7, xp: 200, cost: 0, prepCost: 0, knock: 150, aggro: 9 * TILE },
+  blackknight: { name: "Chevalier noir", hp: 460, speed: 112, radius: 14, dmg: 22, range: 34, windup: 0.5, recover: 0.6, xp: 200, cost: 0, prepCost: 0, knock: 360, aggro: 9 * TILE },
   necro: { name: "Nécromancien", hp: 60, speed: 82, radius: 12, dmg: 0, range: 7 * TILE, windup: 1.1, recover: 0.8, xp: 60, cost: 50, prepCost: 60, knock: 0, aggro: 10 * TILE },
 };
 
@@ -238,7 +243,7 @@ export const BOSS_ORDERS: Record<"boss" | "lich" | "spider", { name: string; des
 export const BOSS_ORDER_RANGE = 10 * TILE;
 
 /** Attaques du Gardien (champ Monster.atk pendant l'incantation). */
-export const BATK = { SLAM: 0, CHARGE: 1, NOVA: 2, VOLLEY: 3, BLINK: 4, LEAP: 5, WEB: 6 } as const;
+export const BATK = { SLAM: 0, CHARGE: 1, NOVA: 2, VOLLEY: 3, BLINK: 4, LEAP: 5, WEB: 6, QUAKE: 7, RAISE: 8 } as const;
 
 /** Les boss que le Maître peut choisir (un seul se réveille par partie). */
 export const BOSS_KINDS = ["boss", "lich", "spider"] as const;
@@ -415,8 +420,8 @@ export const auraRadius = (p: Perks) => SKILLS.auraRadius * (1 + 0.4 * perkCount
 export const splashRadius = (p: Perks) => HERO_PROJ.fire.splash * (1 + 0.4 * perkCount(p, "inferno"));
 
 // ── Sorts du Maître du Donjon (phase d'exploration uniquement) ─
-export type SpellKind = "dark" | "curse" | "rocks";
-export const SPELL_IDS: SpellKind[] = ["dark", "curse", "rocks"];
+export type SpellKind = "dark" | "curse" | "rocks" | "freeze" | "gust";
+export const SPELL_IDS: SpellKind[] = ["dark", "curse", "rocks", "freeze", "gust"];
 export const SPELLS = {
   dark: {
     name: "Ténèbres", cost: 45, cd: 35, dur: 9,
@@ -431,6 +436,17 @@ export const SPELLS = {
   rocks: {
     name: "Éboulement", cost: 25, cd: 8, delay: 1.2, radius: 70, dmg: 32, knock: 380,
     desc: "Des rochers tombent après un court avertissement (esquivables)",
+  },
+  // Gel : un cercle de givre se forme (annoncé), les héros restés dedans sont figés un court instant.
+  // Contre-jeu : sortir du cercle ou l'esquiver ; un héros dégelé est immunisé quelques secondes.
+  freeze: {
+    name: "Gel", cost: 40, cd: 30, delay: 0.9, radius: 64, dur: 1.6, immune: 6,
+    desc: "Un cercle de givre se forme puis fige les héros restés dedans 1,6 s (annoncé, esquivable)",
+  },
+  // Bourrasque : souffle qui repousse les héros loin du point visé (vers un piège, la lave, un repaire…)
+  gust: {
+    name: "Bourrasque", cost: 25, cd: 14, delay: 0.7, radius: 110, dmg: 6, knock: 900,
+    desc: "Un souffle repousse les héros loin du point visé : vers un piège, la lave ou tes monstres",
   },
 } as const;
 
@@ -632,3 +648,47 @@ export const RENOWN = { base: 20, perLevel: 12, perKo: 6, win: 40 };
 /** Renommée gagnée par le Maître à la fin d'une partie. */
 export const renownFor = (level: number, kos: number, won: boolean) =>
   RENOWN.base + RENOWN.perLevel * (level - 1) + RENOWN.perKo * Math.min(kos, 20) + (won ? RENOWN.win : 0);
+
+// ── Champions : mini-boss que le Maître pose dans le donjon ─────
+// Ils gardent l'endroit où on les pose (aux leviers, sur le chemin du cœur…) et se battent comme de petits boss,
+// avec une attaque spéciale toujours annoncée au sol. Vaincu, un champion lâche un coffre.
+export type ChampKind = "warlord" | "bonelord" | "blackknight";
+export const CHAMP_IDS: ChampKind[] = ["warlord", "bonelord", "blackknight"];
+export const isChamp = (k: unknown): k is ChampKind => typeof k === "string" && (CHAMP_IDS as string[]).includes(k);
+export const CHAMP_INFO: Record<ChampKind, { short: string; desc: string; base: MonsterKind; scale: number; tint: number }> = {
+  warlord: { short: "Ogre", desc: "Massue lourde et Séisme : un cercle rouge autour de lui, sortez-en.", base: "brute", scale: 1.3, tint: 0xff7050 },
+  bonelord: { short: "Roi des os", desc: "Tire des éventails d'âmes à distance et relève des squelettes.", base: "necro", scale: 1.45, tint: 0x70f0c0 },
+  blackknight: { short: "Chevalier", desc: "Rapide, il charge en ligne droite : écartez-vous du couloir rouge.", base: "grunt", scale: 1.55, tint: 0xb090ff },
+};
+export const CHAMP = {
+  cost: 80, prepCost: 140,
+  max: [1, 2, 2, 3],          // champions en même temps, selon le rang du Maître (niveaux 1 / 4 / 7 / 10)
+  cd: 35,                     // s entre deux champions posés une fois les portes ouvertes
+  hpPerExtraHero: 0.6,        // PV +60 % par héros supplémentaire
+  hpPerDmLevel: 0.07,         // … et +7 % par niveau du Maître au moment de la pose
+  dmg: 1,                     // × dégâts (les talents du Maître s'appliquent aussi)
+  forget: 12 * TILE,          // au-delà, il cesse la poursuite et garde l'endroit où il se trouve
+  chestRare: 0.6,             // vaincu : coffre (objet rare 60 %)
+  quake: { cd: 7, windup: 1.1, radius: 96, dmg: 30, knock: 640 },
+  volley: { cd: 2.6, n: 3, spread: 0.32, speed: 240, life: 2.2 },
+  raise: { cd: 12, n: 2, max: 4 },
+  charge: { cd: 5, windup: 0.8, speed: 470, time: 0.5, dmg: 26, knock: 600, minDist: 2.5 * TILE, maxDist: 8 * TILE },
+  keepAway: 3.5 * TILE,       // le Roi des os garde ses distances
+};
+/** Champions en même temps au plus pour ce niveau du Maître. */
+export const champMax = (dmLevel: number) => CHAMP.max[lairTier(dmLevel)];
+
+// ── Caisses et tonneaux : la main du Maître les saisit et les lance ─────
+export const CRATE = {
+  perRoom: [1, 3],            // caisses par salle ordinaire (au hasard dans cet intervalle)
+  barrelChance: 0.3,          // part de tonneaux de poudre (explosion plus large, qui brûle)
+  cost: 8,                    // mana par lancer
+  cd: 1.2,                    // s entre deux lancers
+  range: 9 * TILE,            // distance maximale du lancer depuis la caisse
+  speed: 380,                 // px/s en vol (le temps de vol = l'avertissement au sol)
+  minFlight: 0.55,            // s de vol au minimum
+  hold: 8,                    // s : une caisse soulevée et pas lancée retombe toute seule
+  crate: { radius: 42, dmg: 22, knock: 460 },
+  barrel: { radius: 64, dmg: 30, knock: 560 },
+  liftZ: 26,                  // px de hauteur quand la main la tient (les héros la voient flotter)
+};
