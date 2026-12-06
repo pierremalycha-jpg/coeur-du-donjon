@@ -114,6 +114,10 @@
       <div class="bar heart"><div id="heart-fill"></div><span id="heart-txt">Cœur</span></div>
       <div class="bar boss" id="boss-bar"><div id="boss-fill"></div><span id="boss-txt">Boss</span></div>
       <div id="objective"></div>
+      <div id="invasion" title="Pillards évadés par la sortie du donjon : jauge pleine, le monde extérieur est envahi et le Maître gagne">
+        <div class="bar inv"><div id="inv-fill"></div><span id="inv-txt"></span></div>
+        <small id="inv-next"></small>
+      </div>
     </div>
     <ul id="team"></ul>
     <div id="banner"></div>
@@ -216,11 +220,12 @@
         <button id="tab-dm" class="tab" role="tab">Maître du Donjon</button>
       </div>
       <div class="howto-page" id="howto-hero">
-        <p class="goal">Détruisez le <b>Cœur du donjon</b> avant la fin du temps.</p>
+        <p class="goal">Détruisez le <b>Cœur du donjon</b> avant la fin du temps, sans laisser les monstres <b>envahir le monde extérieur</b>.</p>
         <ol class="steps">
           <li><b>Explorez</b> le dédale et battez les monstres pour monter de niveau.</li>
           <li>Actionnez les <b>3 leviers</b> (lueurs dorées) : ils ouvrent la chambre du cœur.</li>
           <li><b>Brisez le cœur</b>. S'il se réveille, abattez d'abord son boss.</li>
+          <li><b>Gardez la sortie</b> : le Maître lâche des meutes de <b>pillards</b> qui foncent vers la porte du donjon (points orange sur la carte). Trop d'évadés et vous perdez. Un héros seul ne les arrête pas tous : envoyez-en deux. La barricade les ralentit ; restez à côté pour la réparer. Plus d'invasion une fois la chambre du cœur ouverte.</li>
         </ol>
         <dl class="keys">
           <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Se déplacer</dd>
@@ -233,16 +238,18 @@
         </dl>
       </div>
       <div class="howto-page" id="howto-dm" hidden>
-        <p class="goal">Protège le <b>Cœur</b> jusqu'à la fin du temps.</p>
+        <p class="goal">Protège le <b>Cœur</b> jusqu'à la fin du temps, ou <b>envahis le monde extérieur</b>.</p>
         <ol class="steps">
           <li><b>Préparation</b> : pose monstres et pièges avec ton or, puis ouvre le donjon.</li>
           <li><b>En partie</b>, dépense ta mana : monstres hors de vue des héros, et sorts.</li>
+          <li><b>Invasion</b> (<kbd>V</kbd>) : lâche une meute de pillards loin de la sortie. Ils courent vers la porte sans se battre ; si la jauge se remplit, tu gagnes. Une meute toutes les 30 s, jusqu'à ce que les héros ouvrent la chambre du cœur.</li>
           <li>Survole un de tes monstres et appuie sur <b>E</b> pour l'incarner (ZQSD, clic pour frapper). Quand ton <b>boss</b> se réveille, donne-lui des ordres ou incarne-le aussi.</li>
         </ol>
         <dl class="keys">
           <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Monstres</dd>
           <dt><kbd>5</kbd>–<kbd>7</kbd> <kbd>C</kbd></dt><dd>Pièges · C : mimique</dd>
           <dt><kbd>8</kbd><kbd>9</kbd><kbd>0</kbd></dt><dd>Sorts</dd>
+          <dt><kbd>V</kbd></dt><dd>Meute de pillards (invasion)</dd>
           <dt><kbd>Clic gauche</kbd></dt><dd>Poser · main vide : déplacer un piège, gifler un monstre</dd>
           <dt><kbd>Clic droit</kbd></dt><dd>Annuler</dd>
           <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> <kbd>Molette</kbd></dt><dd>Caméra et zoom</dd>

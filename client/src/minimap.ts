@@ -95,8 +95,8 @@ export function installMinimap(scene: GameScene) {
     box.classList.toggle("big", on);
     body.classList.toggle("mm-big", on);
     legend.innerHTML = !on ? "" : role === "dm"
-      ? `<span><i class="lg hero"></i>Héros</span><span><i class="lg mon"></i>Monstres</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg mimic"></i>Mimiques</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span class="hint">Clic : y aller · Tab : fermer</span>`
-      : `<span><i class="lg me"></i>Toi</span><span><i class="lg hero"></i>Équipe</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span class="hint">Tab : fermer</span>`;
+      ? `<span><i class="lg hero"></i>Héros</span><span><i class="lg mon"></i>Monstres</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg mimic"></i>Mimiques</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg scout"></i>Pillards</span><span class="hint">Clic : y aller · Tab : fermer</span>`
+      : `<span><i class="lg me"></i>Toi</span><span><i class="lg hero"></i>Équipe</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg scout"></i>Pillards</span><span><i class="lg exit"></i>Sortie</span><span class="hint">Tab : fermer</span>`;
   }
 
   // Tab : agrandir / réduire ; Échap ferme la grande carte avant le menu de pause
@@ -149,8 +149,15 @@ export function installMinimap(scene: GameScene) {
       ctx.fillStyle = stroke; ctx.fillRect(P(x) - r - 1.5, P(y) - r - 1.5, 2 * r + 3, 2 * r + 3);
       ctx.fillStyle = fill; ctx.fillRect(P(x) - r, P(y) - r, 2 * r, 2 * r);
     };
-    // entrée
+    // entrée, et porte du donjon (rouge et clignotante quand des pillards y courent)
     square(s.entranceX, s.entranceY, 4, "#5fd07a");
+    let raid = false;
+    s.monsters.forEach((m: any) => { if (m.kind === "scout") raid = true; });
+    if (s.exitX > 0) {
+      const x = P(s.exitX), y = P(s.exitY), r = 6 * K;
+      ctx.fillStyle = "#000"; ctx.fillRect(x - r - 1.5, y - r * 1.4 - 1.5, r + 3, r * 2.8 + 3);
+      ctx.fillStyle = raid ? `rgba(255, 96, 64, ${0.55 + 0.45 * blink})` : "#fff0c0"; ctx.fillRect(x - r, y - r * 1.4, r, r * 2.8);
+    }
     // pièges (Maître seulement : les héros ne les voient pas venir)
     if (role === "dm") s.traps.forEach((t: any) => square(t.x, t.y, 3, "#ff8a3a"));
     // coffres : toujours visibles (c'est l'appât de l'exploration) ; potions une fois vues
@@ -178,6 +185,8 @@ export function installMinimap(scene: GameScene) {
     }
     // monstres (Maître), ou ceux que l'équipe voit en ce moment (héros)
     s.monsters.forEach((m: any) => {
+      // les pillards sont repérés partout : les héros doivent pouvoir les intercepter
+      if (m.kind === "scout") { dot(m.x, m.y, 3.5, `rgba(255, 120, 60, ${0.6 + 0.4 * blink})`, "#000"); return; }
       if (role === "hero" && !scene.heroCanSee(m.x, m.y)) return;
       if (isBoss(m.kind)) dot(m.x, m.y, 7, "#c03cff", "#000");
       else dot(m.x, m.y, 2.5, role === "dm" ? "#a35cff" : "#ff5a5a", "rgba(0,0,0,.6)");

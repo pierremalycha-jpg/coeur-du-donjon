@@ -944,6 +944,27 @@ MON.lich = [
 MON.spider = [spiderGrid(0), spiderGrid(1)];
 MON.spiderling = [spiderGrid(0, true), spiderGrid(1, true)];
 
+// Pillard : petit gobelin voûté qui file vers la sortie, un sac de butin sur le dos
+const SCOUT_TOP = [
+  "................",
+  "................",
+  "......nnnn......",
+  "..n..nNNNNn..n..",
+  "..nNnNxNNxNnNn..",
+  "...nNNNNNNNNn...",
+  "....nNkkkkNn....",
+  ".yyy.nNNNNn.....",
+  "yYYYybbBBbbn....",
+  "yYYYYbBBBBbNn...",
+  "yYYYybbBBbb.Nn..",
+  ".yyy.bbbbbb..n..",
+];
+MON.scout = [
+  [...SCOUT_TOP, ".....nn..nn.....", "....nn....nn....", "....kk....kk....", "................"],
+  [...SCOUT_TOP, "......nnnn......", "......nn.n......", ".....kk..kk.....", "................"],
+];
+
+
 Object.assign(ITEMS, {
   soul: [
     "....JHH...",

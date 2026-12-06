@@ -8,8 +8,9 @@ import {
   ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
   holyRadius, meleeReach, novaRadius, whirlRadius, SPELLS, spawnMinDistNow, FLAMES, type MonsterKind, type SpellKind, type TrapKind,
   ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, isBiome, type Biome, type TomeKind,
+  INVASION, packSize,
 } from "../../shared/constants";
-import { FLOOR, GATE, Grid, LAVA, WATER, flameDir, tileInRect, type Rect } from "../../shared/dungeon";
+import { FLOOR, GATE, Grid, LAVA, WATER, bfs, flameDir, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
 import { HERO_FRAMES, MON_FRAMES, heroTexKey, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
 import type { HeroDir } from "./pixelart";
@@ -21,7 +22,7 @@ import type { FloorStyle } from "./pixelart";
 import { onSettings, settings } from "./settings";
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
-export interface Tool { a: "spawn" | "trap" | "spell" | "order" | "move" | "mimic"; k: string; label: string; key: string; id?: string }
+export interface Tool { a: "spawn" | "trap" | "spell" | "order" | "move" | "mimic" | "wave"; k: string; label: string; key: string; id?: string }
 export const TOOLS: Tool[] = [
   { a: "spawn", k: "grunt", label: MONSTERS.grunt.name, key: "1" },
   { a: "spawn", k: "archer", label: MONSTERS.archer.name, key: "2" },
@@ -34,7 +35,10 @@ export const TOOLS: Tool[] = [
   { a: "spell", k: "curse", label: SPELLS.curse.name, key: "9" },
   { a: "spell", k: "rocks", label: SPELLS.rocks.name, key: "0" },
   { a: "mimic", k: "mimic", label: "Mimique", key: "c" },
+  { a: "wave", k: "scout", label: "Meute de pillards", key: "v" },
 ];
+/** Héros dans la partie (la taille d'une meute de pillards en dépend). */
+export const heroCount = (s: any) => { let n = 0; s?.players?.forEach((p: any) => { if (p.role === "hero") n++; }); return Math.max(1, n); };
 /** Ordres au boss réveillé (le nom dépend du boss choisi). */
 export const ORDER_TOOLS: Tool[] = [
   { a: "order", k: "0", label: "Ordre 1", key: "r" },
@@ -61,8 +65,9 @@ const isTeam = (p: any) => p.role === "hero" || p.role === "ally";
 export function spellCd(s: any, k: string): number {
   return k === "dark" ? s.cdDark : k === "curse" ? s.cdCurse : s.cdRocks;
 }
-export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any) {
+export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any, nHeroes = 4) {
   if (t.a === "spell") return SPELLS[t.k as SpellKind].cost;
+  if (t.a === "wave") return Math.round(INVASION.costPer * packSize(nHeroes) * DM_T.cost(tal));
   if (t.a === "move") return prep ? 0 : HAND.moveCost;
   if (t.a === "mimic") return Math.round((prep ? MIMIC.prepCost : MIMIC.cost) * DM_T.cost(tal));
   if (t.a === "order") return Math.round(BOSS_ORDERS[(isBoss(bossKind) ? bossKind : "boss")][Number(t.k)].cost * DM_T.orderCost(tal));
@@ -115,6 +120,10 @@ export class GameScene extends Phaser.Scene {
   grid: Grid | null = null;
   mapKey = "";
   entrance: Rect | null = null;
+  exitDist: Int32Array | null = null;     // distance (en tuiles) jusqu'à la porte du donjon
+  exitG?: Phaser.GameObjects.Graphics;     // porte et barricade
+  exitGlow?: Phaser.GameObjects.Image;
+  exitLabel?: Phaser.GameObjects.Text;
 
   mapImg?: Phaser.GameObjects.Image;
   fog?: Phaser.GameObjects.RenderTexture;
@@ -413,6 +422,15 @@ export class GameScene extends Phaser.Scene {
     this.grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
     const er = s.entranceRoom;
     this.entrance = er && er.length === 4 ? { x: er[0], y: er[1], w: er[2], h: er[3] } : null;
+    this.exitDist = s.exitX > 0 ? bfs(this.grid, [{ tx: Math.floor(s.exitX / TILE), ty: Math.floor(s.exitY / TILE) }]) : null;
+    if (s.exitX > 0) {
+      // Porte du donjon : la lumière du dehors filtre par le mur ouest de la salle d'entrée
+      this.exitGlow = this.add.image(s.exitX - TILE * 0.6, s.exitY, "glow_w").setDepth(1).setBlendMode(Phaser.BlendModes.ADD).setTint(0xfff0c0).setScale(2.4).setAlpha(0.55);
+      this.exitG = this.add.graphics().setDepth(12);
+      this.exitLabel = this.add.text(s.exitX - 4, s.exitY - 46, "Sortie du donjon", {
+        fontFamily: PIXEL_FONT, fontSize: "11px", color: "#ffe8b0", stroke: "#000", strokeThickness: 3, resolution: 2,
+      }).setOrigin(0.5).setDepth(61);
+    }
     const special: { style: FloorStyle; rect: Rect }[] = [];
     s.features?.forEach((f: any) => { if (f.kind !== "lever") special.push({ style: f.kind as FloorStyle, rect: { x: f.rx, y: f.ry, w: f.rw, h: f.rh } }); });
     this.biome = isBiome(s.biome) ? s.biome : "crypt";
@@ -669,6 +687,8 @@ export class GameScene extends Phaser.Scene {
     this.fogRim?.destroy(); this.fogRim = undefined;
     this.heartImg?.destroy(); this.heartImg = undefined;
     this.heartGlow?.destroy(); this.heartGlow = undefined;
+    this.exitG?.destroy(); this.exitG = undefined; this.exitGlow?.destroy(); this.exitGlow = undefined;
+    this.exitLabel?.destroy(); this.exitLabel = undefined; this.exitDist = null;
     this.gateImgs.forEach((g) => g.destroy()); this.gateImgs.clear(); this.lastTiles = "";
     this.torchGlows.forEach((g) => g.destroy()); this.torchGlows = [];
     this.parallax.forEach((l) => l.ts.destroy()); this.parallax = [];
@@ -755,6 +775,7 @@ export class GameScene extends Phaser.Scene {
     this.syncMonsters(dt);
     this.syncSimple(dt);
     this.syncFeatures(dt);
+    this.drawExit();
     this.updateHeart(dt);
     this.updateAmbience(dt);
     this.updateFog();
@@ -1387,6 +1408,49 @@ export class GameScene extends Phaser.Scene {
       });
   }
 
+  // ── Porte du donjon et barricade (invasion) ──────────────────
+  drawExit() {
+    const s = this.state, g = this.exitG;
+    if (!g || !(s.exitX > 0)) return;
+    const t = this.time.now / 1000;
+    const x = s.exitX - TILE / 2, y = s.exitY;   // le seuil, contre le mur ouest
+    g.clear();
+    // embrasure : marches de pierre et jour qui entre
+    g.fillStyle(0xfff4d0, 0.45 + 0.08 * Math.sin(t * 1.3)).fillRect(x - TILE, y - TILE * 0.9, TILE, TILE * 1.8);
+    g.fillStyle(0xfffbe8, 0.35).fillRect(x - TILE * 0.7, y - TILE * 0.6, TILE * 0.5, TILE * 1.2);
+    g.lineStyle(3, 0x2a2026, 1).strokeRect(x - TILE, y - TILE * 0.9, TILE, TILE * 1.8);
+    g.fillStyle(0x6a5a4a, 1).fillRect(x - 4, y - TILE * 0.9, 6, TILE * 1.8);
+    // barricade : planches clouées en travers (une par quart de solidité)
+    const n = Math.ceil(s.barricade * 4 - 0.01);
+    for (let i = 0; i < 4; i++) {
+      const py = y - 22 + i * 14, ok = i < n;
+      if (!ok) { g.fillStyle(0x3a2a1c, 0.6).fillRect(x + 2, py + 3, 10, 5); continue; }
+      g.fillStyle(0x000000, 0.35).fillRect(x - 2, py + 3, 26, 8);
+      g.fillStyle(i % 2 ? 0x8a5a30 : 0x9a6838, 1).fillRect(x - 4, py, 26, 8);
+      g.fillStyle(0x5a3a1e, 1).fillRect(x - 4, py + 6, 26, 2);
+      g.fillStyle(0xc0c0c8, 1).fillRect(x, py + 3, 2, 2).fillRect(x + 16, py + 3, 2, 2);
+    }
+    // héros : zone de réparation quand la barricade est abîmée
+    if (s.barricade < 1 && s.phase === "run") {
+      g.lineStyle(1.5, 0xffd080, 0.3 + 0.15 * Math.sin(t * 3)).strokeCircle(s.exitX, s.exitY, INVASION.repairR);
+      g.lineStyle(5, 0x000000, 0.5).strokeCircle(x + 8, y, 32);
+      g.lineStyle(4, 0xffb060, 0.9).beginPath();
+      g.arc(x + 8, y, 32, -Math.PI / 2, -Math.PI / 2 + s.barricade * Math.PI * 2); g.strokePath();
+    }
+    // pillards en route : la porte clignote en rouge
+    let scouts = 0;
+    s.monsters?.forEach((m: any) => { if (m.kind === "scout") scouts++; });
+    this.exitGlow?.setTint(scouts ? 0xff6040 : 0xfff0c0).setAlpha(scouts ? 0.5 + 0.3 * Math.sin(t * 8) : 0.55);
+    this.exitLabel?.setText(scouts ? `Sortie du donjon · ${scouts} pillard${scouts > 1 ? "s" : ""} en route !` : "Sortie du donjon")
+      .setColor(scouts ? "#ff9070" : "#ffe8b0");
+  }
+
+  /** Distance (en tuiles de chemin) entre un point et la porte, ou -1. */
+  exitDistAt(x: number, y: number) {
+    if (!this.exitDist || !this.grid) return -1;
+    return this.exitDist[Math.floor(y / TILE) * this.grid.w + Math.floor(x / TILE)] ?? -1;
+  }
+
   // ── Salles spéciales : fontaine, autel, trésor ───────────────
   syncFeatures(dt: number) {
     const s = this.state;
@@ -1690,6 +1754,24 @@ export class GameScene extends Phaser.Scene {
       x = (Math.floor(x / TILE) + 0.5) * TILE; y = (Math.floor(y / TILE) + 0.5) * TILE;
       g.lineStyle(2, col, 0.9).strokeRect(x - 14, y - 14, 28, 28);
       this.showGhost(this.tool.k === "pit" ? "pit_closed" : "spikes_idle", x, y, !!why);
+    } else if (this.tool.a === "wave") {
+      // meute : terrier, et zone interdite autour de la porte (trop près pour que les héros réagissent)
+      r = 22; g.lineStyle(2, col, 0.9).strokeCircle(x, y, r + 4);
+      g.lineStyle(2, 0xff9060, 0.5).strokeCircle(s.exitX, s.exitY, 3 * TILE);
+      const d = this.exitDistAt(x, y);
+      if (d >= 0) {
+        // trajet des pillards jusqu'à la porte (en suivant le champ de distances)
+        let tx = Math.floor(x / TILE), ty = Math.floor(y / TILE), n = 0;
+        g.fillStyle(why ? 0xff6060 : 0xffb060, 0.55);
+        while (this.exitDist && this.exitDist[ty * this.grid!.w + tx] > 0 && n++ < 200) {
+          let best = this.exitDist[ty * this.grid!.w + tx], bx = tx, by = ty;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const v = this.exitDist[(ty + dy) * this.grid!.w + tx + dx]; if (v >= 0 && v < best) { best = v; bx = tx + dx; by = ty + dy; } }
+          if (bx === tx && by === ty) break;
+          tx = bx; ty = by;
+          if (n % 2 === 0) g.fillCircle((tx + 0.5) * TILE, (ty + 0.5) * TILE, 3);
+        }
+      }
+      this.showGhost("mon_scout", x, y, !!why);
     } else {
       r = MONSTERS[this.tool.k as MonsterKind].radius; g.lineStyle(2, col, 0.9).strokeCircle(x, y, r + 2);
       this.showGhost(`mon_${this.tool.k}`, x, y, !!why);
@@ -1812,6 +1894,14 @@ export class GameScene extends Phaser.Scene {
     if (!g || !this.tool) return "—";
     if (this.tool.a === "spell") return this.spellError(x, y);
     if (this.tool.a === "order") return this.orderError(x, y);
+    if (this.tool.a === "wave") {
+      if (s.phase !== "run") return "Les pillards attendent l'ouverture des portes.";
+      if (!s.tiles.includes("4")) return "La chambre du cœur est ouverte : plus d'invasion.";
+      if (s.cdWave > 0) return `Prochaine meute dans ${Math.ceil(s.cdWave)} s.`;
+      const d = this.exitDistAt(x, y);
+      if (g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE)) && d < 0) return "Aucun chemin d'ici vers la sortie.";
+      if (d >= 0 && d < INVASION.minPath) return "Trop près de la sortie : lâche-les plus loin.";
+    }
     if (this.tool.a === "mimic") {
       const c = this.chestAt(x, y);
       if (!c) return "Vise un coffre fermé.";
@@ -1842,7 +1932,7 @@ export class GameScene extends Phaser.Scene {
       });
       if (close) return "Trop près des héros : ils te verraient !";
     }
-    const cost = toolCost(this.tool, prep, s.bossKind, s.dmTalents);
+    const cost = toolCost(this.tool, prep, s.bossKind, s.dmTalents, heroCount(s));
     if ((prep ? s.gold : s.mana) < cost) return prep ? "Pas assez d'or." : "Pas assez de mana.";
     return null;
   }
@@ -1857,7 +1947,7 @@ export class GameScene extends Phaser.Scene {
     const chest = t.a === "mimic" ? this.chestAt(wp.x, wp.y) : null;
     this.room!.send("dm", chest ? { a: "mimic", id: chest.id, x: chest.x, y: chest.y } : { a: t.a, k: t.k, x: wp.x, y: wp.y, id: t.id });
     this.onHand("place");
-    if (t.a === "spell" || t.a === "order" || t.a === "move" || t.a === "mimic") this.setTool(null);   // un sort = un clic ; un piège déplacé est reposé
+    if (t.a === "spell" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave") this.setTool(null);   // un sort = un clic ; un piège déplacé est reposé
   }
 
   // ── Effets (messages "fx" du serveur) ────────────────────────
@@ -2544,6 +2634,22 @@ export class GameScene extends Phaser.Scene {
         play("anvil", m);
         break;
       }
+      case "wave":
+        this.ring(m.x, m.y, 60, 0xff7040, 600);
+        if (this.role === "dm" || this.heroCanSee(m.x, m.y)) this.burst(m.x, m.y, 0x8a6a40, 18, 160);
+        play("roar", undefined, 0.55);
+        break;
+      case "escape":
+        this.ring(m.x, m.y, 40, 0xff5040, 500);
+        this.floatText(m.x, m.y - 30, `Un pillard s'échappe ! ${m.n}/${m.of}`, "#ff9070", 15, 1800);
+        play("wallHit", m);
+        if (this.heroCanSee(m.x, m.y)) this.shake(100, 0.003);
+        break;
+      case "barricade":
+        this.ring(m.x, m.y, 40, 0xffc060, 500);
+        this.floatText(m.x, m.y - 40, "Barricade réparée", "#ffd090", 14, 1500);
+        play("anvil", m, 0.7);
+        break;
       case "lever":
         this.ring(m.x, m.y, 50, 0xffd040, 500);
         this.sparks(m.x, m.y - 10, 0, -1, 0xffd040, 16, 220);

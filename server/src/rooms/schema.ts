@@ -131,6 +131,7 @@ export const GameState = schema({
   phase: t.string().default("lobby"),
   timer: t.float32().default(0),
   winner: t.string().default(""),
+  endWhy: t.string().default(""),          // heart | time | invasion
   mapW: t.uint16().default(0),
   mapH: t.uint16().default(0),
   tiles: t.string().default(""),
@@ -151,6 +152,13 @@ export const GameState = schema({
   bossKind: t.string().default("boss"),     // boss choisi par le Maître
   biomePick: t.string().default("random"), // lieu choisi par le Maître dans le salon (« random » = au hasard)
   biome: t.string().default("crypt"),      // lieu de la partie en cours
+  // invasion : pillards évadés par la porte du donjon (côté ouest de la salle d'entrée)
+  exitX: t.number().default(0),
+  exitY: t.number().default(0),
+  invasion: t.uint8().default(0),
+  invasionMax: t.uint8().default(0),
+  cdWave: t.float32().default(0),          // s avant la prochaine meute
+  barricade: t.float32().default(1),       // état de la barricade de la porte (0–1)
   possessed: t.boolean().default(false),   // le Maître incarne un monstre (son boss ou un autre)
   possessId: t.string().default(""),       // id du monstre incarné
   dmKos: t.uint16().default(0),            // héros mis K.O. pendant la partie

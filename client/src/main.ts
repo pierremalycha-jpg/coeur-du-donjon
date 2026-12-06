@@ -7,9 +7,9 @@ import {
   BOSS_INFO, BOSS_KINDS, CLASSES, CLASS_IDS, GAME, HERO_COLORS, HERO, MONSTERS, PERKS, ROOMS, SPELLS, classOf, heroDamage, isBoss,
   perkCount, skillCdFor, type BossKind, type HeroClass, type SpellKind,
   ITEMS, RELIC, TOMES, WEAPON, BOSS_ORDERS, TALENTS, DM_PROG, DM_RANKS, RENOWN, dmRankOf, dmStartPool, type ItemKind, type TomeKind,
-  BIOMES, BIOME_IDS, MIMIC, isBiome, type Biome,
+  BIOMES, BIOME_IDS, MIMIC, isBiome, type Biome, INVASION, packSize,
 } from "../../shared/constants";
-import { GameScene, ORDER_TOOLS, TOOLS, bossOf, orderCd, orderCost, spellCd, toolCost } from "./GameScene";
+import { GameScene, ORDER_TOOLS, TOOLS, bossOf, heroCount, orderCd, orderCost, spellCd, toolCost } from "./GameScene";
 import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
 import { Hand, type HandPose } from "./hand";
@@ -411,8 +411,9 @@ function renderBossPick(s: any, me: any) {
 const palette = $("palette");
 const slots = TOOLS.map((t) => {
   const el = document.createElement("div");
-  el.className = "slot" + (t.a === "spell" ? " spell" : "");
+  el.className = "slot" + (t.a === "spell" ? " spell" : t.a === "wave" ? " spell wave" : "");
   if (t.a === "spell") el.title = SPELLS[t.k as SpellKind].desc;
+  if (t.a === "wave") el.title = `Invasion : une meute de pillards sort d'un terrier et court vers la sortie du donjon (${packSize(1)} pillards, +${INVASION.packPerHero} par héros en plus). Lâche-la loin de la porte. Si assez de pillards s'échappent, le monde extérieur est envahi et tu gagnes. Une meute toutes les ${INVASION.cd} s, jusqu'à l'ouverture de la chambre du cœur.`;
   if (t.a === "mimic") el.title = `Piège un coffre fermé : il mord le héros qui l'ouvre (${MIMIC.bite} dégâts, l'esquive passe au travers) puis se bat. Vaincue, la mimique rend le butin. ${MIMIC.max} à la fois ; elles tressaillent de temps en temps.`;
   el.append(paletteIcon(t.k));
   const name = document.createElement("span"); name.textContent = t.label;
@@ -423,7 +424,7 @@ const slots = TOOLS.map((t) => {
   el.onclick = () => scene.setTool(scene.tool === t ? null : t);
   // un petit espace entre monstres, pièges et sorts
   const prev = TOOLS[TOOLS.indexOf(t) - 1];
-  const grp = (x: typeof t) => x.a === "spell" ? "spell" : x.a === "spawn" ? "spawn" : "trap";
+  const grp = (x: typeof t) => x.a === "spell" ? "spell" : x.a === "spawn" ? "spawn" : x.a === "wave" ? "wave" : "trap";
   if (prev && grp(prev) !== grp(t)) el.classList.add("grp");
   palette.append(el);
   return { t, el, cost };
@@ -511,6 +512,15 @@ function onFx(m: any) {
   if (m.t === "free") {
     if (meRole === "dm") banner("Le prisonnier s'est évadé !<small>Un chevalier combat désormais aux côtés des héros</small>", 2400, "items/prison");
     else banner("Chevalier libéré !<small>Il vous suit et attaque les monstres proches</small>", 2400, "items/prison");
+  }
+  if (m.t === "wave") {
+    if (meRole === "dm") toast(`Ta meute de ${m.n} pillards court vers la sortie !`);
+    else { banner(`Des pillards foncent vers la sortie !<small>Défendez la porte du donjon : ${m.n} pillards en route (voir la carte)</small>`, 3000); play("roar", undefined, 0.4); }
+  }
+  if (m.t === "escape") {
+    const left = m.of - m.n;
+    if (meRole === "dm") toast(`Un pillard s'est échappé ! Invasion ${m.n}/${m.of}`);
+    else toast(left > 0 ? `Un pillard s'est échappé ! Encore ${left} et le monde extérieur est envahi.` : "Le monde extérieur est envahi !", true);
   }
   if (m.t === "lever") {
     if (m.n < m.of && meRole !== "dm") banner(`Levier actionné : ${m.n}/${m.of}<small>Trouvez les autres pour ouvrir la chambre du cœur</small>`, 2200);
@@ -657,6 +667,29 @@ function renderObjective(s: any, boss: boolean, role?: string) {
   if (el.textContent !== txt) { el.textContent = txt; if (txt) replay(el, "pop"); }
 }
 
+// Jauge d'invasion (pillards évadés) et recharge des meutes, visibles des deux camps
+function renderInvasion(s: any, role?: string) {
+  const el = $("invasion");
+  const on = s.invasionMax > 0;
+  el.classList.toggle("on", on);
+  if (!on) return;
+  setBar($("inv-fill"), (100 * s.invasion) / s.invasionMax);
+  let scouts = 0;
+  s.monsters?.forEach((m: any) => { if (m.kind === "scout") scouts++; });
+  const shut = !s.tiles?.includes("4");
+  const txt = `Invasion ${s.invasion} / ${s.invasionMax}`;
+  if ($("inv-txt").textContent !== txt) $("inv-txt").textContent = txt;
+  const hero = role !== "dm";
+  const next = s.phase !== "run" ? ""
+    : scouts ? (hero ? `${scouts} pillard${scouts > 1 ? "s" : ""} fonce${scouts > 1 ? "nt" : ""} vers la sortie !` : `${scouts} pillard${scouts > 1 ? "s" : ""} en route vers la sortie`)
+    : shut ? "Chambre du cœur ouverte : plus d'invasion"
+    : s.cdWave > 0 ? `Prochaine meute possible dans ${Math.ceil(s.cdWave)} s`
+    : hero ? "Une meute peut surgir à tout moment" : "Meute prête (V)";
+  if ($("inv-next").textContent !== next) $("inv-next").textContent = next;
+  el.classList.toggle("alert", scouts > 0);
+  el.classList.toggle("done", shut && !scouts);
+}
+
 let lastPhase = "";
 function updateHud() {
   if (!room) return;
@@ -709,6 +742,7 @@ function updateHud() {
     ? `Cœur protégé par ${boss.kind === "boss" ? "le Gardien" : boss.kind === "lich" ? "la Liche" : "la Reine"} — ${Math.ceil(s.heart.hp)} / ${s.heart.maxHp}`
     : `Cœur du donjon — ${Math.ceil(s.heart.hp)} / ${s.heart.maxHp}`;
   renderObjective(s, !!boss, me?.role);
+  renderInvasion(s, me?.role);
   const bb = $("boss-bar");
   bb.classList.toggle("show", !!boss);
   if (boss) {
@@ -766,6 +800,15 @@ function updateHud() {
     setBar($("dm-fill"), (100 * res) / max);
     $("dm-txt").textContent = prep ? `Or : ${Math.floor(res)}` : `Mana : ${Math.floor(res)} / ${max}`;
     for (const sl of slots) {
+      if (sl.t.a === "wave") {
+        // Meute de pillards : en jeu seulement, avec recharge, tant que la chambre du cœur est fermée
+        const c = toolCost(sl.t, false, s.bossKind, s.dmTalents, heroCount(s));
+        const shut = !s.tiles?.includes("4");
+        sl.cost.textContent = prep ? "en jeu" : shut ? "terminé" : s.cdWave > 0 ? `recharge ${Math.ceil(s.cdWave)} s` : `${c} mana`;
+        sl.el.classList.toggle("poor", prep || shut || s.cdWave > 0 || s.mana < c);
+        sl.el.style.setProperty("--cd", prep || shut ? "1" : String(Math.min(1, s.cdWave / INVASION.cd)));
+        continue;
+      }
       if (sl.t.a === "spell") {
         // Sorts : uniquement pendant l'exploration, avec recharge
         const cd = spellCd(s, sl.t.k);
@@ -837,8 +880,10 @@ function showEnd(s: any) {
   $<HTMLImageElement>("end-icon").src = heroesWon ? "/ui/ic-heart.png" : "/ui/ic-boss.png";
   $("end").className = me?.role === "none" || !me ? "" : iWon ? "win" : "lose";
   $("end-result").textContent = me?.role === "none" || !me ? "Fin de partie" : iWon ? "Victoire" : "Défaite";
-  $("end-title").textContent = heroesWon ? "Le cœur du donjon est détruit !" : "Le donjon a tenu bon !";
-  $("end-sub").textContent = (iWon ? "Victoire" : "Défaite") + (heroesWon ? " — les héros triomphent." : " — le temps est écoulé, le Maître l'emporte.");
+  const invaded = !heroesWon && s.endWhy === "invasion";
+  $("end-title").textContent = heroesWon ? "Le cœur du donjon est détruit !" : invaded ? "Le monde extérieur est envahi !" : "Le donjon a tenu bon !";
+  $("end-sub").textContent = (iWon ? "Victoire" : "Défaite") + (heroesWon ? " — les héros triomphent."
+    : invaded ? ` — ${s.invasion} pillards ont franchi la porte du donjon.` : " — le temps est écoulé, le Maître l'emporte.");
   const ul = $("end-stats");
   ul.replaceChildren();
   s.players.forEach((p: any) => {

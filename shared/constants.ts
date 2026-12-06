@@ -161,7 +161,7 @@ export const HERO_PROJ = {
   fire: { speed: 380, radius: 8, life: 1.1, splash: 42 },
 };
 
-export type MonsterKind = "grunt" | "archer" | "brute" | "necro" | "boss" | "lich" | "spider" | "spiderling" | "mimic";
+export type MonsterKind = "grunt" | "archer" | "brute" | "necro" | "boss" | "lich" | "spider" | "spiderling" | "mimic" | "scout";
 export interface MonsterDef {
   name: string; hp: number; speed: number; radius: number; dmg: number;
   range: number; windup: number; recover: number; xp: number;
@@ -182,6 +182,8 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
   spiderling: { name: "Araignée", hp: 16, speed: 150, radius: 8, dmg: 6, range: 18, windup: 0.3, recover: 0.5, xp: 8, cost: 0, prepCost: 0, knock: 80, aggro: 12 * TILE },
   // Mimique : coffre piégé par le Maître, qui mord le héros venu l'ouvrir puis se bat
   mimic: { name: "Mimique", hp: 110, speed: 128, radius: 13, dmg: 18, range: 30, windup: 0.35, recover: 0.6, xp: 60, cost: 0, prepCost: 0, knock: 300, aggro: 10 * TILE },
+  // Pillard : lâché en meute par le Maître (« Invasion »), il n'attaque pas et court vers la sortie du donjon
+  scout: { name: "Pillard", hp: 80, speed: 132, radius: 10, dmg: 0, range: 0, windup: 1, recover: 1, xp: 12, cost: 0, prepCost: 0, knock: 0, aggro: 0 },
   necro: { name: "Nécromancien", hp: 60, speed: 82, radius: 12, dmg: 0, range: 7 * TILE, windup: 1.1, recover: 0.8, xp: 60, cost: 50, prepCost: 60, knock: 0, aggro: 10 * TILE },
 };
 
@@ -475,6 +477,33 @@ export const POSSESS = {
   minionSpeed: 1.25, // un monstre ordinaire incarné est un peu plus vif que sous IA
   windup: 0.8,       // … et frappe un peu plus vite
 };
+
+// ── Invasion : le Maître lâche des pillards vers la sortie du donjon ──
+// Les héros perdent si trop de pillards s'échappent. Une meute grossit avec le nombre de héros :
+// un héros seul à la porte ne peut pas tout arrêter, il en faut au moins deux (ou un sacrifice).
+export const INVASION = {
+  maxPacks: 2,          // jauge = 2 meutes entières : le monde extérieur est envahi (victoire du Maître)
+  packBase: 3,          // pillards par meute avec 1 héros…
+  packPerHero: 2,       // … +2 par héros supplémentaire (4 héros : 9)
+  costPer: 9,           // mana par pillard (4 héros : 81 mana la meute)
+  cd: 30,               // s entre deux meutes
+  firstAt: 12,          // s après l'ouverture des portes avant la première meute
+  stagger: 0.3,         // s entre deux pillards qui sortent du terrier
+  minPath: 30,          // tuiles de chemin minimum entre le terrier et la sortie (les héros ont le temps de réagir)
+  escapeR: 20,          // px autour de la porte : le pillard est dehors
+  knockResist: 0.15,    // les pillards encaissent le recul et ne s'arrêtent pas
+  hpPerLevel: 0.15,     // PV des pillards +15 % par niveau moyen des héros au-delà du 1er
+  dmXp: 15,             // XP du Maître par pillard évadé
+  // Barricade de la porte : ralentit les pillards, s'use à chaque évasion, se répare en restant à côté
+  barricadeR: 2.2 * TILE,
+  barricadeSlow: 0.7,  // vitesse × des pillards dans la barricade (intacte)
+  barricadeWear: 0.25,  // usure par pillard évadé (4 évasions la brisent)
+  repairTime: 4,        // s pour la réparer entièrement (aucun pillard à côté)
+  repairR: 1.6 * TILE,
+};
+export const packSize = (nHeroes: number) => INVASION.packBase + INVASION.packPerHero * Math.max(0, nHeroes - 1);
+/** Pillards évadés qui font gagner le Maître (4 héros : 18, 1 héros : 6). */
+export const invasionMax = (nHeroes: number) => INVASION.maxPacks * packSize(nHeroes);
 
 // ── Main du Maître : saisir un piège, gifler un monstre ─────────
 export const HAND = {

@@ -37,3 +37,5 @@
 #minimap .lg.lever { border-radius: 50%; background: transparent; border: 2.5px solid #ffd65a; }
 #minimap .lg.heart { background: #ff3048; transform: rotate(45deg) scale(.85); }
 @media (max-height: 640px) { #minimap:not(.big) { width: 170px; } }
+.lg.scout { border-radius: 50%; background: #ff783c; }
+.lg.exit { background: #fff0c0; width: 6px; }

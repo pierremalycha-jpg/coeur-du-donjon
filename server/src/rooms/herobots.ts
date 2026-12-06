@@ -5,7 +5,7 @@
 //  actionner les leviers, puis attaquer le cœur), mais tourne dans la
 //  room : les bots fabriquent des entrées comme un vrai client.
 // ─────────────────────────────────────────────────────────────
-import { CLASSES, GAME, TILE, type HeroClass } from "../../../shared/constants";
+import { CLASSES, GAME, HERO_PROJ, MONSTERS, TILE, type HeroClass } from "../../../shared/constants";
 import { Grid, bfs, lineOfSight } from "../../../shared/dungeon";
 import type { HeroInput } from "../../../shared/movement";
 import type { GameState, Player } from "./schema";
@@ -34,6 +34,8 @@ export class HeroBots {
   private wpField: Int32Array | null = null;
   private wpAge = 0;
   private t = 0;
+  private exitDist: Int32Array | null = null;
+  private guards = new Set<string>();   // bots qui défendent la porte contre la meute en cours
 
   constructor(private host: BotHost) {}
 
@@ -41,7 +43,7 @@ export class HeroBots {
   remove(id: string) { this.ids.delete(id); this.brains.delete(id); }
   clear() { this.ids.clear(); this.brains.clear(); }
   /** Nouvelle partie : on oublie la carte précédente. */
-  reset() { this.tiles = ""; this.grid = null; this.heartDist = null; this.wpId = ""; this.wpField = null; this.t = 0; }
+  reset() { this.tiles = ""; this.grid = null; this.heartDist = null; this.exitDist = null; this.wpId = ""; this.wpField = null; this.t = 0; this.guards.clear(); }
 
   private refresh() {
     const s = this.host.state;
@@ -49,6 +51,7 @@ export class HeroBots {
     this.tiles = s.tiles;
     this.grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
     this.heartDist = bfs(this.grid, [{ tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) }]);
+    this.exitDist = bfs(this.grid, [{ tx: Math.floor(s.exitX / TILE), ty: Math.floor(s.exitY / TILE) }]);
     this.wpId = ""; this.wpField = null;
   }
 
@@ -90,6 +93,25 @@ export class HeroBots {
     return { f: this.wpField, lever: b.lever ? { x: b.x, y: b.y } : null };
   }
 
+  /**
+   * Défense de la porte : quand une meute de pillards court vers la sortie, les bots les plus proches
+   * de la porte (deux s'ils sont au moins trois, sinon un) y retournent ; les autres continuent.
+   * Une fois la meute passée, un garde reste réparer la barricade.
+   */
+  private pickGuards(scouts: number) {
+    const s = this.host.state, g = this.grid!, ed = this.exitDist!;
+    const team: [string, Player][] = [];
+    for (const id of this.ids) { const p = s.players.get(id); if (p && p.role === "hero" && p.alive) team.push([id, p]); }
+    for (const id of [...this.guards]) if (!team.some(([i]) => i === id)) this.guards.delete(id);
+    // la recharge des meutes se voit à l'écran : quand elle touche à sa fin, les gardes rentrent à la porte
+    const soon = s.cdWave > 0 && s.cdWave < 6 && s.tiles.includes("4");
+    const want = scouts > 0 || soon ? (team.length >= 3 ? 2 : 1) : s.barricade < 1 ? Math.min(1, this.guards.size) : 0;
+    if (this.guards.size > want) [...this.guards].slice(want).forEach((id) => this.guards.delete(id));
+    const dist = (p: Player) => { const v = ed[Math.floor(p.y / TILE) * g.w + Math.floor(p.x / TILE)]; return v < 0 ? 1e9 : v; };
+    team.sort((a, b) => dist(a[1]) - dist(b[1]));
+    for (const [id] of team) { if (this.guards.size >= want) break; this.guards.add(id); }
+  }
+
   /** Appelé à chaque tick de simulation, avant le traitement des entrées des héros. */
   tick(dt: number) {
     const s = this.host.state;
@@ -99,8 +121,13 @@ export class HeroBots {
     const run = s.phase === "run";
     this.t += dt;
     this.wpAge += dt;
-    const { f: field, lever } = run ? this.field() : { f: this.heartDist!, lever: null };
+    const { f: field0, lever: lever0 } = run ? this.field() : { f: this.heartDist!, lever: null };
+    let scouts = 0;
+    s.monsters.forEach((m) => { if (m.kind === "scout") scouts++; });
+    if (run) this.pickGuards(scouts); else this.guards.clear();
     for (const id of this.ids) {
+      const guard = this.guards.has(id);
+      const field = guard ? this.exitDist! : field0, lever = guard ? null : lever0;
       const p = s.players.get(id), h = this.host.hs.get(id), b = this.brains.get(id);
       if (!p || !h || !b) continue;
       const inp: HeroInput = { s: ++b.seq, mx: 0, my: 0, d: 0, a: 0, k: 0, q: 0, r: p.aim };
@@ -112,19 +139,28 @@ export class HeroBots {
       const ranged = p.cls === "ranger" || p.cls === "mage";
       // cible : le monstre visible le plus proche
       let target: { x: number; y: number } | null = null, td = ranged ? 250 : 95;
+      // les pillards passent avant tout (un garde les voit de plus loin)
+      const scoutR = guard ? (ranged ? 300 : 150) : (ranged ? 250 : 110);
       s.monsters.forEach((m) => {
+        if (m.kind !== "scout") return;
+        const d = Math.hypot(m.x - p.x, m.y - p.y);
+        if (d < scoutR && (!target || d < td) && lineOfSight(g, p.x, p.y, m.x, m.y)) { td = d; target = m; }
+      });
+      if (!target) s.monsters.forEach((m) => {
         const d = Math.hypot(m.x - p.x, m.y - p.y);
         if (d < td && lineOfSight(g, p.x, p.y, m.x, m.y)) { td = d; target = m; }
       });
       const dh = Math.hypot(s.heart.x - p.x, s.heart.y - p.y);
-      const toHeart = field === this.heartDist;
+      const toHeart = !guard && field === this.heartDist;
       let hitHeart = false;
       if (!target && toHeart && dh < (ranged ? 200 : 80) && lineOfSight(g, p.x, p.y, s.heart.x, s.heart.y)) { target = s.heart; hitHeart = true; }
 
       // déplacement : on descend le champ de distances vers l'objectif
       const tx = Math.floor(p.x / TILE), ty = Math.floor(p.y / TILE);
       const atLever = !!lever && Math.hypot(lever.x - p.x, lever.y - p.y) < 22;
-      const moving = toHeart ? dh > (ranged ? 150 : 50) : !atLever;
+      // le garde se poste devant la porte (sur la barricade, pour la réparer)
+      const atDoor = guard && Math.hypot(s.exitX - p.x, s.exitY - p.y) < (scouts ? 2.2 * TILE : 1.2 * TILE);
+      const moving = guard ? !atDoor : toHeart ? dh > (ranged ? 150 : 50) : !atLever;
       let mx = 0, my = 0;
       if (moving) {
         let best = field[ty * g.w + tx], bx = tx, by = ty;
@@ -143,8 +179,13 @@ export class HeroBots {
       if (b.stuckT > 0.8 && b.jitterT <= 0) { const a = Math.random() * Math.PI * 2; b.jx = Math.cos(a); b.jy = Math.sin(a); b.jitterT = 0.45; b.stuckT = 0; }
       if (b.jitterT > 0) { b.jitterT -= dt; mx = b.jx; my = b.jy; }
 
-      const tgt = target as { x: number; y: number } | null;
-      const aim = tgt ? Math.atan2(tgt.y - p.y, tgt.x - p.x) : (mx || my ? Math.atan2(my, mx) : p.aim);
+      const tgt = target as { x: number; y: number; kind?: string; dir?: number } | null;
+      let aim = tgt ? Math.atan2(tgt.y - p.y, tgt.x - p.x) : (mx || my ? Math.atan2(my, mx) : p.aim);
+      // un pillard file droit vers la porte : les tireurs visent devant lui
+      if (tgt && ranged && tgt.kind === "scout" && typeof tgt.dir === "number") {
+        const lead = (td / (p.cls === "ranger" ? HERO_PROJ.h_arrow.speed : HERO_PROJ.fire.speed)) * MONSTERS.scout.speed;
+        aim = Math.atan2(tgt.y + Math.sin(tgt.dir) * lead - p.y, tgt.x + Math.cos(tgt.dir) * lead - p.x);
+      }
       if (tgt && !hitHeart) {
         if (ranged) { mx *= 0; my *= 0; if (td < 70) { mx = -Math.cos(aim) * 0.8; my = -Math.sin(aim) * 0.8; } }   // recule devant la mêlée
         else if (td > 40) { mx = Math.cos(aim); my = Math.sin(aim); }                                              // fonce au contact
