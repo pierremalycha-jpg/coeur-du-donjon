@@ -157,6 +157,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.invasion === "number") this.state.invasion = m.invasion;
       if (typeof m?.cdWave === "number") this.state.cdWave = m.cdWave;
       if (typeof m?.barricade === "number") this.state.barricade = m.barricade;
+      if (typeof m?.heroXp === "number") this.state.players.forEach((p, id) => { if (p.role === "hero") this.giveXp(id, p, m.heroXp); });
       if (typeof m?.lairHp === "number") this.state.monsters.forEach((mo) => { if (mo.kind === "lair") mo.hp = Math.min(mo.maxHp, m.lairHp); });
       if (m?.spawn && m.spawn.k in MONSTERS && isNum(m.spawn.x) && isNum(m.spawn.y)) this.spawnMonster(m.spawn.k, m.spawn.x, m.spawn.y, false);
     });

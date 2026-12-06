@@ -145,3 +145,21 @@ body #minimap.big { width: min(80vw, calc(64vh * var(--ratio))); transform: tran
 /* Repaires : compteur et rang au-dessus du premier repaire */
 body #palette .slot > span.lair-badge { display: block; max-width: none; overflow: visible; position: absolute; left: 0; bottom: calc(100% + 4px); white-space: nowrap; z-index: 4; pointer-events: none;
   font: 700 11px/1 var(--font); color: #f0dca8; text-shadow: 0 1px 2px #000, 0 0 3px #000; letter-spacing: .02em; }
+
+/* Récapitulatif du héros à côté du menu de pause */
+#pause.overlay.show { gap: 18px; }
+#pause-recap { width: min(440px, 46vw); align-items: stretch; gap: 4px; padding: 18px 20px; text-align: left; }
+#pause-recap h3 { margin: 0; font: 700 24px/1.1 var(--font-title); color: #ffd98a; }
+#pause-recap h3 small { display: block; margin-top: 3px; font: 500 15px/1.2 var(--font); color: #cbbfae; }
+#pause-recap h4 { margin: 12px 0 4px; font: 700 13px/1 var(--font); letter-spacing: .12em; text-transform: uppercase; color: #b9a47e; }
+#pause-recap ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+#pause-recap li { display: flex; gap: 10px; align-items: flex-start; }
+#pause-recap li img { width: 32px; height: 32px; image-rendering: pixelated; flex: none; }
+#pause-recap li .dot { width: 8px; height: 8px; margin: 7px 12px 0; flex: none; transform: rotate(45deg); background: #e8b65a; }
+#pause-recap li b { font: 700 16px/1.2 var(--font); color: #f3e6cf; }
+#pause-recap li em { font: 600 12px/1 var(--font); font-style: normal; color: #b9a47e; }
+#pause-recap li span { display: block; font: 400 15px/1.25 var(--font); color: #d8ccb8; }
+#pause-recap li.none { font: 400 15px/1.3 var(--font); color: #9a8f80; font-style: italic; }
+#pause-recap .recap-stats { display: flex; gap: 16px; margin-top: 8px; font: 400 15px/1 var(--font); color: #cbbfae; }
+#pause-recap .recap-stats b { font-weight: 800; color: #fff; font-size: 18px; }
+@media (max-width: 900px) { #pause.overlay.show { flex-direction: column; } #pause-recap { width: min(440px, 92vw); } }

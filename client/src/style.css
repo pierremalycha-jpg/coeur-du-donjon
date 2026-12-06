@@ -1,6 +1,9 @@
 /* Polices embarquées (SIL Open Font License 1.1, voir public/fonts/OFL-*.txt) */
-@font-face { font-family: "Pixelify Sans"; src: url("/fonts/PixelifySans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
-@font-face { font-family: "Jacquarda Bastarda 9"; src: url("/fonts/JacquardaBastarda9.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Alegreya Sans"; src: url("/fonts/AlegreyaSans-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Alegreya Sans"; src: url("/fonts/AlegreyaSans-500.woff2") format("woff2"); font-weight: 500 600; font-display: swap; }
+@font-face { font-family: "Alegreya Sans"; src: url("/fonts/AlegreyaSans-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Alegreya Sans"; src: url("/fonts/AlegreyaSans-800.woff2") format("woff2"); font-weight: 800 900; font-display: swap; }
+@font-face { font-family: "Cinzel"; src: url("/fonts/Cinzel.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
 
 :root {
   --bg: #0d0b10;
@@ -12,13 +15,15 @@
   --red: #d94a4a;
   --blue: #5aa8e8;
   --mana: #8a6cf0;
-  --font: "Pixelify Sans", "Segoe UI", system-ui, sans-serif;
-  --font-title: "Jacquarda Bastarda 9", "Pixelify Sans", Georgia, serif;
+  --font: "Alegreya Sans", "Segoe UI", system-ui, sans-serif;
+  --font-title: "Cinzel", Georgia, serif;
   font-family: var(--font);
   font-size: 15px;
 }
 /* titres en gothique pixel ; les petits textes restent dans la police pixel lisible */
-h1, h2, #banner, #countdown, #end-result, #intro .studio-name { font-family: var(--font-title); font-weight: 400; }
+/* Alegreya Sans a un œil un peu petit : on l'agrandit d'un dixième pour que les petits textes restent lisibles */
+body { font-size-adjust: 0.5; }
+h1, h2, #banner, #countdown, #end-result, #intro .studio-name { font-family: var(--font-title); font-weight: 700; font-size-adjust: none; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; }
 #game { position: fixed; inset: 0; }
@@ -516,7 +521,7 @@ body[data-screen="start"] #start { display: flex; }
 #intro canvas { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); width: min(100vw, 160vh); aspect-ratio: 16 / 9; image-rendering: pixelated; }
 #intro .studio { position: absolute; left: 0; right: 0; bottom: 9vh; text-align: center; opacity: 0; }
 #intro.text .studio { animation: stamp .5s cubic-bezier(.2, 1.4, .4, 1) both; }
-#intro .studio-name { font: 400 clamp(44px, 9vw, 120px)/1 var(--font-title); letter-spacing: .03em;
+#intro .studio-name { font: 700 clamp(40px, 8vw, 110px)/1 var(--font-title); letter-spacing: .03em;
   background: linear-gradient(#ffe7a0, #e8b65a 55%, #b06a24); -webkit-background-clip: text; background-clip: text; color: transparent;
   filter: drop-shadow(0 3px 0 #3a1a08) drop-shadow(0 0 22px rgba(255, 130, 50, .55)); }
 #intro .studio-sub { margin-top: 10px; color: var(--text); font-size: clamp(14px, 2vw, 24px); letter-spacing: .9em; text-transform: uppercase; opacity: 0; }

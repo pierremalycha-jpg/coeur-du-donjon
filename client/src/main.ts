@@ -834,7 +834,7 @@ function updateHud() {
       perksHtml = html;
       (document.querySelector(".orb.xp") as HTMLElement).title = `Niveau ${me.level}` + (html ? ` — améliorations : ${html}` : "");
     }
-    void heroDamage; void WEAPON;
+    renderRecap(me);
   }
 
   if (me?.role === "dm") {
@@ -892,6 +892,45 @@ function updateHud() {
 }
 
 // Équipement du héros : arme rare (+ niveau de forge), reliques, grimoire
+// ── Récapitulatif du héros (menu Échap) ─────────────────────
+let recapKey = "";
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
+function renderRecap(me: any) {
+  const box = $("pause-recap");
+  const show = me?.role === "hero" && $("pause").classList.contains("show");
+  box.hidden = !show;
+  if (!show) return;
+  const perks: [string, number][] = [];
+  me.perks.forEach((n: number, id: string) => { if (PERKS[id]) perks.push([id, n]); });
+  const relics: string[] = [...me.relics];
+  const key = `${me.cls}|${me.level}|${me.maxHp}|${Math.round(me.hp)}|${me.dmgBonus}|${me.dmgMult}|${me.speed}|${me.weapon}|${me.wl}|${relics}|${me.tome}|${me.tomeN}|${perks}`;
+  if (key === recapKey) return;
+  recapKey = key;
+  const C = classOf(me.cls);
+  const dmg = Math.round(heroDamage(me.cls, me.level, me.dmgBonus + (me.weapon ? WEAPON.flatDmg : 0) + WEAPON.forgeDmg * me.wl) * me.dmgMult);
+  const row = (icon: string, name: string, desc: string, tag = "") =>
+    `<li>${icon ? `<img src="/ui/items/${icon}.png" alt="">` : `<i class="dot"></i>`}<div><b>${esc(name)}</b>${tag ? ` <em>${esc(tag)}</em>` : ""}<span>${esc(desc)}</span></div></li>`;
+  const gear: string[] = [];
+  if (me.weapon) { const d = ITEMS[me.weapon as ItemKind]; gear.push(row(me.weapon, d.name + (me.wl ? ` +${me.wl}` : ""), d.desc + ` · +${WEAPON.flatDmg} dégâts`, "arme")); }
+  else if (me.wl) gear.push(row("forge", `Arme forgée +${me.wl}`, `+${WEAPON.forgeDmg * me.wl} dégâts`, "forge"));
+  for (const r of relics) { const d = ITEMS[r as ItemKind]; gear.push(row(r, d.name, d.desc, "relique")); }
+  if (me.tome && me.tomeN > 0) { const t = TOMES[me.tome as TomeKind]; gear.push(row("library", t.name, `${t.desc} · touche F`, `${me.tomeN} charge${me.tomeN > 1 ? "s" : ""}`)); }
+  const bonus: string[] = [];
+  if (me.hpBonus) bonus.push(`+${me.hpBonus} PV`);
+  if (me.dmgBonus) bonus.push(`+${me.dmgBonus} dégâts`);
+  if (bonus.length) gear.push(row("trollheart", "Trouvailles", `Objets ramassés : ${bonus.join(", ")}`));
+  const pk = perks.map(([id, n]) => { const d = PERKS[id]; return row("", d.name, d.desc, `${n}/${d.max}`); });
+  box.innerHTML = `
+    <h3>${esc(me.name)} <small>${esc(C.name)} · niveau ${me.level}</small></h3>
+    <div class="recap-stats"><span><b>${Math.ceil(me.hp)}</b>/${me.maxHp} PV</span><span><b>${dmg}</b> dégâts</span><span><b>${Math.round(me.speed)}</b> vitesse</span></div>
+    <h4>Compétence</h4>
+    <ul>${row("", C.skill.name, `${C.skill.desc} · clic droit ou E · ${C.skill.cd} s de recharge`)}</ul>
+    <h4>Équipement</h4>
+    <ul>${gear.join("") || `<li class="none">Rien pour l'instant : ouvre des coffres.</li>`}</ul>
+    <h4>Améliorations</h4>
+    <ul>${pk.join("") || `<li class="none">Aucune : monte de niveau pour en choisir.</li>`}</ul>`;
+}
+
 let gearKey = "";
 function renderGear(me: any) {
   const relics: string[] = [...me.relics];

@@ -1,13 +1,13 @@
 // ─────────────────────────────────────────────────────────────
 //  Polices du jeu (embarquées dans client/public/fonts, licence
 //  SIL OFL 1.1 : voir les fichiers OFL-*.txt à côté) :
-//  - Pixelify Sans : texte courant, interface, chiffres en jeu ;
-//  - Jacquarda Bastarda 9 : titres, gothique « pixel » médiéval.
+//  - Alegreya Sans : texte courant, interface, chiffres en jeu (lisible même petit) ;
+//  - Cinzel : titres, capitales gravées d'inspiration médiévale.
 // ─────────────────────────────────────────────────────────────
 
 /** Police pixel des textes dessinés dans le canevas Phaser (noms, dégâts…). */
-export const PIXEL_FONT = '"Pixelify Sans", "Segoe UI", system-ui, sans-serif';
-export const TITLE_FONT = '"Jacquarda Bastarda 9", "Pixelify Sans", serif';
+export const PIXEL_FONT = '"Alegreya Sans", "Segoe UI", system-ui, sans-serif';
+export const TITLE_FONT = '"Cinzel", Georgia, serif';
 
 /**
  * Charge les polices avant que Phaser ne dessine son premier texte
@@ -17,9 +17,10 @@ export const TITLE_FONT = '"Jacquarda Bastarda 9", "Pixelify Sans", serif';
 export function loadFonts(): Promise<void> {
   if (!("fonts" in document)) return Promise.resolve();
   const all = Promise.all([
-    document.fonts.load('400 16px "Pixelify Sans"'),
-    document.fonts.load('700 16px "Pixelify Sans"'),
-    document.fonts.load('16px "Jacquarda Bastarda 9"'),
+    document.fonts.load('400 16px "Alegreya Sans"'),
+    document.fonts.load('700 16px "Alegreya Sans"'),
+    document.fonts.load('800 16px "Alegreya Sans"'),
+    document.fonts.load('700 16px "Cinzel"'),
   ]).then(() => undefined, () => undefined);
   return Promise.race([all, new Promise<void>((r) => setTimeout(r, 1500))]);
 }
