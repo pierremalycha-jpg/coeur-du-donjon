@@ -18,7 +18,7 @@ export const GAME = {
   maxHeroes: 4,
   prepTime: 45,           // s — phase de préparation du Maître du Donjon
   runTime: 240,           // s — temps imparti aux héros
-  endTime: 12,            // s — écran de fin avant retour au salon
+  endTime: 30,            // s — écran de fin (et statistiques) avant retour au salon
   heartHp: 8500,             // PV du cœur pour 1 héros
   heartHpPerExtraHero: 0.8,  // +80 % par héros supplémentaire
   manaPerExtraHero: 0.35,    // +35 % de régénération de mana par héros supplémentaire

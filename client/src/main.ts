@@ -22,6 +22,7 @@ import { startMenuFx } from "./menufx";
 import { closeAll, initNav, openOverlay, overlayOpen } from "./nav";
 import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Settings } from "./settings";
 import { addRenown, profile, toggleStart } from "./profile";
+import { renderEndStats, type EndStats } from "./endstats";
 import { loadFonts } from "./fonts";
 import { boot, goToHost, inviteLink, onHosting, parseInvite, renderInvite, setToast } from "./frontend";
 import { installMinimap } from "./minimap";
@@ -233,6 +234,7 @@ function onJoined(r: Room<any, any>) {
     lastRenown = { before, ...m };
     renderRenown();
   });
+  r.onMessage("stats", (m: EndStats) => { lastStats = m; renderBoard(); });
   sendProfile(r);
   // Coupure réseau : le SDK se reconnecte tout seul (le serveur garde la place 20 s).
   // On ne rejoue pas une rafale de vieux déplacements à la reconnexion.
@@ -253,6 +255,12 @@ function onJoined(r: Room<any, any>) {
 }
 
 // ── Renommée du Maître : profil local, annoncé au serveur au salon ──
+let lastStats: EndStats | null = null;
+function renderBoard() {
+  renderEndStats($("end-board"), lastStats, room?.sessionId ?? "");
+  // la fiche détaillée remplace la liste sommaire des joueurs
+  $("end-stats").hidden = !!lastStats;
+}
 let lastRenown: { before: number; v: number; lvl: number; kos: number; won: boolean } | null = null;
 let profileSentAt = 0;
 function sendProfile(r: Room<any, any> | null = room) {
@@ -758,6 +766,7 @@ function updateHud() {
         banner(`Le Maître prépare ses pièges…<small>${who || lieu}</small>`, 0);
       }
       lastRenown = null; renderRenown();
+      lastStats = null; renderBoard();
     }
     if (s.phase === "end") showEnd(s);
     lastPhase = s.phase;
@@ -998,6 +1007,7 @@ function showEnd(s: any) {
     ul.append(li);
   });
   $("banner").classList.remove("show");
+  renderBoard();
   renderRenown();
 }
 
