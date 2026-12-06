@@ -279,8 +279,10 @@ export class FpsMode {
       const atk = v.swingT > 0;
       const tex = this.heroTex(base, p.cls, dir, f, atk);
       if (!tex) return;
+      // un allié collé à la caméra devient translucide (il ne bouche pas la vue)
+      const close = Math.hypot(v.rx - cx, v.ry - cy) / TILE;
       const sp: Sprite3D = {
-        tex, x: v.rx, y: v.ry, flip, alpha: v.c.alpha,
+        tex, x: v.rx, y: v.ry, flip, alpha: v.c.alpha * (close < 1.6 ? 0.25 + 0.75 * Math.max(0, (close - 0.6)) : 1),
         size: tex.h * SPRITE_K,
         ...(p.alive ? {} : { tint: 0x707070 }),
         ...(v.hurtT > 0.6 ? { flash: (v.hurtT - 0.6) * 2 } : {}),
@@ -527,7 +529,7 @@ export class FpsMode {
     g.textAlign = "center";
     for (const s of sprites) {
       const o = s.out, L = s.label;
-      if (!L || !o?.visible || o.depth > 9) continue;
+      if (!L || !o?.visible || o.depth > 9 || o.depth < 1.6) continue;
       const x = o.sx * kx, y = o.sy * ky - 6;
       const bw = L.boss ? 0 : Math.max(26, Math.min(70, 0.9 * o.scale * kx));
       if (L.hp >= 0 && bw) {
