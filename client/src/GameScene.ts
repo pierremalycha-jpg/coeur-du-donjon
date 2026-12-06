@@ -8,7 +8,7 @@ import {
   ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
   holyRadius, meleeReach, novaRadius, whirlRadius, SPELLS, spawnMinDistNow, FLAMES, type MonsterKind, type SpellKind, type TrapKind,
   ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, isBiome, type Biome, type TomeKind,
-  INVASION, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
+  INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
 } from "../../shared/constants";
 import { FLOOR, GATE, Grid, LAVA, WATER, bfs, flameDir, tileInRect, type Rect } from "../../shared/dungeon";
@@ -1932,6 +1932,10 @@ export class GameScene extends Phaser.Scene {
       x = (Math.floor(x / TILE) + 0.5) * TILE; y = (Math.floor(y / TILE) + 0.5) * TILE;
       g.lineStyle(2, col, 0.9).strokeRect(x - 14, y - 14, 28, 28);
       this.showGhost(this.tool.k === "pit" ? "pit_closed" : "spikes_idle", x, y, !!why);
+    } else if (this.tool.a === "wave" && s.phase === "run" && !s.tiles.includes("4")) {
+      // assaut final : la meute devient une horde de squelettes qui charge les héros
+      r = 22; g.lineStyle(2, col, 0.9).strokeCircle(x, y, r + 4);
+      this.showGhost("mon_" + ASSAULT.rushKind, x, y, !!why);
     } else if (this.tool.a === "wave") {
       // meute : terrier, et zone interdite autour de la porte (trop près pour que les héros réagissent)
       r = 22; g.lineStyle(2, col, 0.9).strokeCircle(x, y, r + 4);
@@ -2109,11 +2113,12 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.tool.a === "wave") {
       if (s.phase !== "run") return "Les pillards attendent l'ouverture des portes.";
-      if (!s.tiles.includes("4")) return "La chambre du cœur est ouverte : plus d'invasion.";
       if (s.cdWave > 0) return `Prochaine meute dans ${Math.ceil(s.cdWave)} s.`;
-      const d = this.exitDistAt(x, y);
-      if (g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE)) && d < 0) return "Aucun chemin d'ici vers la sortie.";
-      if (d >= 0 && d < INVASION.minPath) return "Trop près de la sortie : lâche-les plus loin.";
+      if (s.tiles.includes("4")) {
+        const d = this.exitDistAt(x, y);
+        if (g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE)) && d < 0) return "Aucun chemin d'ici vers la sortie.";
+        if (d >= 0 && d < INVASION.minPath) return "Trop près de la sortie : lâche-les plus loin.";
+      }
     }
     if (this.tool.a === "mimic") {
       const c = this.chestAt(x, y);
@@ -2149,7 +2154,10 @@ export class GameScene extends Phaser.Scene {
     if (!prep) {
       let close = false;
       s.players.forEach((p: any) => {
-        const min = this.tool!.a === "trap" || this.tool!.a === "move" || this.tool!.a === "mimic" ? GAME.trapMinDist : spawnMinDistNow(s.dark, !!p.relics?.includes?.("lantern")) * DM_T.spawnDist(s.dmTalents);
+        const assault = s.phase === "run" && !s.tiles.includes("4");
+        const min = this.tool!.a === "trap" || this.tool!.a === "move" || this.tool!.a === "mimic" ? GAME.trapMinDist
+          : assault && (this.tool!.a === "lair" || this.tool!.a === "wave") ? ASSAULT.placeDist
+          : spawnMinDistNow(s.dark, !!p.relics?.includes?.("lantern")) * DM_T.spawnDist(s.dmTalents);
         if (isTeam(p) && p.alive && Math.hypot(p.x - x, p.y - y) < min) close = true;
       });
       if (close) return "Trop près des héros : ils te verraient !";

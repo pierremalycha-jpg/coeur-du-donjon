@@ -37,7 +37,7 @@ export const GAME = {
   heroVision: 7 * TILE,
   spawnMinDist: 7.5 * TILE, // le MJ ne peut pas faire apparaître dans la vision des héros
   trapMinDist: 4 * TILE,
-  maxMonsters: 110,       // plafond, repaires et rejetons compris (performances réseau et affichage)
+  maxMonsters: 220,       // plafond, repaires et rejetons compris (110 avant le 06/12 au soir : Pierre veut 3 à 4 fois plus de repaires)
   potionDropChance: 0.2,
 };
 
@@ -557,7 +557,7 @@ export const LAIR_KINDS: Record<"grunt" | "archer" | "brute" | "necro", LairKind
 };
 export const LAIR = {
   hpPerExtraHero: 0.5,   // PV +50 % par héros supplémentaire
-  minGap: 5 * TILE,      // distance minimale entre deux repaires
+  minGap: 3 * TILE,      // distance minimale entre deux repaires (5 avant)
   startDelay: 3,         // s après l'ouverture des portes avant les premiers rejetons
   // par rang (index 0 = rang I) :
   tierAt: [1, 4, 7, 10],             // niveau du Maître qui débloque le rang
@@ -567,12 +567,20 @@ export const LAIR = {
   hunt: [0, 14, 30, 999],            // tuiles : distance (chemin) à laquelle les rejetons partent chasser les héros
   hp: [1, 1.25, 1.5, 1.9],           // × PV du repaire
   elite: [0, 0, 0.1, 0.2],           // chance d'élite en plus du talent
-  max: [3, 4, 6, 8],                 // repaires en même temps
+  max: [12, 16, 24, 32],             // repaires en même temps (3/4/6/8 avant le 06/12 au soir : Pierre en veut 3 à 4 fois plus)
   xpSpawn: 2,                        // XP du Maître par rejeton produit
   kidXp: 0.4,                        // un rejeton rapporte 40 % de l'XP normale aux héros (sinon la marée les ferait exploser de niveau)
   kidPotion: 0.05,                   // … et lâche rarement une potion
 };
 export const LAIR_ROMAN = ["I", "II", "III", "IV"];
+// ── Assaut final : les grilles du cœur sont levées ──────────────
+// Retour de Pierre (06/12) : une fois les héros au cœur, le Maître n'avait plus rien à faire
+// (invasion coupée, rejetons qui restent chez eux, impossible de poser quoi que ce soit près des héros).
+export const ASSAULT = {
+  every: 0.8,           // × intervalle de production des repaires
+  placeDist: 4.5 * TILE, // distance minimale aux héros pour poser un repaire ou lâcher une horde (7,5 tuiles sinon)
+  rushKind: "grunt" as const, // V : la meute devient une horde de squelettes qui charge les héros
+};
 /** Rang des repaires (0–3) selon le niveau du Maître. */
 export const lairTier = (dmLevel: number) => { let t = 0; LAIR.tierAt.forEach((l, i) => { if (dmLevel >= l) t = i; }); return t; };
 export const isLairKind = (k: unknown): k is keyof typeof LAIR_KINDS => typeof k === "string" && Object.hasOwn(LAIR_KINDS, k);

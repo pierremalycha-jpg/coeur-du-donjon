@@ -453,6 +453,9 @@ function renderTimePick(s: any, me: any) {
   const m = isDuration(s.minutes) ? s.minutes : DEFAULT_MINUTES;
   for (const c of timePick) { c.el.classList.toggle("sel", c.m === m); c.el.disabled = me?.role !== "dm"; }
 }
+const WAVE_TITLE = `Invasion : une meute de pillards sort d'un terrier et court vers la sortie du donjon (${packSize(1)} pillards, +${INVASION.packPerHero} par héros en plus). Lâche-la loin de la porte. Si assez de pillards s'échappent, le monde extérieur est envahi et tu gagnes. Une meute toutes les ${invasionCd(DURATIONS[0] * 60)} à ${invasionCd(DURATIONS[DURATIONS.length - 1] * 60)} s selon la durée de la partie. Quand la chambre du cœur s'ouvre, elle devient une horde de squelettes qui charge les héros.`;
+const RUSH_TITLE = `Assaut final : une horde de ${packSize(1)} squelettes (+${INVASION.packPerHero} par héros en plus) surgit et charge les héros. Elle peut sortir plus près d'eux que d'habitude.`;
+
 function renderBossPick(s: any, me: any) {
   const k = (isBoss(s.bossKind) ? s.bossKind : "boss") as BossKind;
   const canPick = me?.role === "dm";
@@ -466,7 +469,7 @@ const slots = TOOLS.map((t) => {
   const el = document.createElement("div");
   el.className = "slot" + (t.a === "spell" ? " spell" : t.a === "wave" ? " spell wave" : "");
   if (t.a === "spell") el.title = SPELLS[t.k as SpellKind].desc;
-  if (t.a === "wave") el.title = `Invasion : une meute de pillards sort d'un terrier et court vers la sortie du donjon (${packSize(1)} pillards, +${INVASION.packPerHero} par héros en plus). Lâche-la loin de la porte. Si assez de pillards s'échappent, le monde extérieur est envahi et tu gagnes. Une meute toutes les ${invasionCd(DURATIONS[0] * 60)} à ${invasionCd(DURATIONS[DURATIONS.length - 1] * 60)} s selon la durée de la partie, jusqu'à l'ouverture de la chambre du cœur.`;
+  if (t.a === "wave") el.title = WAVE_TITLE;
   if (t.a === "mimic") el.title = `Piège un coffre fermé : il mord le héros qui l'ouvre (${MIMIC.bite} dégâts, l'esquive passe au travers) puis se bat. Vaincue, la mimique rend le butin. ${MIMIC.max} à la fois ; elles tressaillent de temps en temps.`;
   if (t.a === "lair") {
     const L = LAIR_KINDS[t.k as keyof typeof LAIR_KINDS], name = MONSTERS[t.k as keyof typeof MONSTERS].name.toLowerCase();
@@ -596,7 +599,10 @@ function onFx(m: any) {
     if (meRole === "dm") banner("Le prisonnier s'est évadé !<small>Un chevalier combat désormais aux côtés des héros</small>", 2400, "items/prison");
     else banner("Chevalier libéré !<small>Il vous suit et attaque les monstres proches</small>", 2400, "items/prison");
   }
-  if (m.t === "wave") {
+  if (m.t === "wave" && m.r) {
+    if (meRole === "dm") toast(`Ta horde de ${m.n} squelettes charge les héros !`);
+    else { banner(`Le Maître lâche une horde !<small>${m.n} squelettes surgissent près de vous</small>`, 2400); play("roar", undefined, 0.4); }
+  } else if (m.t === "wave") {
     if (meRole === "dm") toast(`Ta meute de ${m.n} pillards court vers la sortie !`);
     else { banner(`Des pillards foncent vers la sortie !<small>Défendez la porte du donjon : ${m.n} pillards en route (voir la carte)</small>`, 3000); play("roar", undefined, 0.4); }
   }
@@ -609,7 +615,7 @@ function onFx(m: any) {
     if (m.n < m.of && meRole !== "dm") banner(`Levier actionné : ${m.n}/${m.of}<small>Trouvez les autres pour ouvrir la chambre du cœur</small>`, 2200);
   }
   if (m.t === "gates") {
-    if (meRole === "dm") banner("Les grilles se lèvent !<small>Les héros peuvent atteindre le cœur : défends-le</small>", 2800);
+    if (meRole === "dm") banner("Assaut final !<small>Tes repaires lâchent toute leur horde sur les héros · V : une horde qui les charge · repaires posables plus près</small>", 3600);
     else banner("La chambre du cœur est ouverte !<small>Les trois leviers sont actionnés : à l'assaut du cœur</small>", 2800);
   }
   if (m.t === "dmlvl") {
@@ -908,10 +914,15 @@ function updateHud() {
       if (sl.t.a === "wave") {
         // Meute de pillards : en jeu seulement, avec recharge, tant que la chambre du cœur est fermée
         const c = toolCost(sl.t, false, s.bossKind, s.dmTalents, heroCount(s));
-        const shut = !s.tiles?.includes("4");
-        sl.cost.textContent = prep ? "" : shut ? "—" : s.cdWave > 0 ? `${Math.ceil(s.cdWave)} s` : `${c}`;
-        sl.el.classList.toggle("poor", prep || shut || s.cdWave > 0 || s.mana < c);
-        sl.el.style.setProperty("--cd", prep || shut ? "1" : String(Math.min(1, s.cdWave / invasionCd(s.runTime))));
+        // Assaut final (grilles levées) : la meute devient une horde qui charge les héros
+        const rush = !prep && !s.tiles?.includes("4");
+        if (sl.el.classList.contains("rush") !== rush) {
+          sl.el.classList.toggle("rush", rush);
+          sl.el.title = rush ? RUSH_TITLE : WAVE_TITLE;
+        }
+        sl.cost.textContent = prep ? "" : s.cdWave > 0 ? `${Math.ceil(s.cdWave)} s` : `${c}`;
+        sl.el.classList.toggle("poor", prep || s.cdWave > 0 || s.mana < c);
+        sl.el.style.setProperty("--cd", prep ? "1" : String(Math.min(1, s.cdWave / invasionCd(s.runTime))));
         continue;
       }
       if (sl.t.a === "spell") {
