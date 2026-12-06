@@ -253,37 +253,11 @@ export function play(name: string, pos?: { x: number; y: number }, vol = 1) {
   f(v, pan);
 }
 
-// ── Ambiance : bourdon grave du donjon ───────────────────────
-let drone: { stop: () => void } | null = null;
-export function startAmbience() {
-  if (!ctx || drone) return;
-  const c = ctx;
-  const out = c.createGain();
-  out.gain.setValueAtTime(0.0001, c.currentTime);
-  out.gain.exponentialRampToValueAtTime(0.09, c.currentTime + 3);
-  const flt = c.createBiquadFilter();
-  flt.type = "lowpass"; flt.frequency.value = 320; flt.Q.value = 3;
-  const lfo = c.createOscillator(); lfo.frequency.value = 0.07;
-  const lfoGain = c.createGain(); lfoGain.gain.value = 160;
-  lfo.connect(lfoGain); lfoGain.connect(flt.frequency);
-  const oscs = [55, 55.4, 82.4, 110.3].map((f, i) => {
-    const o = c.createOscillator();
-    o.type = i < 2 ? "sawtooth" : "triangle";
-    o.frequency.value = f;
-    o.connect(flt);
-    o.start();
-    return o;
-  });
-  flt.connect(out); out.connect(musicBus);
-  lfo.start();
-  drone = {
-    stop: () => {
-      out.gain.setTargetAtTime(0.0001, c.currentTime, 0.6);
-      setTimeout(() => { oscs.forEach((o) => o.stop()); lfo.stop(); out.disconnect(); }, 3000);
-    },
-  };
-}
-export function stopAmbience() { drone?.stop(); drone = null; }
+// ── Ambiance ─────────────────────────────────────────────
+// L'ancien bourdon synthétisé jouait par-dessus la musique de partie
+// (deux musiques à la fois) : la seule musique de fond est désormais la piste.
+export function startAmbience() { /* plus de bourdon : une seule musique */ }
+export function stopAmbience() { /* idem */ }
 
 // ── Musique : deux pistes (menu, partie) en fichiers, en boucle ──
 // Elles passent par le bus « musique » : le réglage de volume et le muet
