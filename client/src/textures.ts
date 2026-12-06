@@ -8,7 +8,7 @@ import { CLASS_IDS, GAME, HERO_COLORS, TILE, type Biome, type HeroClass } from "
 import { FLOOR, Grid, LAVA, WATER, mulberry32, tileInRect, type Rect } from "../../shared/dungeon";
 import { LOOKS, PARALLAX_SIZE, WALL_PIPE, biomeFloor, biomeTorch, biomeWallFace, biomeWallTop, parallaxTextures, pickProp, terrainFrames, terrainTile } from "./biomes";
 import {
-  HEART_PAL, ITEMS, MON, PAL, TORCH, floorTile, heroGrid, rasterize, teamPalette,
+  HEART_PAL, HERO_DIRS, ITEMS, MON, PAL, TORCH, floorTile, heroGrid, rasterize, teamPalette, type HeroDir,
   type FloorStyle, type PixImage,
 } from "./pixelart";
 
@@ -50,14 +50,17 @@ function pixTex(scene: Phaser.Scene, key: string, img: PixImage, k = 2) {
 }
 
 export const HERO_FRAMES = 3;
+/** Clé de texture d'un héros : base (classe + couleur), orientation, image de marche. */
+export const heroTexKey = (base: string, dir: HeroDir, f: number) => `${base}${dir === "down" ? "" : `_${dir}`}${f ? `_${f}` : ""}`;
 export const MON_FRAMES = 2;
 
 export function makeTextures(scene: Phaser.Scene) {
   // Héros : une texture par classe, couleur d'équipe et image de marche
   CLASS_IDS.forEach((cls) => HERO_COLORS.forEach((col, i) => {
     const pal = teamPalette(col);
-    for (let f = 0; f < HERO_FRAMES; f++) {
-      pixTex(scene, `hero_${cls}_${i}${f ? `_${f}` : ""}`, rasterize(heroGrid(cls, f), pal, { shadow: 0.9 }));
+    // une texture par orientation (face, dos, profil) et image de marche
+    for (const d of HERO_DIRS) for (let f = 0; f < HERO_FRAMES; f++) {
+      pixTex(scene, heroTexKey(`hero_${cls}_${i}`, d, f), rasterize(heroGrid(cls, f, d), pal, { shadow: 0.9 }));
     }
   }));
   // Monstres (2 images d'animation chacun)
