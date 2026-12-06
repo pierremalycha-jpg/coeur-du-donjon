@@ -11,7 +11,9 @@ import {
 } from "../../shared/constants";
 import { FLOOR, GATE, Grid, LAVA, WATER, flameDir, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
-import { HERO_FRAMES, MON_FRAMES, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
+import { HERO_FRAMES, MON_FRAMES, heroTexKey, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
+import type { HeroDir } from "./pixelart";
+import { PIXEL_FONT } from "./fonts";
 import { LOOKS } from "./biomes";
 import { installPostFx, type GlowPipeline, type ToonPipeline } from "./postfx";
 import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbience, stopMusic } from "./sfx";
@@ -80,6 +82,12 @@ interface HeroView {
   lastHp: number; flashUntil: number;
   key: string; px: number; py: number; walkT: number; front: boolean;
   hurtT: number; ghostT: number; stepT: number; dashing: boolean;
+  /** Orientation du corps : face / dos / profil, et côté du profil (1 = droite). */
+  dir: HeroDir; faceX: number;
+  /** Temps restant pendant lequel le héros regarde là où il frappe (et non là où il marche). */
+  aimHold: number;
+  /** Direction de marche lissée, angle de l'arme au repos, petit « pop » de demi-tour, réapparition. */
+  mvx: number; mvy: number; wAng: number; turnT: number; spawnT: number; wasAlive: boolean;
 }
 interface MonView {
   img: Phaser.GameObjects.Image;
@@ -109,6 +117,9 @@ export class GameScene extends Phaser.Scene {
   fogRim?: Phaser.GameObjects.Graphics;   // même pénombre autour de la carte, là où le brouillard ne va pas
   overlay!: Phaser.GameObjects.Graphics;
   heroes = new Map<string, HeroView>();
+  /** Direction demandée au clavier par le joueur local (pour orienter son héros sans attendre le serveur). */
+  localMove = { x: 0, y: 0 };
+  localAimHold = 0;
   monsters = new Map<string, MonView>();
   traps = new Map<string, Phaser.GameObjects.Image>();
   projs = new Map<string, Phaser.GameObjects.Image>();
@@ -779,6 +790,8 @@ export class GameScene extends Phaser.Scene {
     const hx = view ? view.rx : this.pred.x, hy = view ? view.ry : this.pred.y;
     const aim = Math.atan2(wp.y - hy, wp.x - hx);
     const held = ptr.leftButtonDown();
+    this.localMove.x = mx; this.localMove.y = my;
+    if (held || this.wantAtk || this.wantSkill) this.localAimHold = 0.35;
 
     this.acc = Math.min(this.acc + dt, 0.25);
     while (this.acc >= INPUT_DT) {
@@ -855,11 +868,12 @@ export class GameScene extends Phaser.Scene {
         const body = this.add.image(0, -2, key);
         const sword = this.add.image(0, 0, `w_${p.cls}`).setOrigin(p.cls === "ranger" ? 0.1 : 0.05, 0.5);
         const aura = this.add.graphics();
-        const label = this.add.text(0, -30, p.name, { fontFamily: "Segoe UI, system-ui, sans-serif", fontSize: "11px", color: "#fff", stroke: "#000", strokeThickness: 3, resolution: 2 }).setOrigin(0.5);
+        const label = this.add.text(0, -31, p.name, { fontFamily: PIXEL_FONT, fontSize: "12px", color: "#fff", stroke: "#000", strokeThickness: 3, resolution: 2 }).setOrigin(0.5);
         if (ally) aura.fillStyle(0x70e090, 0.18).fillEllipse(0, 12, 30, 10).lineStyle(1.5, 0x80f0a0, 0.6).strokeEllipse(0, 12, 30, 10);
         const bar = this.add.graphics();
         const c = this.add.container(p.x, p.y, [aura, sword, body, bar, label]).setDepth(20);
-        v = { c, body, sword, aura, auraR: 0, cls: p.cls, label, bar, rx: p.x, ry: p.y, swingT: 0, swingDir: 1, swingAim: 0, finisher: false, lastHp: p.hp, flashUntil: 0, key, px: p.x, py: p.y, walkT: 0, front: false, hurtT: 0, ghostT: 0, stepT: 0, dashing: false };
+        v = { c, body, sword, aura, auraR: 0, cls: p.cls, label, bar, rx: p.x, ry: p.y, swingT: 0, swingDir: 1, swingAim: 0, finisher: false, lastHp: p.hp, flashUntil: 0, key, px: p.x, py: p.y, walkT: 0, front: false, hurtT: 0, ghostT: 0, stepT: 0, dashing: false,
+          dir: "down", faceX: 1, aimHold: 0, mvx: 0, mvy: 0, wAng: Math.PI / 2, turnT: 0, spawnT: 0, wasAlive: p.alive };
         this.heroes.set(id, v);
         if (id === this.me) this.cameras.main.startFollow(c, true, 0.18, 0.18);
       }
@@ -873,46 +887,103 @@ export class GameScene extends Phaser.Scene {
       }
       v.c.setPosition(v.rx, v.ry);
 
-      // visée / arme
+      // visée (souris pour soi, angle envoyé par le serveur pour les autres)
       let aim = p.aim;
-      if (id === this.me && this.role === "hero") {
+      const local = id === this.me && this.role === "hero";
+      if (local) {
         const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
         aim = Math.atan2(wp.y - v.ry, wp.x - v.rx);
       }
+      // ── Orientation : le héros regarde là où il marche ; il ne se tourne vers
+      //    la visée que pendant qu'il frappe (et un court instant après).
+      const sp = dt > 0 ? Math.hypot(v.rx - v.px, v.ry - v.py) / dt : 0;
+      let mx = 0, my = 0;
+      if (local) {
+        this.localAimHold = Math.max(0, this.localAimHold - dt);
+        v.aimHold = Math.max(v.aimHold - dt, this.localAimHold);
+        if (this.canMove(p)) { mx = this.localMove.x; my = this.localMove.y; }
+      } else {
+        v.aimHold = Math.max(0, v.aimHold - dt);
+        if (dt > 0 && sp > 25) { mx = (v.rx - v.px) / dt; my = (v.ry - v.py) / dt; }
+      }
+      // direction de marche lissée (évite le scintillement entre deux paquets réseau)
+      const kM = lerpK(dt, local ? 40 : 14);
+      v.mvx += (mx - v.mvx) * kM; v.mvy += (my - v.mvy) * kM;
+      let fx = 0, fy = 0;
+      if (v.aimHold > 0 || v.swingT > 0) { fx = Math.cos(aim); fy = Math.sin(aim); }
+      else if (Math.hypot(mx, my) > 0.01) { fx = v.mvx; fy = v.mvy; }
+      if ((fx || fy) && p.alive) {
+        const ax = Math.abs(fx), ay = Math.abs(fy);
+        let dir = v.dir, faceX = v.faceX;
+        // hystérésis : en diagonale, on garde l'orientation actuelle si elle convient
+        if (ay > ax * 1.25) dir = fy < 0 ? "up" : "down";
+        else if (ax > ay * 1.25) dir = "side";
+        else if (v.dir === "side" ? false : (v.dir === "up") !== (fy < 0)) dir = fy < 0 ? "up" : "down";
+        if (ax > 0.05 * Math.hypot(fx, fy)) faceX = fx < 0 ? -1 : 1;
+        if (dir !== v.dir || (dir === "side" && faceX !== v.faceX)) v.turnT = 1;
+        v.dir = dir; v.faceX = faceX;
+      }
+      // angle « de garde » de l'orientation actuelle
+      const faceAng = v.dir === "up" ? -Math.PI / 2 : v.dir === "down" ? Math.PI / 2 : v.faceX < 0 ? Math.PI : 0;
+      const armed = v.aimHold > 0 || v.swingT > 0;
       const melee = classOf(v.cls).attack === "melee";
+      // l'arme pivote vers sa cible (visée en combat, direction du regard sinon)
+      const target = armed ? aim : faceAng;
+      v.wAng += Phaser.Math.Angle.Wrap(target - v.wAng) * lerpK(dt, armed ? 40 : 16);
+      const wAng = v.wAng;
       let recoil = 0;
       if (v.swingT > 0) v.swingT -= dt;
       if (melee) {
         if (v.swingT > 0) {
-          const t = 1 - v.swingT / 0.14;
+          // coup : arc rapide, avec un léger ralenti en fin de geste
+          const t = Phaser.Math.Easing.Cubic.Out(1 - v.swingT / 0.14);
           const span = v.finisher ? Math.PI * 1.6 : 2.0;
           v.sword.rotation = v.swingAim + v.swingDir * (-span / 2 + span * t);
-        } else v.sword.rotation = aim + 0.9;
+        } else {
+          // garde : lame inclinée vers le sol côté regard, qui se balance un peu en marchant
+          const sway = sp > 25 ? Math.sin(v.walkT * 9 * Math.PI / 2) * 0.12 : Math.sin(this.time.now / 600) * 0.04;
+          const tilt = v.dir === "side" ? 0.9 * v.faceX : Math.cos(wAng) >= 0 ? 0.9 : -0.9;
+          v.sword.rotation = wAng + (armed ? 0.9 : tilt) + sway;
+        }
       } else {
         // armes à distance : pointées vers la cible, léger recul au tir
-        v.sword.rotation = aim + (v.cls === "mage" ? 0.35 : 0);
+        v.sword.rotation = wAng + (v.cls === "mage" ? 0.35 * (Math.cos(wAng) < 0 ? -1 : 1) : 0);
         recoil = v.swingT > 0 ? 5 * (v.swingT / 0.14) : 0;
       }
+      // l'arc et le bâton se retournent à gauche plutôt que d'être tenus à l'envers
+      v.sword.setFlipY(!melee && Math.cos(wAng) < 0);
       // fente vers l'avant pendant un coup d'arme de mêlée
       const lungeK = melee && v.swingT > 0 ? Math.sin((1 - v.swingT / 0.14) * Math.PI) * (v.finisher ? 5 : 3) : 0;
       const lx = Math.cos(v.swingAim) * lungeK, ly = Math.sin(v.swingAim) * lungeK;
-      v.sword.setPosition(Math.cos(aim) * (4 - recoil) + lx, Math.sin(aim) * (4 - recoil) + 2 + ly);
-      v.body.setPosition(lx, -2 + ly);
-      // coup encaissé : le corps s'écrase un instant
+      // marche : petit rebond à chaque pas ; repos : respiration lente
+      const walking = sp > 25 && p.alive;
+      if (walking) v.walkT += dt * Phaser.Math.Clamp(sp / 185, 0.7, 1.6); else v.walkT = 0;
+      const bob = walking ? -Math.abs(Math.sin(v.walkT * 9 * Math.PI / 2)) * 1.6 : (Math.sin(this.time.now / 520 + v.rx * 0.01) > 0.55 ? -0.5 : 0);
+      const handX = v.dir === "side" ? v.faceX * 2 : v.dir === "up" ? 0 : 0;
+      v.sword.setPosition(Math.cos(wAng) * (4 - recoil) + lx + handX, Math.sin(wAng) * (4 - recoil) + 2 + ly + bob * 0.6);
+      v.body.setPosition(lx, -2 + ly + bob);
+      // coup encaissé : le corps s'écrase un instant ; demi-tour : petit pincement horizontal
       v.hurtT = Math.max(0, v.hurtT - dt * 6);
-      v.body.setScale(1 + 0.2 * v.hurtT, 1 - 0.16 * v.hurtT);
-      // K.O. : le héros tombe sur le côté, puis se relève
-      const fallTo = p.alive ? 0 : (Math.cos(aim) < 0 ? -90 : 90);
-      v.body.setAngle(v.body.angle + (fallTo - v.body.angle) * lerpK(dt, p.alive ? 10 : 7));
-      // sprite : regarde du côté visé, animation de marche selon la vitesse
-      v.body.setFlipX(Math.cos(aim) < 0);
-      const sp = dt > 0 ? Math.hypot(v.rx - v.px, v.ry - v.py) / dt : 0;
+      v.turnT = Math.max(0, v.turnT - dt * 9);
+      // réapparition après un K.O. : le héros « pop » en grandissant
+      if (p.alive && !v.wasAlive) { v.spawnT = 1; if (id === this.me || this.heroCanSee(v.rx, v.ry)) this.ring(v.rx, v.ry + 10, 22, 0xfff0b0, 420); }
+      v.wasAlive = p.alive;
+      v.spawnT = Math.max(0, v.spawnT - dt * 4);
+      const pop = Math.sin(v.spawnT * Math.PI) * 0.25;
+      const stepSq = walking ? Math.abs(Math.sin(v.walkT * 9 * Math.PI / 2)) * 0.04 : 0;
+      v.body.setScale((1 + 0.2 * v.hurtT - 0.22 * v.turnT * v.turnT + pop - stepSq) , 1 - 0.16 * v.hurtT + pop * 0.6 + stepSq);
+      // K.O. : le héros tombe sur le côté, puis se relève ; en courant de profil, il se penche un peu
+      const dashingNow = local ? this.pred.dashT > 0 : p.dashT > 0;
+      const lean = !p.alive ? 0 : dashingNow ? v.faceX * (v.dir === "side" ? 14 : 0) : walking && v.dir === "side" ? v.faceX * 4 : 0;
+      const fallTo = p.alive ? lean : v.faceX < 0 ? -90 : 90;
+      v.body.setAngle(v.body.angle + (fallTo - v.body.angle) * lerpK(dt, p.alive ? 12 : 7));
+      // sprite : orientation + image de marche
+      v.body.setFlipX(v.dir === "side" && v.faceX < 0);
       v.px = v.rx; v.py = v.ry;
-      if (sp > 25 && p.alive) v.walkT += dt; else v.walkT = 0;
-      const fr = WALK[Math.floor(v.walkT * 9) % 4] % HERO_FRAMES;
-      v.body.setTexture(fr ? `${v.key}_${fr}` : v.key);
-      // l'arme passe devant le corps quand on vise vers le bas
-      const front = Math.sin(aim) > 0.1;
+      const fr = walking ? WALK[Math.floor(v.walkT * 9) % 4] % HERO_FRAMES : 0;
+      v.body.setTexture(heroTexKey(v.key, v.dir, fr));
+      // l'arme passe derrière le corps quand le héros tourne le dos, devant quand elle pointe vers le bas
+      const front = v.dir !== "up" && Math.sin(v.sword.rotation) > -0.35;
       if (front !== v.front) { v.front = front; if (front) v.c.moveAbove(v.sword, v.body); else v.c.moveBelow(v.sword, v.body); }
       // aura du prêtre (rayon agrandi par l'amélioration Sanctuaire)
       if (p.cls === "priest") {
@@ -1000,6 +1071,7 @@ export class GameScene extends Phaser.Scene {
     if (!v) return;
     v.swingT = 0.14;
     v.swingAim = aim;
+    v.aimHold = Math.max(v.aimHold, 0.35);   // se tourne vers sa cible le temps de l'attaque
     v.swingDir = -v.swingDir;
     v.finisher = fin;
     const cls = classOf(v.cls);
@@ -1069,6 +1141,11 @@ export class GameScene extends Phaser.Scene {
       let dx = -Math.cos(m.dir) * back + Math.cos(v.lungeDir) * lg + shake;
       let dy = -Math.sin(m.dir) * back + Math.sin(v.lungeDir) * lg;
       if (m.kind === "lich") dy += -5 + Math.sin(this.time.now / 320) * 2.5;   // lévite
+      else if (!m.kind.startsWith("spider")) {
+        // petit rebond à chaque pas, respiration au repos (déphasée d'un monstre à l'autre)
+        if (msp > 20) dy -= Math.abs(Math.sin(v.walkT * 7 * Math.PI)) * (boss ? 2.5 : 1.8);
+        else if (Math.sin(this.time.now / 480 + v.born) > 0.5) dy -= 0.6;
+      }
       let air = 0;
       if (m.kind === "spider" && m.st === MST.LEAP) {
         const lp = 1 - Math.max(0, m.stT) / SPIDER.leap.time;
@@ -1326,7 +1403,7 @@ export class GameScene extends Phaser.Scene {
         const NAMES: Record<string, string> = { fountain: "Fontaine de soin", altar: "Autel maudit", treasure: "Salle au trésor", library: "Bibliothèque", forge: "Forge", prison: "Prison", lever: "Levier" };
         const name = NAMES[f.kind] ?? f.kind;
         const label = this.add.text(f.x, f.y - 40, name, {
-          fontFamily: "Segoe UI, system-ui, sans-serif", fontSize: "11px", color: "#e8dcc0", stroke: "#000", strokeThickness: 3, resolution: 2,
+          fontFamily: PIXEL_FONT, fontSize: "11px", color: "#e8dcc0", stroke: "#000", strokeThickness: 3, resolution: 2,
         }).setOrigin(0.5).setDepth(61);
         v = { img, glow, g, label, deco };
         this.feats.set(id, v);
@@ -1764,7 +1841,7 @@ export class GameScene extends Phaser.Scene {
   floatText(x: number, y: number, text: string, color: string, size = 14, dur = 700) {
     if (!this.heroCanSee(x, y)) return;
     const t = this.add.text(x, y, text, {
-      fontFamily: "Segoe UI, system-ui, sans-serif", fontSize: `${size}px`, fontStyle: "bold", color, stroke: "#000", strokeThickness: 4, resolution: 2,
+      fontFamily: PIXEL_FONT, fontSize: `${size}px`, fontStyle: "bold", color, stroke: "#000", strokeThickness: 4, resolution: 2,
     }).setOrigin(0.5).setDepth(70).setScale(0.45);
     t.x += (Math.random() - 0.5) * 10;
     this.tweens.add({ targets: t, scale: 1, duration: 150, ease: "Back.easeOut" });

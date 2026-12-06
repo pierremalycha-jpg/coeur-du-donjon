@@ -16,6 +16,7 @@ import { Hand, type HandPose } from "./hand";
 import { startMenuFx } from "./menufx";
 import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Settings } from "./settings";
 import { addRenown, profile, toggleStart } from "./profile";
+import { loadFonts } from "./fonts";
 import { boot, goToHost, inviteLink, onHosting, parseInvite, renderInvite, setToast } from "./frontend";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -855,5 +856,6 @@ setInterval(applyHandHue, 2000);
 
 // ── Démarrage : intro du studio puis menu ; lien « auto » = on rejoint tout de suite ──
 setToast((m) => toast(m));
+void loadFonts();
 boot();
 if (params.get("auto") && params.get("code")) void connect("join");

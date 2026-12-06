@@ -104,14 +104,131 @@ const CLASS_STYLE: Record<string, { accent: string; robe: boolean; robeCol?: [st
   priest: { accent: "V", robe: true, robeCol: ["W", "V"], belt: "....TTTYYTTT...." },
 };
 
-/** Sprite d'un héros : classe + image d'animation (0 = repos, 1/2 = pas). */
-export function heroGrid(cls: string, frame: number): Grid {
+// ── Vues de dos et de profil (profil = tourné vers la droite) ──
+const HEADS_BACK: Record<string, Grid> = {
+  warrior: [
+    ".......rr.......",
+    "......mrrm......",
+    ".....mGGGGm.....",
+    "....mGGGGGgm....",
+    "....mGGGGGgm....",
+    "....gGGGGGgg....",
+    "....mgGGGGgm....",
+    ".....mmmmmm.....",
+  ],
+  ranger: [
+    "................",
+    "......nnnn......",
+    ".....nNNNNn.....",
+    "....nNNNNNNn....",
+    "....nNNNNNNn....",
+    "....nNNnNNNn....",
+    "....nNNnNNNn....",
+    ".....nnnnnn.....",
+  ],
+  mage: [
+    ".......pp.......",
+    "......pPPp......",
+    "......pPPp......",
+    ".....pPPPPp.....",
+    ".....YYYYYY.....",
+    "..ppPPPPPPPPpp..",
+    "......WWWW......",
+    ".....pPPPPp.....",
+  ],
+  priest: [
+    "................",
+    "......VVVV......",
+    ".....VWWWWV.....",
+    "....VWWWWWWV....",
+    "....VWWWWWWV....",
+    "....VWWWWWWV....",
+    "....VVWWWWVV....",
+    ".....VVVVVV.....",
+  ],
+};
+const HEADS_SIDE: Record<string, Grid> = {
+  warrior: [
+    "......rr........",
+    ".....rrmm.......",
+    ".....mGGGGm.....",
+    "....mGGGGGGm....",
+    "....mGGGGwGm....",
+    "....gmmmmmmmm...",
+    "....mgGssesS....",
+    ".....mgSSSS.....",
+  ],
+  ranger: [
+    "................",
+    ".....nnnn.......",
+    "....nNNNNn......",
+    "...nNNNNNNn.....",
+    "...nNNNhhhNn....",
+    "...nNNhsssss....",
+    "....nNhssesS....",
+    ".....nnSSSS.....",
+  ],
+  mage: [
+    "......pp........",
+    ".....pPPp.......",
+    ".....pPqp.......",
+    "....pPPqPp......",
+    "....YYYYYY......",
+    "..ppPPPPPPPPPpp.",
+    "....WsssesS.....",
+    "....pWWWWWW.....",
+  ],
+  priest: [
+    "................",
+    ".....VVVV.......",
+    "....VWWWWV......",
+    "...VWWWWWWV.....",
+    "...VWWWWWWV.....",
+    "...VWWWVssss....",
+    "...VWWVssseS....",
+    "....VVVSSSS.....",
+  ],
+};
+const BODY_BACK: Grid = [
+  "....aTTTTTTa....",
+  "...aatTTTTtaa...",
+  "...stTTTTTTts...",
+  "....BBBBBBBB....",
+];
+const BODY_SIDE: Grid = [
+  ".....aTTTTa.....",
+  ".....aLTTTt.....",
+  ".....aLTTsst....",
+  ".....BBBBYB.....",
+];
+const LEGS_SIDE: Grid[] = [
+  [".....tTTTt......", "......ddd.......", "......dDD.......", "......DDDD......"],
+  [".....tTTTt......", ".....dd.dd......", ".....d...dd.....", "....DD...DDD...."],
+  [".....tTTTt......", "......dd.d......", "......dd.d......", ".....DDD.DD....."],
+];
+const ROBE_SIDE: Grid[] = [
+  [".....tTTTt......", ".....tTTTTt.....", "....tttTTTtt....", "......DDDD......"],
+  [".....tTTTt......", ".....tTTTTt.....", "....ttTTTTtt....", "....DD...DDD...."],
+  [".....tTTTt......", ".....tTTTTt.....", "....tttTTTtt....", ".....DDD.DD....."],
+];
+
+/** Orientations d'un héros : face (vers le bas), dos (vers le haut), profil (vers la droite ; miroir pour la gauche). */
+export const HERO_DIRS = ["down", "up", "side"] as const;
+export type HeroDir = typeof HERO_DIRS[number];
+
+/** Sprite d'un héros : classe + image d'animation (0 = repos, 1/2 = pas) + orientation. */
+export function heroGrid(cls: string, frame: number, dir: HeroDir = "down"): Grid {
   const st = CLASS_STYLE[cls] ?? CLASS_STYLE.warrior;
-  const body = BODY.map((r) => r.replace(/a/g, st.accent));
-  if (st.belt) body[3] = st.belt;
-  let low = (st.robe ? ROBE : LEGS)[frame % 3];
+  const side = dir === "side", back = dir === "up";
+  const heads = side ? HEADS_SIDE : back ? HEADS_BACK : HEADS;
+  const body = (side ? BODY_SIDE : back ? BODY_BACK : BODY).map((r) => r.replace(/a/g, st.accent));
+  if (st.belt) {
+    if (side) body[3] = st.belt.slice(1, 15).replace(/^\.\.\./, "....").padEnd(16, ".").replace("....bbbYYbbb", ".....bbbbYb").replace("....pppYYppp", ".....ppppYp").replace("....TTTYYTTT", ".....TTTTYT").padEnd(16, ".").slice(0, 16);
+    else body[3] = back ? st.belt.replace(/Y/g, st.belt[4]) : st.belt;
+  }
+  let low = (st.robe ? (side ? ROBE_SIDE : ROBE) : (side ? LEGS_SIDE : LEGS))[frame % 3];
   if (st.robeCol) low = low.map((r) => r.replace(/T/g, st.robeCol![0]).replace(/t/g, st.robeCol![1]));
-  return [...HEADS[cls] ?? HEADS.warrior, ...body, ...low];
+  return [...heads[cls] ?? heads.warrior, ...body, ...low];
 }
 
 // ── Monstres ─────────────────────────────────────────────────
