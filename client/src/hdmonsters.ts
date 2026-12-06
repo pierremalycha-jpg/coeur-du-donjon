@@ -130,8 +130,8 @@ const DRAW: Record<string, (p: Painter, f: number) => void> = {
     p.ell(cx + 18.8, 24.6, 3, 2.8, R.ogre);
     // tête : petite, front bas, défenses
     p.ell(cx, 10.4, 6.6, 6, R.ogre);
-    p.limb(cx - 5.4, 7.6, cx + 5.4, 7.6, 1.6, 1.6, R.ogre);
     for (const sx of [-1, 1]) {
+      p.line(cx + sx * 1.2, 8.4, cx + sx * 4.2, 7.2, "#43592a");
       p.px(cx + sx * 2.4, 9.4, RED_EYE).px(cx + sx * 2.4 + sx, 9.4, "#2a0808");
       p.limb(cx + sx * 3, 14.2, cx + sx * 3.8, 10.8, 1, 0.4, R.bone);
     }
