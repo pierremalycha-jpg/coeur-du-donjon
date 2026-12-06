@@ -212,10 +212,13 @@ export function installMinimap(scene: GameScene) {
       const me = id === scene.me;
       // vue à la première personne : cône du regard
       if (me && scene.fps.active && p.alive) {
-        const a = scene.fps.yaw, R = 6 * TILE;
+        const a = scene.fps.yaw, R = 10 * TILE;
         ctx.beginPath(); ctx.moveTo(P(x), P(y));
         ctx.arc(P(x), P(y), P(R), a - 0.67, a + 0.67); ctx.closePath();
-        ctx.fillStyle = "rgba(255, 240, 200, .22)"; ctx.fill();
+        const gr = ctx.createRadialGradient(P(x), P(y), 0, P(x), P(y), Math.max(1, P(R) - P(0)));
+        gr.addColorStop(0, "rgba(255, 240, 200, .5)"); gr.addColorStop(1, "rgba(255, 240, 200, .08)");
+        ctx.fillStyle = gr; ctx.fill();
+        ctx.strokeStyle = "rgba(255, 240, 200, .6)"; ctx.lineWidth = 1.5; ctx.stroke();
       }
       dot(x, y, me ? 7 : 6, p.alive ? col : "#555", me ? "#fff" : "#000");
     });

@@ -162,6 +162,8 @@ const SOUNDS: Record<string, Sfx> = {
     noise({ dur: 1.3, f: 400, to: 150, q: 0.7, vol: 0.4 * v, attack: 0.2, pan });
   },
   bossWind: (v, pan) => { tone({ f: 70, to: 140, dur: 0.6, type: "sawtooth", vol: 0.1 * v, attack: 0.3, pan }); noise({ dur: 0.6, f: 200, to: 700, q: 2, vol: 0.15 * v, attack: 0.3, pan }); },
+  // monstre ordinaire qui arme son coup (utile en vue à la première personne, où on ne voit pas derrière soi)
+  windup: (v, pan) => { tone({ f: 220, to: 360, dur: 0.16, type: "square", vol: 0.05 * v, attack: 0.04, pan }); noise({ dur: 0.18, f: 600, to: 1600, q: 3, vol: 0.06 * v, attack: 0.05, pan }); },
   bossSlam: (v, pan) => { tone({ f: 70, to: 28, dur: 0.55, vol: 0.65 * v, pan }); noise({ dur: 0.45, f: 700, to: 90, q: 0.5, filter: "lowpass", vol: 0.55 * v, pan }); },
   charge: (v, pan) => { noise({ dur: 0.55, f: 300, to: 1800, q: 1.2, vol: 0.35 * v, attack: 0.05, pan }); tone({ f: 60, to: 110, dur: 0.5, type: "sawtooth", vol: 0.15 * v, pan }); },
   wallHit: (v, pan) => { tone({ f: 60, to: 25, dur: 0.5, vol: 0.6 * v, pan }); for (let i = 0; i < 5; i++) noise({ dur: 0.06, f: vary(1300, 0.4), q: 3, vol: 0.2 * v, at: 0.04 + i * 0.05, pan }); },
@@ -226,9 +228,10 @@ const SOUNDS: Record<string, Sfx> = {
   count: (v) => { tone({ f: 220, to: 110, dur: 0.3, type: "triangle", vol: 0.22 * v }); tone({ f: 880, dur: 0.06, type: "square", vol: 0.04 * v }); },
 };
 
-let listenerX = 0, listenerY = 0;
-/** Position de l'« oreille » (centre de la caméra) pour l'atténuation et la stéréo. */
-export function setListener(x: number, y: number) { listenerX = x; listenerY = y; }
+let listenerX = 0, listenerY = 0, listenerYaw: number | null = null;
+/** Position de l'« oreille » (centre de la caméra) pour l'atténuation et la stéréo ;
+ *  avec un regard (vue à la première personne), la stéréo suit la tête et les sons de dos sont un peu étouffés. */
+export function setListener(x: number, y: number, yaw: number | null = null) { listenerX = x; listenerY = y; listenerYaw = yaw; }
 
 const lastPlayed = new Map<string, number>();
 /**
@@ -248,7 +251,12 @@ export function play(name: string, pos?: { x: number; y: number }, vol = 1) {
     const d = Math.hypot(dx, dy);
     v *= Math.max(0, 1 - Math.max(0, d - 220) / 900);
     if (v < 0.03) return;
-    pan = Math.max(-0.8, Math.min(0.8, dx / 600));
+    if (listenerYaw === null) pan = Math.max(-0.8, Math.min(0.8, dx / 600));
+    else {
+      const rel = Math.atan2(dy, dx) - listenerYaw;
+      pan = Math.max(-0.8, Math.min(0.8, Math.sin(rel) * Math.min(1, d / 200)));
+      if (Math.cos(rel) < -0.3) v *= 0.8;
+    }
   }
   f(v, pan);
 }

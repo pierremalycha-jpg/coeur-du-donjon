@@ -1614,7 +1614,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.invuln = HERO.hurtInvuln;
     p.kbx += kx * knock;
     p.kby += ky * knock;
-    this.broadcast("fx", { t: "hurt", id, x: p.x, y: p.y - 16, v: Math.round(dmg) });
+    this.broadcast("fx", { t: "hurt", id, x: p.x, y: p.y - 16, v: Math.round(dmg), kx: Math.round(kx * 100) / 100, ky: Math.round(ky * 100) / 100 });
     if (p.hp <= 0) {
       // Plume de phénix : se relève sur place, une seule fois
       const ph = p.relics.indexOf("phoenix");

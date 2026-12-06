@@ -19,7 +19,7 @@ import { LOOKS } from "./biomes";
 import { installPostFx, type GlowPipeline, type ToonPipeline } from "./postfx";
 import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbience, stopMusic } from "./sfx";
 import type { FloorStyle } from "./pixelart";
-import { onSettings, settings } from "./settings";
+import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
@@ -244,6 +244,13 @@ export class GameScene extends Phaser.Scene {
       if (this.role === "hero" && (e.code === "Space" || e.key === "Shift")) this.wantDash = true;
       if (this.role === "hero" && (e.key === "e" || e.key === "E")) this.wantSkill = true;
       if (this.role === "hero" && (e.key === "f" || e.key === "F")) this.wantTome = true;
+      if (this.role === "hero" && (e.key === "x" || e.key === "X")) this.fps.turnAround();
+      // C : passer de la vue à la première personne à la vue de dessus (regard à 360°) et inversement
+      if (this.role === "hero" && (e.key === "c" || e.key === "C")) {
+        const toFps = settings.heroView !== "fps";
+        setSetting("heroView", toFps ? "fps" : "top");
+        if (toFps) this.fps.requestLock();   // un appui de touche autorise la capture : pas de clic perdu
+      }
       if (this.role === "dm") {
         const key = e.key.toLowerCase();
         if (key === "e") { this.togglePossess(); return; }
@@ -432,7 +439,7 @@ export class GameScene extends Phaser.Scene {
   // ── Construction / destruction de la carte ───────────────────
   buildWorld() {
     const s = this.state;
-    this.clearWorld();
+    this.clearWorld(true);
     this.grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
     const er = s.entranceRoom;
     this.entrance = er && er.length === 4 ? { x: er[0], y: er[1], w: er[2], h: er[3] } : null;
@@ -711,7 +718,9 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.setZoom(this.heroZoom());
   }
 
-  clearWorld() {
+  /** keepLock : reconstruction pour un nouveau niveau, la vue FPS garde la souris capturée. */
+  clearWorld(keepLock = false) {
+    this.fps.deactivate(keepLock);
     this.mapImg?.destroy(); this.mapImg = undefined;
     this.fog?.destroy(); this.fog = undefined;
     this.fogRim?.destroy(); this.fogRim = undefined;
@@ -794,7 +803,8 @@ export class GameScene extends Phaser.Scene {
     else if (!this.possessed) this.updateFreeCamera(dt);
 
     const wv = this.cameras.main.worldView;
-    setListener(wv.centerX, wv.centerY);
+    if (this.fps.active) setListener(this.pred.x, this.pred.y, this.fps.yaw);
+    else setListener(wv.centerX, wv.centerY);
     const lantern = !!meP?.relics?.includes?.("lantern");
     const targetK = (lantern ? RELIC.lanternVision : 1) * (s.dark > 0 ? (lantern ? RELIC.lanternDark : SPELLS.dark.vision) : 1);
     this.visionK += (targetK - this.visionK) * lerpK(dt, 3);
@@ -991,6 +1001,8 @@ export class GameScene extends Phaser.Scene {
       let fx = 0, fy = 0;
       if (v.aimHold > 0 || v.swingT > 0) { fx = Math.cos(aim); fy = Math.sin(aim); }
       else if (Math.hypot(mx, my) > 0.01) { fx = v.mvx; fy = v.mvy; }
+      // immobile : un héros regarde là où il vise (un joueur en vue à la première personne tourne la tête)
+      else if (!local && p.alive) { fx = Math.cos(aim); fy = Math.sin(aim); }
       if ((fx || fy) && p.alive) {
         const ax = Math.abs(fx), ay = Math.abs(fy);
         let dir = v.dir, faceX = v.faceX;
@@ -1009,6 +1021,7 @@ export class GameScene extends Phaser.Scene {
       // l'arme pivote vers sa cible (visée en combat, direction du regard sinon)
       const target = armed ? aim : faceAng;
       v.wAng += Phaser.Math.Angle.Wrap(target - v.wAng) * lerpK(dt, armed ? 40 : 16);
+      v.wAng = Phaser.Math.Angle.Wrap(v.wAng);
       const wAng = v.wAng;
       let recoil = 0;
       if (v.swingT > 0) v.swingT -= dt;
@@ -2104,6 +2117,7 @@ export class GameScene extends Phaser.Scene {
   /** Éboulement : zone d'avertissement qui se remplit avant la chute (visible même dans le noir). */
   rockWarning(x: number, y: number, delay: number) {
     const R = SPELLS.rocks.radius;
+    this.fps.onZone(x, y, R, 0xffa040, delay);
     const g = this.add.graphics().setDepth(55).setPosition(x, y);
     this.tweens.addCounter({
       from: 0, to: 1, duration: delay * 1000,
@@ -2330,6 +2344,7 @@ export class GameScene extends Phaser.Scene {
           play(crit ? "crit" : "hit", m, mine ? 1 : 0.55);
         }
         if (mine) {
+          this.fps.onHitConfirm(crit);
           this.hitStopUntil = this.time.now + (crit ? 75 : 40);
           this.shake(crit ? 90 : 45, crit ? 0.0045 : 0.0016);
         }
@@ -2348,7 +2363,7 @@ export class GameScene extends Phaser.Scene {
           this.punch(1.012 + frac * 0.09);
           play("hurtMe");
           this.onHurtMe();
-          this.fps.onHurt();
+          this.fps.onHurt(m.kx ?? 0, m.ky ?? 0);
         } else play("hurt", m, 0.6);
         break;
       }
@@ -2390,6 +2405,7 @@ export class GameScene extends Phaser.Scene {
         break;
       }
       case "item": {
+        this.fps.onItem(m);
         const rar = ITEMS[m.k as keyof typeof ITEMS]?.rarity ?? "common";
         const col = rar === "epic" ? "#ffb040" : rar === "rare" ? "#80b8ff" : "#ffd060";
         this.floatText(m.x, m.y - 10, m.n ? `${m.n} (${m.d})` : "+50 PV", m.n ? col : "#ff7090", rar === "common" ? 14 : 16, rar === "common" ? 1400 : 2200);
@@ -2688,6 +2704,7 @@ export class GameScene extends Phaser.Scene {
         if (this.role === "dm") { this.floatText(m.x, m.y - 30, `+${m.v} mana`, "#c0a0ff", 16, 1200); play("soul", m); }
         break;
       case "meteorWarn": {
+        this.fps.onZone(m.x, m.y, m.r, 0xff7020, m.d);
         const g = this.add.graphics().setDepth(55).setPosition(m.x, m.y);
         this.tweens.addCounter({
           from: 0, to: 1, duration: m.d * 1000,
