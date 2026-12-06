@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/src/style.css" />
   <link rel="stylesheet" href="/src/ui-skin.css" />
   <link rel="stylesheet" href="/src/menus.css" />
+  <link rel="stylesheet" href="/src/hud.css" />
 </head>
 <body data-screen="boot" data-phase="lobby" data-role="none">
   <div id="game"></div>
@@ -113,10 +114,12 @@
       <div id="timer">0:00</div>
       <div class="bar heart"><div id="heart-fill"></div><span id="heart-txt">Cœur</span></div>
       <div class="bar boss" id="boss-bar"><div id="boss-fill"></div><span id="boss-txt">Boss</span></div>
+      <div class="top-row">
       <div id="objective"></div>
       <div id="invasion" title="Pillards évadés par la sortie du donjon : jauge pleine, le monde extérieur est envahi et le Maître gagne">
-        <div class="bar inv"><div id="inv-fill"></div><span id="inv-txt"></span></div>
+        <div class="bar inv"><div id="inv-fill"></div></div><span id="inv-txt"></span>
         <small id="inv-next"></small>
+      </div>
       </div>
     </div>
     <ul id="team"></ul>
@@ -124,16 +127,19 @@
     <div id="countdown"></div>
 
     <div id="hero-hud">
-      <div class="hero-name"><span id="hh-name"></span> <span id="hh-level"></span></div>
-      <div class="bar hp"><div id="hh-hp"></div><span id="hh-hp-txt"></span></div>
-      <div class="bar xp"><div id="hh-xp"></div></div>
-      <div class="hero-stats"><span id="hh-stats"></span></div>
-      <div id="hh-gear"></div>
-      <div id="hh-perks"></div>
-      <div class="hero-cds">
-        <span class="cd skill"><kbd>E</kbd><b id="hh-skill-name"></b><i><u id="hh-skill"></u></i></span>
-        <span class="cd dash"><kbd>Espace</kbd><b>Esquive</b><i><u id="hh-dash"></u></i></span>
+      <div class="orb hp" title="Points de vie"><div class="orb-liquid" id="hh-hp"></div><div class="orb-glass"></div><span id="hh-hp-txt"></span></div>
+      <div class="hh-mid">
+        <div id="hh-gear"></div>
+        <div class="actionbar">
+          <div class="act" title="Attaque (clic gauche, maintenir)"><img src="/ui/items/blade.png" alt="" /><kbd>Clic</kbd></div>
+          <div class="act" id="act-skill"><img id="hh-skill-ico" src="/ui/talents/flux.png" alt="" /><i class="sweep"></i><kbd>E</kbd><b id="hh-skill-name"></b><u id="hh-skill"></u></div>
+          <div class="act" id="act-dash" title="Esquive : invulnérable un court instant (Espace ou Maj)"><img src="/ui/items/boots.png" alt="" /><i class="sweep"></i><kbd>Espace</kbd><u id="hh-dash"></u></div>
+          <div class="act" id="act-tome"><img src="/ui/items/library.png" alt="" /><kbd>F</kbd><em id="hh-tome-n"></em></div>
+        </div>
+        <div id="hh-perks"></div>
+        <div class="hidden-legacy"><span id="hh-name"></span><span id="hh-stats"></span></div>
       </div>
+      <div class="orb xp" title="Expérience"><div class="orb-liquid" id="hh-xp"></div><div class="orb-glass"></div><span id="hh-level"></span></div>
     </div>
 
     <div id="perk-pick">
@@ -143,19 +149,22 @@
     </div>
 
     <div id="dm-hud">
-      <div class="bar mana"><div id="dm-fill"></div><span id="dm-txt"></span></div>
-      <div id="dm-prog">
-        <img src="/ui/talents/throne.png" alt="" />
-        <span id="dm-lvl">Maître niv. 1</span>
-        <div class="bar xp"><div id="dm-xp"></div></div>
-        <div id="dm-tal"></div>
-      </div>
-      <div id="dm-boss" class="boss-pick mini"></div>
-      <div id="dm-orders"><button id="btn-possess" class="slot possess" title="Incarner : survole un monstre (ou rien, pour ton boss) et appuie sur E"><img src="/ui/talents/possess.png" alt="" /><span>Incarner</span><b>[E]</b></button></div>
-      <div id="palette"></div>
-      <div class="dm-row">
-        <span id="dm-hint"></span>
-        <button id="btn-ready" class="primary small">Ouvrir le donjon !</button>
+      <div class="orb mana" title="Mana (or pendant la préparation)"><div class="orb-liquid" id="dm-fill"></div><div class="orb-glass"></div><span id="dm-txt"></span></div>
+      <div class="dm-mid">
+        <div class="dm-top">
+          <div id="dm-prog" title="Niveau du Maître : chaque niveau donne un talent">
+            <span id="dm-lvl">1</span>
+            <div class="bar xp"><div id="dm-xp"></div></div>
+            <div id="dm-tal"></div>
+          </div>
+          <span id="dm-hint"></span>
+          <button id="btn-ready" class="primary small">Ouvrir le donjon</button>
+        </div>
+        <div id="dm-boss" class="boss-pick mini"></div>
+        <div class="dm-bars">
+          <div id="palette"></div>
+          <div id="dm-orders"><button id="btn-possess" class="slot possess" title="Incarner : survole un monstre (ou rien, pour ton boss) et appuie sur E"><img src="/ui/talents/possess.png" alt="" /><span>Incarner</span><b>E</b></button></div>
+        </div>
       </div>
     </div>
 
@@ -164,7 +173,7 @@
         <img id="end-icon" class="bicon" src="/ui/ic-heart.png" alt="" />
         <div id="end-result"></div>
         <h2 id="end-title"></h2>
-        <p id="end-sub"></p>
+        <p id="end-sub" hidden></p>
         <ul id="end-stats"></ul>
         <div id="end-renown"></div>
         <button id="btn-lobby" class="primary">Retour au salon</button>
@@ -225,7 +234,7 @@
           <li><b>Explorez</b> le dédale et battez les monstres pour monter de niveau.</li>
           <li>Actionnez les <b>3 leviers</b> (lueurs dorées) : ils ouvrent la chambre du cœur.</li>
           <li><b>Brisez le cœur</b>. S'il se réveille, abattez d'abord son boss.</li>
-          <li><b>Gardez la sortie</b> : le Maître lâche des meutes de <b>pillards</b> qui foncent vers la porte du donjon (points orange sur la carte). Trop d'évadés et vous perdez. Un héros seul ne les arrête pas tous : envoyez-en deux. La barricade les ralentit ; restez à côté pour la réparer. Plus d'invasion une fois la chambre du cœur ouverte.</li>
+          <li><b>Gardez la sortie</b> : arrêtez les <b>pillards</b> (orange sur la carte) avant la porte. Mieux vaut y aller à deux.</li>
         </ol>
         <dl class="keys">
           <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Se déplacer</dd>
@@ -242,8 +251,8 @@
         <ol class="steps">
           <li><b>Préparation</b> : pose monstres et pièges avec ton or, puis ouvre le donjon.</li>
           <li><b>En partie</b>, dépense ta mana : monstres hors de vue des héros, et sorts.</li>
-          <li><b>Invasion</b> (<kbd>V</kbd>) : lâche une meute de pillards loin de la sortie. Ils courent vers la porte sans se battre ; si la jauge se remplit, tu gagnes. Une meute toutes les 30 s, jusqu'à ce que les héros ouvrent la chambre du cœur.</li>
-          <li>Survole un de tes monstres et appuie sur <b>E</b> pour l'incarner (ZQSD, clic pour frapper). Quand ton <b>boss</b> se réveille, donne-lui des ordres ou incarne-le aussi.</li>
+          <li><b>Invasion</b> (<kbd>V</kbd>) : lâche des pillards vers la sortie. Jauge pleine : tu gagnes.</li>
+          <li><b>Incarne</b> un monstre survolé avec <kbd>E</kbd>, ou ton boss quand il se réveille.</li>
         </ol>
         <dl class="keys">
           <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Monstres</dd>

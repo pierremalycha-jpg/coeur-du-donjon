@@ -41,6 +41,8 @@ new Phaser.Game({
 });
 
 let room: Room<any, any> | null = null;
+/** Icône de la compétence de chaque classe dans la barre d'actions du héros. */
+const SKILL_ICON: Record<string, string> = { warrior: "talents/flux", ranger: "items/phoenix", mage: "ic-mana", priest: "items/aegis" };
 /** Vrai quand le joueur quitte la partie de lui-même (menu de pause). */
 let leaving = false;
 installMinimap(scene);
@@ -85,9 +87,20 @@ function setBar(fill: HTMLElement, pct: number, flash = false) {
   if (flash && pct < prev - 0.3) replay(bar, "hitflash");
 }
 
+// ── Orbes (vie du héros, XP, mana du Maître) : le liquide monte et descend ──
+const orbPrev = new WeakMap<HTMLElement, number>();
+function setOrb(liquid: HTMLElement, pct: number, flash = false) {
+  pct = Math.max(0, Math.min(100, pct));
+  const prev = orbPrev.get(liquid) ?? pct;
+  orbPrev.set(liquid, pct);
+  liquid.style.height = `${pct}%`;
+  if (flash && pct < prev - 0.3) replay(liquid.parentElement!, "hitflash");
+}
+
 // l'éclair blanc d'une barre touchée ne doit pas bloquer ses autres animations (boss enragé…)
 document.addEventListener("animationend", (e) => {
   if (e.animationName === "bar-hit") (e.target as HTMLElement).parentElement?.classList.remove("hitflash");
+  if (e.animationName === "orb-hit") (e.target as HTMLElement).classList.remove("hitflash");
   if (e.animationName === "deny-shake") (e.target as HTMLElement).classList.remove("deny");
 });
 
@@ -317,7 +330,8 @@ function renderClassPick(me: any) {
   }
   classCards.forEach((c) => c.el.classList.toggle("sel", c.cls === me.cls));
   const d = classOf(me.cls);
-  $("class-desc").innerHTML = `<b>${d.name}</b> — ${d.desc}<br>Compétence <b>${d.skill.name}</b> : ${d.skill.desc}`;
+  $("class-desc").innerHTML = `<b>${d.skill.name}</b> : ${d.skill.desc}`;
+  $("class-desc").title = `${d.name} — ${d.desc}`;
 }
 
 function playerLi(p: any, id: string) {
@@ -419,7 +433,7 @@ const slots = TOOLS.map((t) => {
   const name = document.createElement("span"); name.textContent = t.label;
   if (!el.title) el.title = t.label; else el.title = `${t.label} — ${el.title}`;
   const cost = document.createElement("span"); cost.className = "cost";
-  const key = document.createElement("b"); key.textContent = `[${t.key}]`;
+  const key = document.createElement("b"); key.textContent = t.key.toUpperCase();
   el.append(name, cost, key);
   el.onclick = () => scene.setTool(scene.tool === t ? null : t);
   // un petit espace entre monstres, pièges et sorts
@@ -435,7 +449,7 @@ const orderSlots = ORDER_TOOLS.map((t) => {
   el.className = "slot order";
   const name = document.createElement("span");
   const cost = document.createElement("span"); cost.className = "cost";
-  const key = document.createElement("b"); key.textContent = `[${t.key.toUpperCase()}]`;
+  const key = document.createElement("b"); key.textContent = t.key.toUpperCase();
   el.append(name, cost, key);
   el.onclick = () => scene.pickTool(t);
   $("dm-orders").append(el);
@@ -613,7 +627,7 @@ function renderTalents(s: any, me: any) {
 }
 let dmTalKey = "";
 function renderDmProg(s: any) {
-  $("dm-lvl").textContent = `Maître niv. ${s.dmLevel}`;
+  $("dm-lvl").textContent = `Niv. ${s.dmLevel}`;
   const max = s.dmLevel >= DM_PROG.maxLevel;
   $("dm-xp").style.width = `${max ? 100 : (100 * s.dmXp) / s.dmXpNext}%`;
   $("dm-prog").classList.toggle("ready", s.dmPicks > 0);
@@ -659,12 +673,13 @@ function renderObjective(s: any, boss: boolean, role?: string) {
   let n = 0, of = 0;
   s.features?.forEach((f: any) => { if (f.kind === "lever") { of++; if (f.v >= 2) n++; } });
   const hero = role !== "dm";
+  // leviers : une pastille par levier, allumée quand il est actionné
   const txt = s.phase !== "run" ? ""
-    : of && n < of ? `Leviers ${n} / ${of}`
+    : of && n < of ? `<span>Leviers</span>${Array.from({ length: of }, (_, i) => `<i class="pip${i < n ? " on" : ""}"></i>`).join("")}`
     : boss ? (hero ? "Abattez le boss" : "Ton boss défend le cœur")
-    : hero ? "Détruisez le cœur" : "La chambre du cœur est ouverte";
+    : hero ? "Détruisez le cœur" : "Chambre du cœur ouverte";
   const el = $("objective");
-  if (el.textContent !== txt) { el.textContent = txt; if (txt) replay(el, "pop"); }
+  if (el.innerHTML !== txt) { el.innerHTML = txt; if (txt) replay(el, "pop"); }
 }
 
 // Jauge d'invasion (pillards évadés) et recharge des meutes, visibles des deux camps
@@ -677,14 +692,12 @@ function renderInvasion(s: any, role?: string) {
   let scouts = 0;
   s.monsters?.forEach((m: any) => { if (m.kind === "scout") scouts++; });
   const shut = !s.tiles?.includes("4");
-  const txt = `Invasion ${s.invasion} / ${s.invasionMax}`;
+  const txt = `${s.invasion} / ${s.invasionMax}`;
   if ($("inv-txt").textContent !== txt) $("inv-txt").textContent = txt;
   const hero = role !== "dm";
-  const next = s.phase !== "run" ? ""
-    : scouts ? (hero ? `${scouts} pillard${scouts > 1 ? "s" : ""} fonce${scouts > 1 ? "nt" : ""} vers la sortie !` : `${scouts} pillard${scouts > 1 ? "s" : ""} en route vers la sortie`)
-    : shut ? "Chambre du cœur ouverte : plus d'invasion"
-    : s.cdWave > 0 ? `Prochaine meute possible dans ${Math.ceil(s.cdWave)} s`
-    : hero ? "Une meute peut surgir à tout moment" : "Meute prête (V)";
+  // une seule phrase, et seulement quand des pillards courent vers la sortie
+  const next = s.phase !== "run" || !scouts ? ""
+    : hero ? `${scouts} pillard${scouts > 1 ? "s" : ""} vers la sortie !` : `${scouts} pillard${scouts > 1 ? "s" : ""} en route`;
   if ($("inv-next").textContent !== next) $("inv-next").textContent = next;
   el.classList.toggle("alert", scouts > 0);
   el.classList.toggle("done", shut && !scouts);
@@ -772,24 +785,36 @@ function updateHud() {
   else { if (talKey) { talKey = ""; $("perk-pick").classList.remove("dm", "show"); $("perk-pick").querySelector("h3")!.firstChild!.textContent = "Amélioration ! "; perkKey = ""; } renderPerks(me?.role === "hero" ? me : null); }
   if (me?.role === "hero") {
     $("hh-name").textContent = me.name;
-    $("hh-level").textContent = `${classOf(me.cls).name} · niveau ${me.level}`;
-    setBar($("hh-hp"), (100 * me.hp) / me.maxHp, true);
-    $("hh-hp-txt").textContent = `${Math.ceil(me.hp)} / ${me.maxHp}`;
-    $("hh-xp").style.width = `${(100 * me.xp) / me.xpNext}%`;
-    const wdmg = (me.weapon ? WEAPON.flatDmg : 0) + WEAPON.forgeDmg * me.wl;
-    $("hh-stats").textContent = `Dégâts ${Math.round(heroDamage(me.cls, me.level, me.dmgBonus + wdmg) * me.dmgMult)} · Vitesse ${Math.round(me.speed)} · Éliminations ${me.kills}`;
+    $("hh-level").innerHTML = `<small>niv.</small>${me.level}`;
+    setOrb($("hh-hp"), (100 * me.hp) / me.maxHp, true);
+    $("hh-hp-txt").textContent = `${Math.ceil(me.hp)}`;
+    setOrb($("hh-xp"), (100 * me.xp) / me.xpNext);
     renderGear(me);
     const sk = classOf(me.cls).skill;
     $("hh-skill-name").textContent = sk.name;
-    $("hh-skill").style.width = `${100 * (1 - me.skillCd / (skillCdFor(me.cls, me.perks) * (me.relics.includes("hourglass") ? RELIC.hourglass : 1)))}%`;
+    const skIco = `/ui/${SKILL_ICON[me.cls] ?? "talents/flux"}.png`;
+    if (!$<HTMLImageElement>("hh-skill-ico").src.endsWith(skIco)) $<HTMLImageElement>("hh-skill-ico").src = skIco;
+    $("act-skill").title = `${sk.name} : ${sk.desc} (clic droit ou E)`;
+    const skRdy = 1 - me.skillCd / (skillCdFor(me.cls, me.perks) * (me.relics.includes("hourglass") ? RELIC.hourglass : 1));
+    $("act-skill").style.setProperty("--rdy", String(Math.max(0, Math.min(1, skRdy))));
+    $("act-skill").classList.toggle("cd", me.skillCd > 0);
+    const dRdy = 1 - scene.pred.dashCd / HERO.dashCd;
+    $("act-dash").style.setProperty("--rdy", String(Math.max(0, Math.min(1, dRdy))));
+    $("act-dash").classList.toggle("cd", scene.pred.dashCd > 0);
+    const tome = me.tome && me.tomeN > 0 ? TOMES[me.tome as TomeKind] : null;
+    $("act-tome").classList.toggle("show", !!tome);
+    if (tome) { $("act-tome").title = `${tome.name} : ${tome.desc} (F)`; $("hh-tome-n").textContent = String(me.tomeN); }
+    // améliorations : dans l'infobulle de l'orbe d'expérience plutôt qu'à l'écran
     const chips: string[] = [];
-    me.perks.forEach((n: number, id: string) => { if (PERKS[id]) chips.push(`<span title="${PERKS[id].desc}">${PERKS[id].name}${n > 1 ? ` ×${n}` : ""}</span>`); });
+    me.perks.forEach((n: number, id: string) => { if (PERKS[id]) chips.push(`${PERKS[id].name}${n > 1 ? ` ×${n}` : ""}`); });
     body.classList.toggle("low-hp", me.alive && me.hp < me.maxHp * 0.3);
     body.classList.toggle("cursed", me.alive && me.cursed > 0);
-    const html = chips.join("");
-    if (html !== perksHtml) $("hh-perks").innerHTML = perksHtml = html;
-    $("hh-skill").style.opacity = me.skillCd > 0 ? "0.45" : "1";
-    $("hh-dash").style.width = `${100 * (1 - scene.pred.dashCd / HERO.dashCd)}%`;
+    const html = chips.join(", ");
+    if (html !== perksHtml) {
+      perksHtml = html;
+      (document.querySelector(".orb.xp") as HTMLElement).title = `Niveau ${me.level}` + (html ? ` — améliorations : ${html}` : "");
+    }
+    void heroDamage; void WEAPON;
   }
 
   if (me?.role === "dm") {
@@ -797,14 +822,15 @@ function updateHud() {
     renderBossPick(s, me);
     const res = prep ? s.gold : s.mana;
     const max = prep ? GAME.prepGold : s.manaMax;
-    setBar($("dm-fill"), (100 * res) / max);
-    $("dm-txt").textContent = prep ? `Or : ${Math.floor(res)}` : `Mana : ${Math.floor(res)} / ${max}`;
+    setOrb($("dm-fill"), (100 * res) / max);
+    const rtxt = `<b>${Math.floor(res)}</b><small>${prep ? "or" : "mana"}</small>`;
+    if ($("dm-txt").innerHTML !== rtxt) $("dm-txt").innerHTML = rtxt;
     for (const sl of slots) {
       if (sl.t.a === "wave") {
         // Meute de pillards : en jeu seulement, avec recharge, tant que la chambre du cœur est fermée
         const c = toolCost(sl.t, false, s.bossKind, s.dmTalents, heroCount(s));
         const shut = !s.tiles?.includes("4");
-        sl.cost.textContent = prep ? "en jeu" : shut ? "terminé" : s.cdWave > 0 ? `recharge ${Math.ceil(s.cdWave)} s` : `${c} mana`;
+        sl.cost.textContent = prep ? "" : shut ? "—" : s.cdWave > 0 ? `${Math.ceil(s.cdWave)} s` : `${c}`;
         sl.el.classList.toggle("poor", prep || shut || s.cdWave > 0 || s.mana < c);
         sl.el.style.setProperty("--cd", prep || shut ? "1" : String(Math.min(1, s.cdWave / INVASION.cd)));
         continue;
@@ -813,13 +839,13 @@ function updateHud() {
         // Sorts : uniquement pendant l'exploration, avec recharge
         const cd = spellCd(s, sl.t.k);
         const c = toolCost(sl.t, false);
-        sl.cost.textContent = prep ? "en jeu" : cd > 0 ? `recharge ${Math.ceil(cd)} s` : `${c} mana`;
+        sl.cost.textContent = prep ? "" : cd > 0 ? `${Math.ceil(cd)} s` : `${c}`;
         sl.el.classList.toggle("poor", prep || cd > 0 || s.mana < c);
         sl.el.style.setProperty("--cd", prep ? "1" : String(cd / SPELLS[sl.t.k as SpellKind].cd));
         continue;
       }
       const c = toolCost(sl.t, prep, s.bossKind, s.dmTalents);
-      sl.cost.textContent = `${c} ${prep ? "or" : "mana"}`;
+      sl.cost.textContent = `${c}`;
       sl.el.classList.toggle("poor", res < c);
     }
     const boss = bossOf(s);
@@ -830,7 +856,7 @@ function updateHud() {
         const O = os[Number(sl.t.k)], cd = orderCd(s, sl.t.k), oc = orderCost(s, boss.kind, Number(sl.t.k));
         sl.name.textContent = O.name;
         sl.el.title = O.desc;
-        sl.cost.textContent = cd > 0 ? `recharge ${Math.ceil(cd)} s` : `${oc} mana`;
+        sl.cost.textContent = cd > 0 ? `${Math.ceil(cd)} s` : `${oc}`;
         sl.el.classList.toggle("poor", cd > 0 || s.mana < oc || boss.st !== 0);
         sl.el.style.setProperty("--cd", String(Math.min(1, cd / O.cd)));
       }
@@ -867,21 +893,21 @@ function renderGear(me: any) {
     const d = ITEMS[r as ItemKind];
     slot(r, `${d.name} — ${d.desc}`, "epic" + (r === "aegis" && me.ward > 0 ? " cd" : ""));
   }
-  if (me.tome && me.tomeN > 0) {
-    const t = TOMES[me.tome as TomeKind];
-    slot("library", `${t.name} — ${t.desc} (touche F)`, "tome", `${t.name} ×${me.tomeN} [F]`);
-  }
+  // le grimoire a sa case dans la barre d'actions (touche F)
 }
 
 function showEnd(s: any) {
   const me = s.players.get(room!.sessionId);
   const heroesWon = s.winner === "heroes";
   const iWon = (me?.role === "dm") !== heroesWon;
-  $<HTMLImageElement>("end-icon").src = heroesWon ? "/ui/ic-heart.png" : "/ui/ic-boss.png";
+  $<HTMLImageElement>("end-icon").src = heroesWon ? "/ui/ic-heart.png" : s.endWhy === "invasion" || me?.role === "dm" ? "/ui/ic-boss.png" : "/ui/ic-time.png";
   $("end").className = me?.role === "none" || !me ? "" : iWon ? "win" : "lose";
   $("end-result").textContent = me?.role === "none" || !me ? "Fin de partie" : iWon ? "Victoire" : "Défaite";
   const invaded = !heroesWon && s.endWhy === "invasion";
-  $("end-title").textContent = heroesWon ? "Le cœur du donjon est détruit !" : invaded ? "Le monde extérieur est envahi !" : "Le donjon a tenu bon !";
+  const dmSide = me?.role === "dm";
+  $("end-title").textContent = heroesWon ? (dmSide ? "Ton cœur a été brisé…" : "Le cœur du donjon est détruit !")
+    : invaded ? (dmSide ? "Tes pillards ont envahi le monde !" : "Les pillards se sont échappés…")
+    : dmSide ? "Le donjon a tenu bon !" : "Le temps est écoulé… le cœur bat encore.";
   $("end-sub").textContent = (iWon ? "Victoire" : "Défaite") + (heroesWon ? " — les héros triomphent."
     : invaded ? ` — ${s.invasion} pillards ont franchi la porte du donjon.` : " — le temps est écoulé, le Maître l'emporte.");
   const ul = $("end-stats");
@@ -897,7 +923,7 @@ function showEnd(s: any) {
     const tal: string[] = [];
     s.dmTalents.forEach((n: number, id: string) => tal.push(`${TALENTS[id]?.name ?? id}${n > 1 ? ` ×${n}` : ""}`));
     const li = document.createElement("li");
-    li.textContent = `${p.name} (${DM_RANKS[p.dmRank]?.title ?? "Maître"}) — niveau ${s.dmLevel}${tal.length ? ` · ${tal.join(", ")}` : ""}${me?.role !== "dm" && s.dmRenown ? ` · +${s.dmRenown} renommée` : ""}`;
+    li.textContent = `${p.name} (${DM_RANKS[p.dmRank]?.title ?? "Maître"}) — niveau ${s.dmLevel}${tal.length ? ` · ${tal.join(", ")}` : ""}`;
     ul.append(li);
   });
   $("banner").classList.remove("show");
@@ -936,6 +962,8 @@ setInterval(applyHandHue, 2000);
 
 // ── Démarrage : intro du studio puis menu ; lien « auto » = on rejoint tout de suite ──
 setToast((m) => toast(m));
+// pillard dessiné devant la jauge d'invasion
+$("invasion").prepend(paletteIcon("scout"));
 initNav({
   escapeBusy: () => body.dataset.role === "dm" && (!!scene.tool || scene.possessed),
   setGameKeys: (on) => { const k = scene.input?.keyboard; if (k) { k.enabled = on; if (!on) k.resetKeys(); } },
