@@ -8,7 +8,7 @@
 // ─────────────────────────────────────────────────────────────
 import { HERO_COLORS, TILE, isBoss } from "../../shared/constants";
 import { FLOOR, GATE, LAVA, WALL, WATER } from "../../shared/dungeon";
-import type { GameScene } from "./GameScene";
+import { LAIR_TINT, type GameScene } from "./GameScene";
 import "./minimap.css";
 
 const PX = 4;   // pixels de canevas par tuile (les points restent nets une fois réduits)
@@ -29,6 +29,7 @@ export function installMinimap(scene: GameScene) {
   const base = document.createElement("canvas"), fog = document.createElement("canvas");
   let mapKey = "", tilesSeen = "", w = 0, h = 0;
   let explored = new Uint8Array(0);
+  const seenLairs = new Set<string>();   // repaires aperçus par l'équipe (héros)
   let fogImg: ImageData | null = null, fogDirty = false;
   let big = false;
   let role = "";
@@ -61,6 +62,7 @@ export function installMinimap(scene: GameScene) {
 
   function resetFog() {
     explored = new Uint8Array(w * h);
+    seenLairs.clear();
     fog.width = w; fog.height = h;
     const fctx = fog.getContext("2d")!;
     fogImg = fctx.createImageData(w, h);
@@ -95,8 +97,8 @@ export function installMinimap(scene: GameScene) {
     box.classList.toggle("big", on);
     body.classList.toggle("mm-big", on);
     legend.innerHTML = !on ? "" : role === "dm"
-      ? `<span><i class="lg hero"></i>Héros</span><span><i class="lg mon"></i>Monstres</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg mimic"></i>Mimiques</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg scout"></i>Pillards</span><span class="hint">Clic : y aller · Tab : fermer</span>`
-      : `<span><i class="lg me"></i>Toi</span><span><i class="lg hero"></i>Équipe</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg scout"></i>Pillards</span><span><i class="lg exit"></i>Sortie</span><span class="hint">Tab : fermer</span>`;
+      ? `<span><i class="lg hero"></i>Héros</span><span><i class="lg mon"></i>Monstres</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg mimic"></i>Mimiques</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg scout"></i>Pillards</span><span class="hint">Clic : y aller · Tab : fermer</span>`
+      : `<span><i class="lg me"></i>Toi</span><span><i class="lg hero"></i>Équipe</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg scout"></i>Pillards</span><span><i class="lg exit"></i>Sortie</span><span class="hint">Tab : fermer</span>`;
   }
 
   // Tab : agrandir / réduire ; Échap ferme la grande carte avant le menu de pause
@@ -184,7 +186,16 @@ export function installMinimap(scene: GameScene) {
       ctx.fillStyle = "#ff3048"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#000"; ctx.stroke();
     }
     // monstres (Maître), ou ceux que l'équipe voit en ce moment (héros)
-    s.monsters.forEach((m: any) => {
+    s.monsters.forEach((m: any, id: string) => {
+      // repaires : toujours pour le Maître ; pour les héros, une fois aperçus (ils restent notés sur la carte)
+      if (m.kind === "lair") {
+        if (role === "hero") { if (scene.heroCanSee(m.x, m.y)) seenLairs.add(id); else if (!seenLairs.has(id)) return; }
+        const x = P(m.x), y = P(m.y), r = 6 * K;
+        ctx.beginPath(); ctx.moveTo(x - r, y + r * 0.7); ctx.lineTo(x, y - r); ctx.lineTo(x + r, y + r * 0.7); ctx.closePath();
+        ctx.fillStyle = "#" + (LAIR_TINT[m.sub] ?? 0xffffff).toString(16).padStart(6, "0"); ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = "#000"; ctx.stroke();
+        return;
+      }
       // les pillards sont repérés partout : les héros doivent pouvoir les intercepter
       if (m.kind === "scout") { dot(m.x, m.y, 3.5, `rgba(255, 120, 60, ${0.6 + 0.4 * blink})`, "#000"); return; }
       if (role === "hero" && !scene.heroCanSee(m.x, m.y)) return;

@@ -2,11 +2,12 @@
 // Usage : npx tsx tools/bots.ts [url] [nombre de héros] [boss|lich|spider] [equipes] [incarne] [solo] [invasion]
 //  « solo » : les héros sont les héros-bots du serveur (mode solo du Maître) au lieu de clients.
 //  « invasion » : le MJ-bot lâche des meutes de pillards vers la porte dès qu'il le peut.
+//  « unite » : ancien MJ-bot qui pose ses monstres un par un (serveur CDD_TEST=1) au lieu de poser des repaires.
 //  CDD_SPEED=k (serveur et script) : partie k fois plus rapide.
 //  « equipes » (serveur lancé avec CDD_TEST=1) : chaque héros reçoit d'office une arme rare,
 //  une relique et un grimoire, pour mesurer l'équilibrage d'une équipe qui a pillé le donjon.
 import { Client } from "../client/node_modules/@colyseus/sdk/build/index.mjs";
-import { BOSS_ORDERS, CLASS_IDS, GAME, INPUT_DT, INVASION, TILE, isBoss, packSize } from "../shared/constants";
+import { BOSS_ORDERS, CLASS_IDS, GAME, INPUT_DT, INVASION, LAIR, LAIR_KINDS, TILE, isBoss, lairTier, packSize } from "../shared/constants";
 import { Grid, bfs } from "../shared/dungeon";
 
 const url = process.argv[2] ?? "http://localhost:2567";
@@ -19,6 +20,7 @@ const explore = flags.includes("explore");   // les héros-bots explorent et ouv
 const smartDm = flags.includes("malin");     // le MJ-bot défend le chemin du cœur
 const solo = flags.includes("solo");           // héros-bots du serveur
 const invasion = flags.includes("invasion");   // le MJ-bot lâche des pillards
+const lairs = !flags.includes("unite");        // le MJ-bot pose des repaires (sinon des monstres à l'unité)
 const biomeArg = flags.find((f) => f.startsWith("lieu="))?.slice(5);
 const SPEED = Math.max(1, Number(process.env.CDD_SPEED) || 1);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms / SPEED));
@@ -76,8 +78,17 @@ const pathToHeart: { tx: number; ty: number }[] = [];
     tx = bx; ty = by; pathToHeart.push({ tx, ty });
   }
 }
-const dmPlace = async (a: "trap" | "spawn", k: string, tx: number, ty: number) => { dm.send("dm", { a, k, x: (tx + 0.5) * TILE, y: (ty + 0.5) * TILE }); await sleep(25); };
-if (smartDm) {
+const dmPlace = async (a: "trap" | "spawn" | "lair", k: string, tx: number, ty: number) => { dm.send("dm", { a, k, x: (tx + 0.5) * TILE, y: (ty + 0.5) * TILE }); await sleep(25); };
+const lairCount = () => [...s.monsters.values()].filter((m: any) => m.kind === "lair").length;
+if (smartDm && lairs) {
+  // MJ-bot à repaires : un repaire à un levier, deux sur le chemin du cœur, le reste de l'or en pièges
+  const P = pathToHeart.filter((t) => !inEntrance(t.tx, t.ty) && openGrid.tileAt(t.tx, t.ty) === 1 && grid.tileAt(t.tx, t.ty) === 1);
+  const n = P.length;
+  const lv = [...s.features.values() as any].filter((f: any) => f.kind === "lever");
+  if (lv[0]) await dmPlace("lair", "brute", Math.floor(lv[0].x / TILE) + 2, Math.floor(lv[0].y / TILE) + 1);
+  for (const [k, f] of [["grunt", 0.85], ["archer", 0.55]] as const) if (n) { const t = P[Math.min(n - 1, Math.floor(f * n))]; await dmPlace("lair", k, t.tx, t.ty); }
+  for (const [k, f] of [["flames", 0.7], ["pit", 0.5], ["spikes", 0.35], ["spikes", 0.8]] as const) if (n && s.gold >= 30) { const t = P[Math.min(n - 1, Math.floor(f * n))]; await dmPlace("trap", k, t.tx, t.ty); }
+} else if (smartDm) {
   // MJ-bot « malin » : gardiens solides près du cœur, pièges et monstres en relais sur le chemin
   const P = pathToHeart.filter((t) => !inEntrance(t.tx, t.ty) && openGrid.tileAt(t.tx, t.ty) === 1 && grid.tileAt(t.tx, t.ty) === 1);
   const n = P.length;
@@ -118,7 +129,7 @@ await sleep(200);
 if (geared) {
   dm.send("test", { give: "thunder" }); dm.send("test", { give: "aegis" }); dm.send("test", { tome: "meteor" });
 }
-let orders = 0, bossWokeAt = -1, bossDiedAt = -1;
+let orders = 0, bossWokeAt = -1, bossDiedAt = -1, peakMon = 0, lairSent = 0;
 const orderLoop = every(() => {
   if (s.phase !== "run") return;
   const boss: any = [...s.monsters.values()].find((m: any) => isBoss(m.kind));
@@ -200,6 +211,25 @@ const dmLoop = every(() => {
   if (s.cdRocks <= 0 && s.mana >= 50 && Math.random() < 0.5) { dm.send("dm", { a: "spell", k: "rocks", x: me.x, y: me.y }); return; }
   if (s.cdCurse <= 0 && s.mana >= 60) { dm.send("dm", { a: "spell", k: "curse", x: me.x + 10, y: me.y }); return; }
   if (s.cdDark <= 0 && s.mana >= 75) { dm.send("dm", { a: "spell", k: "dark", x: me.x, y: me.y }); return; }
+  if (lairs) {
+    // un nouveau repaire entre le héros le plus avancé et le cœur, dès que la limite et la mana le permettent
+    const tier = lairTier(s.dmLevel);
+    const kinds = ["grunt", "archer", "grunt", "brute", "necro"] as const;
+    const k = kinds[Math.floor(Math.random() * kinds.length)];
+    if (lairCount() >= LAIR.max[tier] || s.mana < LAIR_KINDS[k].cost) return;
+    const lead: any = alive.reduce((b: any, p: any) => { const d = heartDistOpen[Math.floor(p.y / TILE) * grid.w + Math.floor(p.x / TILE)]; return !b || d < b.d ? { p, d } : b; }, null);
+    for (let n = 0; n < 40; n++) {
+      const a = Math.random() * Math.PI * 2, d = GAME.spawnMinDist + 40 + Math.random() * 160;
+      const x = lead.p.x + Math.cos(a) * d, y = lead.p.y + Math.sin(a) * d;
+      if (!grid.isFloorAt(x, y)) continue;
+      const v = heartDistOpen[Math.floor(y / TILE) * grid.w + Math.floor(x / TILE)];
+      if (v < 0 || (smartDm && n < 20 && v >= lead.d)) continue;
+      if (alive.some((p: any) => Math.hypot(p.x - x, p.y - y) < GAME.spawnMinDist + 8)) continue;
+      dm.send("dm", { a: "lair", k, x, y }); lairSent++;
+      return;
+    }
+    return;
+  }
   if (smartDm) {
     // on vise le héros le plus avancé et on fait surgir un monstre entre lui et le cœur
     const lead: any = alive.reduce((b: any, p: any) => { const d = heartDistOpen[Math.floor(p.y / TILE) * grid.w + Math.floor(p.x / TILE)]; return !b || d < b.d ? { p, d } : b; }, null);
@@ -324,11 +354,12 @@ while (s.phase === "run" && (Date.now() - t0) * SPEED < 260_000) {
   const bossNow = [...s.monsters.values()].some((m: any) => isBoss(m.kind));
   if (bossNow && bossWokeAt < 0) bossWokeAt = s.timer;
   if (!bossNow && bossWokeAt >= 0 && bossDiedAt < 0) bossDiedAt = s.timer;
+  peakMon = Math.max(peakMon, s.monsters.size);
   if (++tick % (solo ? 60 : 300) === 0) {
     const hs = [...s.players.values()].filter((p: any) => p.role === "hero")
       .map((p: any) => `${p.cls} niv${p.level} ${Math.round(p.hp)}/${p.maxHp}PV ${p.kills}k${p.alive ? "" : " KO"}`).join(" | ");
     const boss: any = [...s.monsters.values()].find((m: any) => isBoss(m.kind));
-    log(`t=${Math.round(s.timer)}s MJniv${s.dmLevel} cœur=${Math.round(s.heart.hp)} mana=${Math.round(s.mana)}${boss ? ` ${boss.kind.toUpperCase()}=${Math.round(boss.hp)}/${boss.maxHp}` : ""} monstres=${s.monsters.size} gelés=${[...s.monsters.values()].filter((m: any) => m.frozen > 0).length} proj=${s.projectiles.size} || ${hs}`);
+    log(`t=${Math.round(s.timer)}s MJniv${s.dmLevel} repaires=${lairCount()} cœur=${Math.round(s.heart.hp)} mana=${Math.round(s.mana)}${boss ? ` ${boss.kind.toUpperCase()}=${Math.round(boss.hp)}/${boss.maxHp}` : ""} monstres=${s.monsters.size} gelés=${[...s.monsters.values()].filter((m: any) => m.frozen > 0).length} proj=${s.projectiles.size} || ${hs}`);
   }
 }
 const tLeft = Math.round(runLeft);
@@ -338,7 +369,7 @@ log(`BOSS ${bossKind} : réveil à t=${Math.round(bossWokeAt)}s, mort à t=${bos
   + ` (${bossDiedAt < 0 ? "survit" : Math.round(bossWokeAt - bossDiedAt) + " s de combat"}) · ordres du MJ : ${orders}${geared ? " · héros équipés" : ""}`);
 log("FIN — phase", s.phase, "gagnant", s.winner, "| compétences utilisées", skillsUsed);
 const levers = [...s.features.values()].filter((f: any) => f.kind === "lever");
-console.log(`RESULTAT gagnant=${s.winner || "?"} raison=${s.endWhy || "?"} heros=${nHeroes} invasion=${s.invasion}/${s.invasionMax} meutes=${waves} coeur=${Math.round(s.heart.hp)}/${s.heart.maxHp} leviers=${levers.filter((f: any) => f.v >= 2).length}/${levers.length} reste=${tLeft}s grilles=${gatesAt}s garde=${Math.round(guardTicks * (solo ? 0.25 : INPUT_DT))}s`);
+console.log(`RESULTAT gagnant=${s.winner || "?"} raison=${s.endWhy || "?"} heros=${nHeroes} invasion=${s.invasion}/${s.invasionMax} meutes=${waves} coeur=${Math.round(s.heart.hp)}/${s.heart.maxHp} leviers=${levers.filter((f: any) => f.v >= 2).length}/${levers.length} reste=${tLeft}s grilles=${gatesAt}s garde=${Math.round(guardTicks * (solo ? 0.25 : INPUT_DT))}s mjniv=${s.dmLevel} pic=${peakMon} repairesDetruits=${fx.lairdown ?? 0} repaires=${lairCount()} poses=${lairSent}`);
 log("fx reçus", fx, "| refus MJ", dmErrors, errKinds);
 log(`coffres visés et ouverts par les héros-bots : ${chestsOpened}`);
 log(`lieu : ${s.biome} · coffres piégés par le MJ : ${mimicsSet} · mimiques réveillées : ${fx.mimic ?? 0}`);

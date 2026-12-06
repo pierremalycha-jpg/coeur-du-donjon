@@ -8,7 +8,7 @@ import {
   ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
   holyRadius, meleeReach, novaRadius, whirlRadius, SPELLS, spawnMinDistNow, FLAMES, type MonsterKind, type SpellKind, type TrapKind,
   ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, isBiome, type Biome, type TomeKind,
-  INVASION, packSize,
+  INVASION, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
 } from "../../shared/constants";
 import { FLOOR, GATE, Grid, LAVA, WATER, bfs, flameDir, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
@@ -22,12 +22,12 @@ import type { FloorStyle } from "./pixelart";
 import { onSettings, settings } from "./settings";
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
-export interface Tool { a: "spawn" | "trap" | "spell" | "order" | "move" | "mimic" | "wave"; k: string; label: string; key: string; id?: string }
+export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave"; k: string; label: string; key: string; id?: string }
 export const TOOLS: Tool[] = [
-  { a: "spawn", k: "grunt", label: MONSTERS.grunt.name, key: "1" },
-  { a: "spawn", k: "archer", label: MONSTERS.archer.name, key: "2" },
-  { a: "spawn", k: "brute", label: MONSTERS.brute.name, key: "3" },
-  { a: "spawn", k: "necro", label: MONSTERS.necro.name, key: "4" },
+  { a: "lair", k: "grunt", label: "Ossuaire", key: "1" },
+  { a: "lair", k: "archer", label: "Nid d'archers", key: "2" },
+  { a: "lair", k: "brute", label: "Antre d'ogre", key: "3" },
+  { a: "lair", k: "necro", label: "Crypte nécromantique", key: "4" },
   { a: "trap", k: "spikes", label: TRAPS.spikes.name, key: "5" },
   { a: "trap", k: "flames", label: TRAPS.flames.name, key: "6" },
   { a: "trap", k: "pit", label: TRAPS.pit.name, key: "7" },
@@ -37,6 +37,10 @@ export const TOOLS: Tool[] = [
   { a: "mimic", k: "mimic", label: "Mimique", key: "c" },
   { a: "wave", k: "scout", label: "Meute de pillards", key: "v" },
 ];
+/** Couleur de lueur des repaires (même teinte que leur pixel art). */
+export const LAIR_TINT: Record<string, number> = { grunt: 0xf4ecd0, archer: 0xb8f070, brute: 0xffb040, necro: 0xd090ff };
+/** Repaires du Maître en jeu. */
+export const lairCount = (s: any) => { let n = 0; s?.monsters?.forEach((m: any) => { if (m.kind === "lair") n++; }); return n; };
 /** Héros dans la partie (la taille d'une meute de pillards en dépend). */
 export const heroCount = (s: any) => { let n = 0; s?.players?.forEach((p: any) => { if (p.role === "hero") n++; }); return Math.max(1, n); };
 /** Ordres au boss réveillé (le nom dépend du boss choisi). */
@@ -71,7 +75,7 @@ export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any, n
   if (t.a === "move") return prep ? 0 : HAND.moveCost;
   if (t.a === "mimic") return Math.round((prep ? MIMIC.prepCost : MIMIC.cost) * DM_T.cost(tal));
   if (t.a === "order") return Math.round(BOSS_ORDERS[(isBoss(bossKind) ? bossKind : "boss")][Number(t.k)].cost * DM_T.orderCost(tal));
-  const def = t.a === "spawn" ? MONSTERS[t.k as MonsterKind] : TRAPS[t.k as TrapKind];
+  const def = t.a === "lair" ? LAIR_KINDS[t.k as keyof typeof LAIR_KINDS] : TRAPS[t.k as TrapKind];
   return Math.round((prep ? def.prepCost : def.cost) * DM_T.cost(tal));
 }
 /** Coût d'un ordre au boss, talents du Maître compris. */
@@ -1156,6 +1160,37 @@ export class GameScene extends Phaser.Scene {
     return def.windup;
   }
 
+  /** Repaire : immobile, il palpite, grossit avec le rang du Maître et crache des volutes de sa couleur. */
+  syncLair(m: any, v: MonView, dt: number) {
+    const tier = lairTier(this.state.dmLevel);
+    const pulse = Math.sin(this.time.now / 260 + v.born);
+    v.rx = m.x; v.ry = m.y;
+    const blink = Math.floor(this.time.now / 700 + v.born) % 5 === 0;
+    v.img.setTexture(`lair_${m.sub}${blink ? "_1" : ""}`).setPosition(m.x, m.y - 6).setDepth(12);
+    if (m.hp < v.lastHp) { v.flashUntil = this.time.now + 70; v.squash = 1; }
+    v.squash = Math.max(0, v.squash - dt * 7);
+    v.lastHp = m.hp;
+    const grow = Math.min(1, (this.time.now - v.born) / 500);
+    const sc = (1 + 0.12 * tier) * grow;
+    v.img.setScale(sc * (1 + 0.012 * pulse + 0.1 * v.squash), sc * (1 - 0.012 * pulse - 0.08 * v.squash));
+    if (this.time.now < v.flashUntil) v.img.setTintFill(0xffffff);
+    else if (m.burn > 0) v.img.setTint(0xffc090);
+    else v.img.clearTint();
+    const visible = this.heroCanSee(m.x, m.y);
+    v.img.setVisible(visible); v.bar.setVisible(visible); v.tele.setVisible(visible);
+    const glow = LAIR_TINT[m.sub] ?? 0xffffff;
+    // barre de vie toujours affichée (c'est une cible) + pastilles de rang
+    const w = 44, by = m.y - 34 - 4 * tier;
+    v.bar.clear();
+    v.bar.fillStyle(0x000000, 0.75).fillRect(m.x - w / 2 - 1, by - 1, w + 2, 5);
+    v.bar.fillStyle(0xd04040, 1).fillRect(m.x - w / 2, by, w * Math.max(0, m.hp / m.maxHp), 3);
+    for (let i = 0; i <= tier; i++) v.bar.fillStyle(glow, 0.95).fillRect(m.x - (tier + 1) * 4 + i * 8 + 1, by - 6, 5, 3);
+    // halo au sol, plus large à chaque rang
+    v.tele.clear();
+    v.tele.fillStyle(glow, 0.1 + 0.04 * pulse).fillEllipse(m.x, m.y + 6, 70 + 16 * tier, 26 + 6 * tier);
+    if (visible && Math.random() < dt * (3 + 3 * tier)) this.ember(m.x + (Math.random() - 0.5) * 20, m.y - 4, glow, 22 + 6 * tier);
+  }
+
   syncMonsters(dt: number) {
     const s = this.state;
     const seen = new Set<string>();
@@ -1165,7 +1200,7 @@ export class GameScene extends Phaser.Scene {
       let v = this.monsters.get(id);
       if (!v) {
         v = {
-          img: this.add.image(m.x, m.y, `mon_${m.kind}`).setDepth(15),
+          img: this.add.image(m.x, m.y, m.kind === "lair" ? `lair_${m.sub || "grunt"}` : `mon_${m.kind}`).setDepth(15),
           bar: this.add.graphics().setDepth(16),
           tele: this.add.graphics().setDepth(5),
           rx: m.x, ry: m.y, lastHp: m.hp, flashUntil: 0, squash: 0, born: this.time.now, walkT: 0, face: 1,
@@ -1173,6 +1208,7 @@ export class GameScene extends Phaser.Scene {
         };
         this.monsters.set(id, v);
       }
+      if (m.kind === "lair") { this.syncLair(m, v, dt); return; }
       const boss = isBoss(m.kind);
       // micro-pause à l'impact (« hit-stop ») : les monstres se figent un instant
       const k = this.time.now < this.hitStopUntil ? 0 : lerpK(dt, m.st === MST.LEAP ? 30 : 16);
@@ -1296,7 +1332,12 @@ export class GameScene extends Phaser.Scene {
     });
     for (const [id, v] of this.monsters) if (!seen.has(id)) {
       // Mort : le corps bascule, s'aplatit et s'efface (les débris viennent de l'effet « die »)
-      if (v.img.visible) {
+      if (v.img.visible && v.kind === "lair") {
+        // le tertre s'affaisse sur lui-même
+        const img = v.img;
+        img.clearTint().setTint(0x6a6070).setDepth(6);
+        this.tweens.add({ targets: img, scaleY: 0.15, scaleX: img.scaleX * 1.25, y: img.y + 12, alpha: 0, duration: 700, ease: "Quad.easeIn", onComplete: () => img.destroy() });
+      } else if (v.img.visible) {
         const img = v.img;
         img.clearTint().setTint(0x8a7a7a).setDepth(6);
         const big = isBoss(v.kind);
@@ -1786,9 +1827,12 @@ export class GameScene extends Phaser.Scene {
         }
       }
       this.showGhost("mon_scout", x, y, !!why);
-    } else {
-      r = MONSTERS[this.tool.k as MonsterKind].radius; g.lineStyle(2, col, 0.9).strokeCircle(x, y, r + 2);
-      this.showGhost(`mon_${this.tool.k}`, x, y, !!why);
+    } else if (this.tool.a === "lair") {
+      // repaire : posé au centre de la tuile ; écart minimal autour des autres repaires
+      x = (Math.floor(x / TILE) + 0.5) * TILE; y = (Math.floor(y / TILE) + 0.5) * TILE;
+      s.monsters.forEach((m: any) => { if (m.kind === "lair") g.lineStyle(1.5, LAIR_TINT[m.sub] ?? 0xffffff, 0.35).strokeCircle(m.x, m.y, LAIR.minGap); });
+      r = 22; g.lineStyle(2, col, 0.9).strokeCircle(x, y, r + 2);
+      this.showGhost(`lair_${this.tool.k}`, x, y - 4, !!why);
     }
     g.fillStyle(col, 0.2).fillCircle(x, y, r);
   }
@@ -1809,7 +1853,7 @@ export class GameScene extends Phaser.Scene {
     const best: { h: GameScene["hover"]; d: number } = { h: null, d: Infinity };
     if (s.phase === "run") s.monsters.forEach((m: any, id: string) => {
       const v = this.monsters.get(id);
-      if (!v || isBoss(m.kind)) return;
+      if (!v || isBoss(m.kind) || m.kind === "lair") return;
       const r = MONSTERS[m.kind as MonsterKind].radius + 10, d = Math.hypot(v.rx - wp.x, v.ry - wp.y);
       if (d < r && d < best.d) { best.d = d; best.h = { t: "mon", id, x: v.rx, y: v.ry, r }; }
     });
@@ -1926,6 +1970,15 @@ export class GameScene extends Phaser.Scene {
     const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
     if (!g.isFloor(tx, ty)) return "Il faut viser le sol du donjon.";
     if ((this.tool.a === "trap" || this.tool.a === "move") && g.tileAt(tx, ty) !== FLOOR) return "Pas de piège dans l'eau ni dans la lave.";
+    if (this.tool.a === "lair") {
+      if (g.tileAt(tx, ty) !== FLOOR) return "Un repaire se creuse dans la roche sèche.";
+      const tier = lairTier(s.dmLevel);
+      if (lairCount(s) >= LAIR.max[tier]) return `Pas plus de ${LAIR.max[tier]} repaires au rang ${LAIR_ROMAN[tier]}${tier < 3 ? " (monte de niveau pour en avoir plus)" : ""}.`;
+      const cx = (tx + 0.5) * TILE, cy = (ty + 0.5) * TILE;
+      let near = false;
+      s.monsters.forEach((m: any) => { if (m.kind === "lair" && Math.hypot(m.x - cx, m.y - cy) < LAIR.minGap) near = true; });
+      if (near) return "Trop près d'un autre repaire.";
+    }
     if (this.entrance && tileInRect(tx, ty, this.entrance, 1)) return "Interdit dans la salle d'entrée.";
     if (Math.hypot(x - s.heart.x, y - s.heart.y) < GAME.heartRadius + 24) return "Trop près du cœur.";
     const prep = s.phase === "prep";
@@ -2278,6 +2331,7 @@ export class GameScene extends Phaser.Scene {
         break;
       }
       case "die": {
+        if (m.k === "lair") break;   // effondrement : voir « lairdown »
         if (isBoss(m.k)) {
           const c1 = m.k === "lich" ? 0x7ff0e0 : m.k === "spider" ? 0xc03050 : 0xff8040;
           const c2 = m.k === "lich" ? 0xe0fffa : m.k === "spider" ? 0x45304f : 0xfff0c0;
@@ -2519,6 +2573,28 @@ export class GameScene extends Phaser.Scene {
         play("land", m);
         break;
       }
+      case "nest":
+        // un repaire crache une fournée de monstres
+        if (this.role === "dm" || this.heroCanSee(m.x, m.y)) {
+          this.burst(m.x, m.y - 4, LAIR_TINT[m.k] ?? 0xffffff, 6 + 3 * m.n, 110);
+          this.ring(m.x, m.y, 30, LAIR_TINT[m.k] ?? 0xffffff, 350);
+          play("raise", m, 0.45);
+        }
+        break;
+      case "lairdown": {
+        // le repaire s'effondre : éboulis, poussière, lueur qui s'éteint
+        const c = LAIR_TINT[m.k] ?? 0xffffff;
+        this.burst(m.x, m.y, 0x6e6470, 26, 220);
+        this.burst(m.x, m.y - 6, c, 18, 160);
+        this.ring(m.x, m.y, 70, c, 500);
+        this.decal(m.x, m.y, 0x15101a, 1.8);
+        if (this.heroCanSee(m.x, m.y)) this.shake(220, 0.008);
+        play("dieBig", m); play("wallHit", m, 0.8);
+        break;
+      }
+      case "lairtier":
+        play("roar", undefined, this.role === "dm" ? 0.7 : 0.45);
+        break;
       case "spit": play("spit", m); break;
       case "web":
         this.burst(m.x, m.y, 0xeef4ff, 14, 160);

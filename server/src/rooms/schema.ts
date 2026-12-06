@@ -70,6 +70,7 @@ export const Monster = schema({
   ay: t.float32().default(0),
   elite: t.boolean().default(false),      // monstre d'élite (talent du Maître)
   haste: t.float32().default(0),          // s de frénésie (giflé par le Maître)
+  sub: t.string().default(""),            // repaire : espèce produite (grunt | archer | brute | necro)
 }, "Monster");
 export type Monster = SchemaType<typeof Monster>;
 

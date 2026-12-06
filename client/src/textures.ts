@@ -8,7 +8,7 @@ import { CLASS_IDS, GAME, HERO_COLORS, TILE, type Biome, type HeroClass } from "
 import { FLOOR, Grid, LAVA, WATER, mulberry32, tileInRect, type Rect } from "../../shared/dungeon";
 import { LOOKS, PARALLAX_SIZE, WALL_PIPE, biomeFloor, biomeTorch, biomeWallFace, biomeWallTop, parallaxTextures, pickProp, terrainFrames, terrainTile } from "./biomes";
 import {
-  HEART_PAL, HERO_DIRS, ITEMS, MON, PAL, TORCH, floorTile, heroGrid, rasterize, teamPalette, type HeroDir,
+  HEART_PAL, HERO_DIRS, ITEMS, LAIR_GLOW, MON, PAL, TORCH, floorTile, heroGrid, lairGrid, rasterize, teamPalette, type HeroDir,
   type FloorStyle, type PixImage,
 } from "./pixelart";
 
@@ -67,6 +67,10 @@ export function makeTextures(scene: Phaser.Scene) {
   for (const k of Object.keys(MON)) MON[k].forEach((g, f) => {
     pixTex(scene, `mon_${k}${f ? `_${f}` : ""}`, rasterize(g, PAL, { shadow: 0.8 }));
   });
+  // Repaires du Maître : une texture par espèce produite (2 images : les yeux clignent)
+  for (const [k, [hi, lo]] of Object.entries(LAIR_GLOW)) for (let f = 0; f < 2; f++) {
+    pixTex(scene, `lair_${k}${f ? "_1" : ""}`, rasterize(lairGrid(f), { ...PAL, "@": hi, "%": lo }, { shadow: 0.95 }));
+  }
   // Objets, pièges, armes, projectiles
   const flat = new Set(["spikes_idle", "spikes_on", "pit_closed", "pit_open", "flames_grate"]);
   for (const k of Object.keys(ITEMS)) {
@@ -157,6 +161,13 @@ export function paletteIcon(kind: string): HTMLCanvasElement {
     const k = Math.max(1, Math.floor(46 / Math.max(img.w, img.h)));
     blit(c, img, Math.floor((48 - img.w * k) / 2), Math.floor((48 - img.h * k) / 2), k);
   };
+  if (kind.startsWith("lair_")) {
+    // repaire : le tertre en fond, le monstre produit devant
+    const k = kind.slice(5), g = LAIR_GLOW[k];
+    if (g) blit(c, rasterize(lairGrid(0), { ...PAL, "@": g[0], "%": g[1] }), -2, 6, 2);
+    if (MON[k]) blit(c, rasterize(MON[k][0], PAL), 22, 14, 1.6);
+    return cv;
+  }
   if (MON[kind]) return pix(rasterize(MON[kind][0], PAL)), cv;
   if (kind === "spikes") return pix(rasterize(ITEMS.spikes_on, PAL, { outline: false })), cv;
   if (kind === "pit") return pix(rasterize(ITEMS.pit_open, PAL, { outline: false })), cv;

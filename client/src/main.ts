@@ -7,9 +7,14 @@ import {
   BOSS_INFO, BOSS_KINDS, CLASSES, CLASS_IDS, GAME, HERO_COLORS, HERO, MONSTERS, PERKS, ROOMS, SPELLS, classOf, heroDamage, isBoss,
   perkCount, skillCdFor, type BossKind, type HeroClass, type SpellKind,
   ITEMS, RELIC, TOMES, WEAPON, BOSS_ORDERS, TALENTS, DM_PROG, DM_RANKS, RENOWN, dmRankOf, dmStartPool, type ItemKind, type TomeKind,
-  BIOMES, BIOME_IDS, MIMIC, isBiome, type Biome, INVASION, packSize,
+  BIOMES, BIOME_IDS, MIMIC, isBiome, type Biome, INVASION, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
 } from "../../shared/constants";
-import { GameScene, ORDER_TOOLS, TOOLS, bossOf, heroCount, orderCd, orderCost, spellCd, toolCost } from "./GameScene";
+/** Ce qu'apporte chaque rang de repaires (bannière du Maître). */
+const LAIR_PERKS = ["",
+  `Fournées de 2, les rejetons chassent les héros proches, ${LAIR.max[1]} repaires`,
+  `Fournées de 3, chasse plus lointaine, des élites, ${LAIR.max[2]} repaires`,
+  `La marée : fournées de 4, les rejetons traquent les héros partout, ${LAIR.max[3]} repaires`];
+import { GameScene, ORDER_TOOLS, TOOLS, bossOf, heroCount, lairCount, orderCd, orderCost, spellCd, toolCost } from "./GameScene";
 import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
 import { Hand, type HandPose } from "./hand";
@@ -429,7 +434,11 @@ const slots = TOOLS.map((t) => {
   if (t.a === "spell") el.title = SPELLS[t.k as SpellKind].desc;
   if (t.a === "wave") el.title = `Invasion : une meute de pillards sort d'un terrier et court vers la sortie du donjon (${packSize(1)} pillards, +${INVASION.packPerHero} par héros en plus). Lâche-la loin de la porte. Si assez de pillards s'échappent, le monde extérieur est envahi et tu gagnes. Une meute toutes les ${INVASION.cd} s, jusqu'à l'ouverture de la chambre du cœur.`;
   if (t.a === "mimic") el.title = `Piège un coffre fermé : il mord le héros qui l'ouvre (${MIMIC.bite} dégâts, l'esquive passe au travers) puis se bat. Vaincue, la mimique rend le butin. ${MIMIC.max} à la fois ; elles tressaillent de temps en temps.`;
-  el.append(paletteIcon(t.k));
+  if (t.a === "lair") {
+    const L = LAIR_KINDS[t.k as keyof typeof LAIR_KINDS], name = MONSTERS[t.k as keyof typeof MONSTERS].name.toLowerCase();
+    el.title = `Repaire : produit un ${name} toutes les ${L.every} s (au plus ${L.cap} vivants), plus vite et en plus grand nombre quand tu montes de niveau. Les héros peuvent le détruire.`;
+  }
+  el.append(paletteIcon(t.a === "lair" ? `lair_${t.k}` : t.k));
   const name = document.createElement("span"); name.textContent = t.label;
   if (!el.title) el.title = t.label; else el.title = `${t.label} — ${el.title}`;
   const cost = document.createElement("span"); cost.className = "cost";
@@ -438,11 +447,16 @@ const slots = TOOLS.map((t) => {
   el.onclick = () => scene.setTool(scene.tool === t ? null : t);
   // un petit espace entre monstres, pièges et sorts
   const prev = TOOLS[TOOLS.indexOf(t) - 1];
-  const grp = (x: typeof t) => x.a === "spell" ? "spell" : x.a === "spawn" ? "spawn" : x.a === "wave" ? "wave" : "trap";
+  const grp = (x: typeof t) => x.a === "spell" ? "spell" : x.a === "lair" ? "lair" : x.a === "wave" ? "wave" : "trap";
   if (prev && grp(prev) !== grp(t)) el.classList.add("grp");
   palette.append(el);
   return { t, el, cost };
 });
+// Repaires posés / limite et rang (au-dessus des quatre repaires)
+const lairBadge = document.createElement("span");
+lairBadge.className = "lair-badge";
+lairBadge.title = "Repaires en jeu / limite. Ils montent de rang (I à IV) avec ton niveau : niveaux " + LAIR.tierAt.join(", ") + ".";
+slots.find((sl) => sl.t.a === "lair")?.el.append(lairBadge);
 // Ordres au boss réveillé (une rangée qui n'apparaît que pendant le combat de boss)
 const orderSlots = ORDER_TOOLS.map((t) => {
   const el = document.createElement("div");
@@ -547,6 +561,12 @@ function onFx(m: any) {
     if (meRole === "dm") banner(`Maître niveau ${m.l} !<small>Choisis un talent dans le panneau de droite</small>`, 2000, "talents/throne");
     else toast(`Le Maître du Donjon gagne en puissance (niveau ${m.l}).`);
   }
+  if (m.t === "lairtier") {
+    const r = LAIR_ROMAN[m.r];
+    if (meRole === "dm") banner(`Repaires au rang ${r} !<small>${LAIR_PERKS[m.r] ?? ""}</small>`, 2600, "talents/horde");
+    else banner(`Les repaires du Maître grondent…<small>Rang ${r} : ils crachent leurs monstres ${m.r >= 3 ? "en marée" : "plus vite"}. Détruisez-les !</small>`, 2600);
+  }
+  if (m.t === "lairdown" && meRole !== "dm") toast("Repaire détruit !");
   if (m.t === "talent" && meRole !== "dm") toast(`Le Maître a acquis : ${m.n}.`);
   if (m.t === "talent" && m.k === "hourglass") toast("Le Sablier noir dévore 15 secondes !");
   if (m.t === "possess" && meRole !== "dm") {
@@ -814,7 +834,7 @@ function updateHud() {
       perksHtml = html;
       (document.querySelector(".orb.xp") as HTMLElement).title = `Niveau ${me.level}` + (html ? ` — améliorations : ${html}` : "");
     }
-    void heroDamage; void WEAPON;
+    renderRecap(me);
   }
 
   if (me?.role === "dm") {
@@ -825,6 +845,9 @@ function updateHud() {
     setOrb($("dm-fill"), (100 * res) / max);
     const rtxt = `<b>${Math.floor(res)}</b><small>${prep ? "or" : "mana"}</small>`;
     if ($("dm-txt").innerHTML !== rtxt) $("dm-txt").innerHTML = rtxt;
+    const lt = lairTier(s.dmLevel);
+    const lb = `Repaires ${lairCount(s)}/${LAIR.max[lt]} · rang ${LAIR_ROMAN[lt]}`;
+    if (lairBadge.textContent !== lb) lairBadge.textContent = lb;
     for (const sl of slots) {
       if (sl.t.a === "wave") {
         // Meute de pillards : en jeu seulement, avec recharge, tant que la chambre du cœur est fermée
@@ -846,7 +869,7 @@ function updateHud() {
       }
       const c = toolCost(sl.t, prep, s.bossKind, s.dmTalents);
       sl.cost.textContent = `${c}`;
-      sl.el.classList.toggle("poor", res < c);
+      sl.el.classList.toggle("poor", res < c || (sl.t.a === "lair" && lairCount(s) >= LAIR.max[lairTier(s.dmLevel)]));
     }
     const boss = bossOf(s);
     $("dm-orders").classList.toggle("show", !!boss);
@@ -869,6 +892,45 @@ function updateHud() {
 }
 
 // Équipement du héros : arme rare (+ niveau de forge), reliques, grimoire
+// ── Récapitulatif du héros (menu Échap) ─────────────────────
+let recapKey = "";
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
+function renderRecap(me: any) {
+  const box = $("pause-recap");
+  const show = me?.role === "hero" && $("pause").classList.contains("show");
+  box.hidden = !show;
+  if (!show) return;
+  const perks: [string, number][] = [];
+  me.perks.forEach((n: number, id: string) => { if (PERKS[id]) perks.push([id, n]); });
+  const relics: string[] = [...me.relics];
+  const key = `${me.cls}|${me.level}|${me.maxHp}|${Math.round(me.hp)}|${me.dmgBonus}|${me.dmgMult}|${me.speed}|${me.weapon}|${me.wl}|${relics}|${me.tome}|${me.tomeN}|${perks}`;
+  if (key === recapKey) return;
+  recapKey = key;
+  const C = classOf(me.cls);
+  const dmg = Math.round(heroDamage(me.cls, me.level, me.dmgBonus + (me.weapon ? WEAPON.flatDmg : 0) + WEAPON.forgeDmg * me.wl) * me.dmgMult);
+  const row = (icon: string, name: string, desc: string, tag = "") =>
+    `<li>${icon ? `<img src="/ui/items/${icon}.png" alt="">` : `<i class="dot"></i>`}<div><b>${esc(name)}</b>${tag ? ` <em>${esc(tag)}</em>` : ""}<span>${esc(desc)}</span></div></li>`;
+  const gear: string[] = [];
+  if (me.weapon) { const d = ITEMS[me.weapon as ItemKind]; gear.push(row(me.weapon, d.name + (me.wl ? ` +${me.wl}` : ""), d.desc + ` · +${WEAPON.flatDmg} dégâts`, "arme")); }
+  else if (me.wl) gear.push(row("forge", `Arme forgée +${me.wl}`, `+${WEAPON.forgeDmg * me.wl} dégâts`, "forge"));
+  for (const r of relics) { const d = ITEMS[r as ItemKind]; gear.push(row(r, d.name, d.desc, "relique")); }
+  if (me.tome && me.tomeN > 0) { const t = TOMES[me.tome as TomeKind]; gear.push(row("library", t.name, `${t.desc} · touche F`, `${me.tomeN} charge${me.tomeN > 1 ? "s" : ""}`)); }
+  const bonus: string[] = [];
+  if (me.hpBonus) bonus.push(`+${me.hpBonus} PV`);
+  if (me.dmgBonus) bonus.push(`+${me.dmgBonus} dégâts`);
+  if (bonus.length) gear.push(row("trollheart", "Trouvailles", `Objets ramassés : ${bonus.join(", ")}`));
+  const pk = perks.map(([id, n]) => { const d = PERKS[id]; return row("", d.name, d.desc, `${n}/${d.max}`); });
+  box.innerHTML = `
+    <h3>${esc(me.name)} <small>${esc(C.name)} · niveau ${me.level}</small></h3>
+    <div class="recap-stats"><span><b>${Math.ceil(me.hp)}</b>/${me.maxHp} PV</span><span><b>${dmg}</b> dégâts</span><span><b>${Math.round(me.speed)}</b> vitesse</span></div>
+    <h4>Compétence</h4>
+    <ul>${row("", C.skill.name, `${C.skill.desc} · clic droit ou E · ${C.skill.cd} s de recharge`)}</ul>
+    <h4>Équipement</h4>
+    <ul>${gear.join("") || `<li class="none">Rien pour l'instant : ouvre des coffres.</li>`}</ul>
+    <h4>Améliorations</h4>
+    <ul>${pk.join("") || `<li class="none">Aucune : monte de niveau pour en choisir.</li>`}</ul>`;
+}
+
 let gearKey = "";
 function renderGear(me: any) {
   const relics: string[] = [...me.relics];

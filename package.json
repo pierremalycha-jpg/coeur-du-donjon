@@ -19,7 +19,8 @@
     "test:lieux": "tsx tools/test-lieux.ts",
     "test:mimique": "tsx tools/test-mimique.ts",
     "test:solo": "tsx tools/test-solo.ts",
-    "test:invasion": "tsx tools/test-invasion.ts"
+    "test:invasion": "tsx tools/test-invasion.ts",
+    "test:repaires": "tsx tools/test-repaires.ts"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",

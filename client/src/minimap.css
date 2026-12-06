@@ -39,3 +39,4 @@
 @media (max-height: 640px) { #minimap:not(.big) { width: 170px; } }
 .lg.scout { border-radius: 50%; background: #ff783c; }
 .lg.exit { background: #fff0c0; width: 6px; }
+.lg.lair { background: #f0dca8; clip-path: polygon(50% 0, 100% 85%, 0 85%); border: 0; }

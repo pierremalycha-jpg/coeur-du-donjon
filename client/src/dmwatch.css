@@ -2,7 +2,7 @@
 #dm-announce {
   position: absolute; top: 236px; left: 50%; transform: translate(-50%, -8px); z-index: 25;
   min-width: 340px; max-width: 80vw; padding: 10px 22px 9px; text-align: center;
-  font-family: "Jacquarda Bastarda 9", serif; font-size: 28px; line-height: 1.05; color: #ffe7b0;
+  font-family: var(--font-title); font-weight: 700; font-size: 24px; line-height: 1.05; color: #ffe7b0;
   background: linear-gradient(180deg, rgba(40, 18, 14, .92), rgba(18, 10, 12, .92));
   border: 2px solid #8a5a2a; border-radius: 6px; box-shadow: 0 6px 20px rgba(0, 0, 0, .6);
   text-shadow: 0 2px 0 #000; opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s;
@@ -11,8 +11,8 @@
 #dm-announce.show.link { pointer-events: auto; cursor: pointer; }
 #dm-announce.warn { border-color: #c0502a; }
 #dm-announce.good { border-color: #4f9a5a; }
-#dm-announce small { display: block; margin-top: 4px; font-family: "Pixelify Sans", sans-serif; font-size: 14px; color: #e8dfd2; text-shadow: 0 1px 2px #000; }
-#dm-announce em { display: block; margin-top: 3px; font-family: "Pixelify Sans", sans-serif; font-style: normal; font-size: 11px; color: #a39a8f; }
+#dm-announce small { display: block; margin-top: 4px; font-family: var(--font); font-size: 14px; color: #e8dfd2; text-shadow: 0 1px 2px #000; }
+#dm-announce em { display: block; margin-top: 3px; font-family: var(--font); font-style: normal; font-size: 11px; color: #a39a8f; }
 
 #dm-feed {
   position: absolute; top: 230px; right: 10px; z-index: 25; width: 230px;
