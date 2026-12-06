@@ -1,6 +1,6 @@
 /* Annonces, journal et flèches du Maître du Donjon */
 #dm-announce {
-  position: absolute; top: 140px; left: 50%; transform: translate(-50%, -8px); z-index: 25;
+  position: absolute; top: 170px; left: 50%; transform: translate(-50%, -8px); z-index: 25;
   min-width: 340px; max-width: 80vw; padding: 10px 22px 9px; text-align: center;
   font-family: "Jacquarda Bastarda 9", serif; font-size: 28px; line-height: 1.05; color: #ffe7b0;
   background: linear-gradient(180deg, rgba(40, 18, 14, .92), rgba(18, 10, 12, .92));
