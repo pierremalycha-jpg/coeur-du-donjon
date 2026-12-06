@@ -25,11 +25,33 @@
   "build": {
     "appId": "fr.labrochette.coeurdudonjon",
     "productName": "Coeur du Donjon",
-    "directories": { "output": "release" },
-    "files": ["main.mjs", "preload.cjs", "app/**/*", "build/icon.png", "package.json", "node_modules/**/*"],
-    "extraResources": [{ "from": "resources/cloudflared.exe", "to": "cloudflared.exe" }],
-    "win": { "target": "portable", "icon": "build/icon.png" },
-    "portable": { "artifactName": "CoeurDuDonjon.exe" },
-    "asar": true
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.mjs",
+      "preload.cjs",
+      "app/**/*",
+      "build/icon.png",
+      "package.json",
+      "node_modules/**/*",
+      "!node_modules/@msgpackr-extract/**",
+      "!node_modules/msgpackr-extract/**"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/cloudflared.exe",
+        "to": "cloudflared.exe"
+      }
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "build/icon.png"
+    },
+    "portable": {
+      "artifactName": "CoeurDuDonjon.exe"
+    },
+    "asar": true,
+    "npmRebuild": false
   }
 }

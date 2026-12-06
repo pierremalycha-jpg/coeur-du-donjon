@@ -60,7 +60,7 @@ function startTunnel() {
   tunnel.proc = proc;
   const timer = setTimeout(() => { if (tunnel.state === "starting") { tunnel.state = "error"; tunnel.error = "délai dépassé"; notify(); } }, 45000);
   const onData = (buf) => {
-    const m = String(buf).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
+    const m = String(buf).match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/);
     if (m && !tunnel.url) {
       // laisse le temps à l'adresse d'être connue sur Internet avant de la donner
       setTimeout(() => { tunnel.url = m[0]; tunnel.state = "on"; clearTimeout(timer); notify(); }, 2500);

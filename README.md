@@ -4,6 +4,29 @@ Dungeon crawler 2D vu de dessus, multijoueur asymétrique, jouable dans le navig
 **1 à 4 héros** doivent détruire le cœur du donjon avant la fin du temps ;
 **1 Maître du Donjon** pose pièges et monstres pour les en empêcher.
 
+## Jouer sous Windows (le plus simple)
+
+Double-clique sur **CoeurDuDonjon.exe** (aucune installation). Au premier
+lancement, Windows peut afficher « Windows a protégé votre ordinateur » :
+clique **Informations complémentaires**, puis **Exécuter quand même**. Si le
+pare-feu demande l'accès réseau, clique **Autoriser**.
+
+- **Héberger une partie** : ton PC fait serveur. Le salon affiche deux liens :
+  **Par Internet** (amis ailleurs, tunnel Cloudflare gratuit, sans compte) et
+  **Même box / Wi-Fi** (amis chez toi). Envoie le bon lien.
+- **Rejoindre une partie** : colle le lien reçu. Tes amis peuvent aussi
+  simplement l'ouvrir dans Chrome ou Edge, sans installer l'appli.
+- F11 : plein écran.
+
+Construire l'appli (depuis n'importe quel système, Node 20+) :
+
+```bash
+npm run setup
+cd desktop && npm install && npm run dist   # → desktop/release/CoeurDuDonjon.exe
+```
+
+`npm start` dans `desktop/` lance l'appli sans la packager.
+
 ## Lancer le jeu
 
 Prérequis : [Node.js](https://nodejs.org) 20 ou plus récent.

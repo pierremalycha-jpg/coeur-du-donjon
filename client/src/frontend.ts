@@ -15,7 +15,7 @@ interface DesktopApi {
   quit(): void;
   toggleFullscreen(): void;
 }
-const desktop = (window as any).cdd as DesktopApi | undefined;
+const desktop = (window as any).cddDesktop as DesktopApi | undefined;
 export const isDesktop = !!desktop;
 const body = document.body;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -137,8 +137,15 @@ export async function renderInvite(code: string) {
   const lan = info.lan[0] ? `http://${info.lan[0]}:${info.port}/?code=${code}` : null;
   const net = info.tunnel ? `${info.tunnel}/?code=${code}` : null;
   const st = info.tunnelState === "error" ? `Indisponible (${info.tunnelError ?? "pas de connexion"})` : "Ouverture du passage Internet…";
+  const netRow = row("Par Internet", "(tes amis sont ailleurs)", net, st);
+  if (info.tunnelState === "error") {
+    // le passage Internet n'a pas pu s'ouvrir : bouton pour réessayer
+    const btn = netRow.querySelector("button")!;
+    btn.disabled = false; btn.textContent = "Réessayer";
+    btn.onclick = () => { void desktop!.startTunnel().then(() => renderInvite(code)); };
+  }
   box.replaceChildren(
-    row("Par Internet", "(tes amis sont ailleurs)", net, st),
+    netRow,
     row("Même box / Wi-Fi", "(tes amis sont chez toi)", lan, "Aucun réseau local trouvé"),
   );
   const p = document.createElement("p"); p.className = "inv-help";
