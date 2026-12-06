@@ -99,7 +99,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (p?.role === "dm" && this.state.phase === "prep") this.startRun();
     });
     this.onMessage("dmpick", (c, m: any) => this.pickTalent(c.sessionId, m?.id));
-    this.onMessage("possess", (c, m: any) => this.setPossess(c, !!m?.on));
+    this.onMessage("possess", (c, m: any) => this.setPossess(c, !!m?.on, typeof m?.id === "string" ? m.id : ""));
     this.onMessage("dmprofile", (c, m: any) => this.setDmProfile(c, m));
     this.onMessage("bin", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
@@ -201,7 +201,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   }
 
   onLeave(client: Client) {
-    if (this.state.players.get(client.sessionId)?.role === "dm") this.state.possessed = false;
+    if (this.state.players.get(client.sessionId)?.role === "dm") this.release();
     this.state.players.delete(client.sessionId);
     this.hs.delete(client.sessionId);
     // il ne reste que des bots : plus personne pour jouer
@@ -314,7 +314,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.mana = GAME.manaStart;
     s.manaMax = GAME.manaMax;
     s.dmLevel = 1; s.dmXp = 0; s.dmXpNext = dmXpForLevel(1);
-    s.dmTalents.clear(); s.dmChoices.clear(); s.dmPicks = 0; s.possessed = false;
+    s.dmTalents.clear(); s.dmChoices.clear(); s.dmPicks = 0; s.possessed = false; s.possessId = "";
     s.dmKos = 0; s.dmRenown = 0;
     // Talents de départ du Maître (débloqués par sa renommée, choisis au salon)
     s.players.forEach((p) => {
@@ -376,7 +376,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.state.phase = "end";
     this.state.winner = winner;
     this.state.timer = GAME.endTime;
-    this.state.possessed = false;
+    this.state.possessed = false; this.state.possessId = "";
     // Renommée du Maître : son client l'ajoute à son profil
     const s = this.state;
     s.players.forEach((p, id) => {
@@ -718,7 +718,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         s.mana = Math.min(s.manaMax, s.mana + manaRegenAt(this.elapsed / GAME.runTime) * this.manaMult * panic * DM_T.regen(s.dmTalents) * dt);
         this.dmXp(DM_PROG.xpPassive * dt);
         this.pin.age += dt;
-        if (s.possessed && !this.bossAlive()) s.possessed = false;
+        if (s.possessed && !s.monsters.has(s.possessId)) this.release();
         this.updateHeroes(dt, true);
         this.updateAllies(dt);
         this.updateFlow(dt);
@@ -958,7 +958,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (m.stT <= 0) m.st = MST.MOVE;
       return [0, 0];
     }
-    if (this.state.possessed) return this.pilot(m, sc, def, enraged);
+    if (this.state.possessed && this.state.possessId === this.bossId) return this.pilot(m, sc, def, enraged);
     if (!target) return [0, 0];
     const ang = Math.atan2(target.y - m.y, target.x - m.x);
     m.dir = ang;
@@ -995,7 +995,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (m.stT <= 0) m.st = MST.MOVE;
       return [0, 0];
     }
-    if (this.state.possessed) return this.pilot(m, sc, def, enraged);
+    if (this.state.possessed && this.state.possessId === this.bossId) return this.pilot(m, sc, def, enraged);
     if (!target) return [0, 0];
     const ang = Math.atan2(target.y - m.y, target.x - m.x);
     m.dir = ang;
@@ -1085,7 +1085,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (m.stT <= 0) m.st = MST.MOVE;
       return [0, 0];
     }
-    if (this.state.possessed) return this.pilot(m, sc, def, enraged);
+    if (this.state.possessed && this.state.possessId === this.bossId) return this.pilot(m, sc, def, enraged);
     if (!target) return [0, 0];
     const ang = Math.atan2(target.y - m.y, target.x - m.x);
     m.dir = ang;
@@ -1283,7 +1283,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
     this.state.monsters.delete(mid);
     this.ms.delete(mid);
-    if (mid === this.bossId) this.state.possessed = false;
+    if (mid === this.state.possessId) this.release();
     this.broadcast("fx", { t: "die", x: m.x, y: m.y, k: m.kind });
     if (m.kind === "grunt") this.corpses.push({ x: m.x, y: m.y, t: NECRO.corpseLife });
     const killerP = this.state.players.get(killer);
@@ -1524,7 +1524,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (!sc.aggro && target && td < def.aggro && lineOfSight(g, m.x, m.y, target.x, target.y)) sc.aggro = true;
 
       let vx = 0, vy = 0;
-      if (isBoss(m.kind)) [vx, vy] = this.bossAI(m, sc, def, dt, heroes, target, td);
+      if (s.possessed && s.possessId === mid && !isBoss(m.kind)) [vx, vy] = this.pilotMinion(m, sc, def, dt, speed, heroes);
+      else if (isBoss(m.kind)) [vx, vy] = this.bossAI(m, sc, def, dt, heroes, target, td);
       else if (target && sc.aggro && sc.stun <= 0) {
         const ang = Math.atan2(target.y - m.y, target.x - m.x);
         if (m.st === MST.WINDUP) {
@@ -2201,15 +2202,57 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   }
 
   // ── Incarnation du boss ──────────────────────────────────────
-  setPossess(c: Client, on: boolean) {
+  setPossess(c: Client, on: boolean, id = "") {
     const s = this.state;
     if (s.players.get(c.sessionId)?.role !== "dm") return;
-    if (on && (s.phase !== "run" || !this.bossAlive())) return c.send("err", { m: "Le boss dort encore." });
-    if (on === s.possessed) return;
-    s.possessed = on;
+    if (!on) return this.release();
+    if (s.phase !== "run") return c.send("err", { m: "Tu pourras incarner tes monstres une fois le donjon ouvert." });
+    const mid = id || this.bossId;
+    const m = mid ? s.monsters.get(mid) : undefined;
+    if (!m) return c.send("err", { m: id ? "Ce monstre n'existe plus." : "Survole un monstre et appuie sur E pour l'incarner (ton boss dort encore)." });
+    if (s.possessed && s.possessId === mid) return;
+    if (s.possessed) this.release();
+    s.possessed = true; s.possessId = mid;
     this.pin = { mx: 0, my: 0, a: 0, r: 0, age: 9 };
-    const b = s.monsters.get(this.bossId);
-    this.broadcast("fx", { t: "possess", on: on ? 1 : 0, x: b?.x ?? 0, y: b?.y ?? 0 });
+    const sc = this.ms.get(mid);
+    if (sc) sc.aggro = true;
+    this.broadcast("fx", { t: "possess", on: 1, k: m.kind, x: m.x, y: m.y });
+  }
+
+  /** Le Maître relâche le monstre incarné (qui reprend son IA). */
+  release() {
+    const s = this.state;
+    if (!s.possessed) return;
+    const m = s.monsters.get(s.possessId);
+    s.possessed = false; s.possessId = "";
+    this.broadcast("fx", { t: "possess", on: 0, k: m?.kind ?? "", x: m?.x ?? 0, y: m?.y ?? 0 });
+  }
+
+  /** Monstre ordinaire piloté par le Maître : déplacement libre, attaque vers la souris. */
+  pilotMinion(m: Monster, sc: MonScratch, def: (typeof MONSTERS)[MonsterKind], dt: number, speed: number, heroes: [string, Player][]): [number, number] {
+    if (m.st === MST.WINDUP) {
+      m.stT -= dt;
+      if (m.stT <= 0) this.monsterStrike(m, sc, def, heroes);
+      return [0, 0];
+    }
+    if (m.st === MST.RECOVER) {
+      m.stT -= dt;
+      if (m.stT <= 0) m.st = MST.MOVE;
+      return [0, 0];
+    }
+    if (sc.stun > 0) return [0, 0];
+    const P = this.pin;
+    if (P.age > POSSESS.idle) return [0, 0];
+    m.dir = P.r;
+    if (P.a && sc.atkCd <= 0) {
+      m.st = MST.WINDUP; m.stT = def.windup * POSSESS.windup; sc.lock = P.r;
+      if (m.kind === "necro") this.broadcast("fx", { t: "cast", x: m.x, y: m.y });
+      return [0, 0];
+    }
+    const L = Math.hypot(P.mx, P.my);
+    if (L < 0.01) return [0, 0];
+    const sp = speed * POSSESS.minionSpeed;
+    return [(P.mx / L) * sp, (P.my / L) * sp];
   }
 
   /** Boss piloté par le Maître : déplacement libre et attaque de base vers la souris. */

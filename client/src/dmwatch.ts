@@ -6,6 +6,7 @@
 // ─────────────────────────────────────────────────────────────
 import { HERO_COLORS, MONSTERS, TILE, isBoss } from "../../shared/constants";
 import type { GameScene } from "./GameScene";
+import { PIXEL_FONT } from "./fonts";
 import { play } from "./sfx";
 import "./dmwatch.css";
 
@@ -149,37 +150,94 @@ export function installDmWatch(scene: GameScene) {
     const rectOf = (id: string) => { const e = document.getElementById(id); return e && e.offsetParent ? e.getBoundingClientRect() : null; };
     const top = rectOf("top"), mm = rectOf("minimap");
     const seen = new Set<string>();
-    s.players.forEach((p: any, id: string) => {
-      if (p.role !== "hero" || !p.alive) return;
-      const v = scene.heroes.get(id);
-      const x = v ? v.rx : p.x, y = v ? v.ry : p.y;
+    const place = (key: string, x: number, y: number, col: string, glyph: string, sub: string, title: string, cls: string) => {
       const sx = (x - wv.x) * z, sy = (y - wv.y) * z;
       if (sx > L - 10 && sx < R + 10 && sy > T - 10 && sy < B + 10) return;   // à l'écran
-      seen.add(id);
-      let el = arrowEls.get(id);
+      seen.add(key);
+      let el = arrowEls.get(key);
       if (!el) {
         el = document.createElement("button");
-        el.className = "dm-arrow";
+        el.className = "dm-arrow " + cls;
         el.innerHTML = `<span class="tip"></span><b></b><small></small>`;
-        el.onclick = () => { const q = state()?.players.get(id); if (q) panTo(q.x, q.y); };
-        arrows.append(el); arrowEls.set(id, el);
+        arrows.append(el); arrowEls.set(key, el);
       }
+      el.onclick = () => panTo(x, y);
       const dx = sx - cx, dy = sy - cy;
       const k = Math.min(dx ? ((dx > 0 ? R : L) - cx) / dx : Infinity, dy ? ((dy > 0 ? B : T) - cy) / dy : Infinity);
       let ex = cx + dx * k, ey = cy + dy * k;
       if (top && ex > top.left - 20 && ex < top.right + 20 && ey < top.bottom + 22) ey = top.bottom + 22;
       if (mm && ex > mm.left - 24 && ey < mm.bottom + 20) ex = mm.left - 24;
-      const ang = Math.atan2(dy, dx);
-      const col = hex(HERO_COLORS[p.color % 4]);
       el.style.setProperty("--c", col);
       el.style.transform = `translate(${ex}px, ${ey}px)`;
-      (el.firstElementChild as HTMLElement).style.transform = `rotate(${ang}rad)`;
-      el.querySelector("b")!.textContent = (p.name || "?").slice(0, 1).toUpperCase();
-      const dist = Math.round(Math.hypot(x - wv.centerX, y - wv.centerY) / TILE);
-      el.querySelector("small")!.textContent = `${dist} m`;
-      el.title = `${p.name} — clic : la caméra y va`;
+      (el.firstElementChild as HTMLElement).style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
+      el.querySelector("b")!.textContent = glyph;
+      el.querySelector("small")!.textContent = sub;
+      el.title = title;
+    };
+    const dist = (x: number, y: number) => `${Math.round(Math.hypot(x - wv.centerX, y - wv.centerY) / TILE)} m`;
+    s.players.forEach((p: any, id: string) => {
+      if (p.role !== "hero" || !p.alive) return;
+      const v = scene.heroes.get(id);
+      const x = v ? v.rx : p.x, y = v ? v.ry : p.y;
+      place(id, x, y, hex(HERO_COLORS[p.color % 4]), (p.name || "?").slice(0, 1).toUpperCase(), dist(x, y), `${p.name} — clic : la caméra y va`, "hero");
     });
+    // objectifs à défendre : leviers pas encore actionnés, et le cœur
+    s.features.forEach((f: any, id: string) => {
+      if (f.kind !== "lever" || f.v >= 2) return;
+      place("lv" + id, f.x, f.y, f.v > 0 ? "#ff5030" : "#ffd65a", "L", dist(f.x, f.y), "Levier — clic : la caméra y va", "obj");
+    });
+    place("heart", s.heart.x, s.heart.y, "#ff3048", "♥", dist(s.heart.x, s.heart.y), "Cœur du donjon — clic : la caméra y va", "obj heart");
     for (const [id, el] of arrowEls) if (!seen.has(id)) { el.remove(); arrowEls.delete(id); }
+  }
+
+  // ── Balises sur la carte : leviers et cœur, visibles de loin ─
+  let gfx: any = null;
+  const labels = new Map<string, any>();
+  function label(key: string, text: string, color: string) {
+    let t = labels.get(key);
+    if (!t || !t.scene) {
+      t = scene.add.text(0, 0, text, { fontFamily: PIXEL_FONT, fontSize: "15px", color, stroke: "#000", strokeThickness: 4, resolution: 2 }).setOrigin(0.5, 1).setDepth(62);
+      labels.set(key, t);
+    }
+    t.setText(text).setColor(color).setVisible(true);
+    return t;
+  }
+  function updateBeacons(now: number) {
+    const s = state();
+    const on = isDm() && !!s?.tiles && !!s.heart && (s.phase === "prep" || s.phase === "run") && !!scene.sys?.displayList;
+    if (!on) { gfx?.clear?.(); labels.forEach((t) => t.scene && t.setVisible(false)); return; }
+    if (!gfx || !gfx.scene) gfx = scene.add.graphics().setDepth(61);
+    gfx.clear();
+    labels.forEach((t) => t.scene && t.setVisible(false));
+    const z = scene.cameras.main.zoom, k = 1 / z;   // tailles « écran » constantes quel que soit le zoom
+    const pu = 0.5 + 0.5 * Math.sin(now / 260);
+    s.features.forEach((f: any, id: string) => {
+      if (f.kind !== "lever") return;
+      const done = f.v >= 2;
+      if (done) {
+        gfx.lineStyle(2 * k, 0x8a8a8a, 0.6).strokeCircle(f.x, f.y, 22 * k);
+        label("lv" + id, "levier ✓", "#a0a0a0").setPosition(f.x, f.y - 26 * k).setScale(k * 0.8);
+        return;
+      }
+      const R = Math.max(40, 30 * k);
+      const hot = f.v > 0;
+      const col = hot ? 0xff5030 : 0xffd65a;
+      gfx.fillStyle(col, 0.08 + 0.06 * pu).fillCircle(f.x, f.y, R);
+      gfx.lineStyle(3 * k, col, 0.55 + 0.4 * pu).strokeCircle(f.x, f.y, R);
+      gfx.lineStyle(2 * k, col, 0.35 * (1 - pu)).strokeCircle(f.x, f.y, R + 14 * k * pu);
+      if (hot) {
+        // jauge : un héros est en train de l'actionner
+        gfx.lineStyle(6 * k, 0xff5030, 0.95);
+        gfx.beginPath(); gfx.arc(f.x, f.y, R + 6 * k, -Math.PI / 2, -Math.PI / 2 + f.v * Math.PI * 2); gfx.strokePath();
+      }
+      label("lv" + id, hot ? "LEVIER ATTAQUÉ !" : "LEVIER", hot ? "#ff7a5a" : "#ffd65a").setPosition(f.x, f.y - R - 6 * k).setScale(k);
+    });
+    const h = s.heart, R = Math.max(70, 44 * k);
+    gfx.fillStyle(0xff2040, 0.07 + 0.05 * pu).fillCircle(h.x, h.y, R);
+    gfx.lineStyle(3.5 * k, 0xff3048, 0.6 + 0.35 * pu).strokeCircle(h.x, h.y, R);
+    gfx.lineStyle(2 * k, 0xff3048, 0.4 * (1 - pu)).strokeCircle(h.x, h.y, R + 18 * k * pu);
+    const pct = h.maxHp ? Math.round((100 * h.hp) / h.maxHp) : 100;
+    label("heart", `CŒUR DU DONJON · ${pct} %`, "#ff6a7a").setPosition(h.x, h.y - R - 6 * k).setScale(k);
   }
 
   // ── Branchement ──────────────────────────────────────────────
@@ -195,6 +253,7 @@ export function installDmWatch(scene: GameScene) {
     if (!isDm()) ann.classList.remove("show");
     watchState();
     updateArrows();
+    updateBeacons(performance.now());
   }
   requestAnimationFrame(frame);
 }
