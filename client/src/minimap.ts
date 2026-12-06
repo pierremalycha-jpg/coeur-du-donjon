@@ -1,0 +1,218 @@
+// ─────────────────────────────────────────────────────────────
+//  Minimap (en haut à droite, Tab pour l'agrandir).
+//  Héros : la carte se dévoile au fil de l'exploration de l'équipe ;
+//    les coffres y sont marqués même dans le noir, pour donner envie
+//    d'aller les chercher. Leviers et cœur apparaissent une fois vus.
+//  Maître : tout le donjon, les héros en temps réel, ses monstres et
+//    pièges ; un clic sur la carte y envoie la caméra.
+// ─────────────────────────────────────────────────────────────
+import { HERO_COLORS, TILE, isBoss } from "../../shared/constants";
+import { FLOOR, GATE, LAVA, WALL, WATER } from "../../shared/dungeon";
+import type { GameScene } from "./GameScene";
+import "./minimap.css";
+
+const PX = 4;   // pixels de canevas par tuile (les points restent nets une fois réduits)
+const hex = (c: number) => "#" + c.toString(16).padStart(6, "0");
+const isTeam = (p: any) => p.role === "hero" || p.role === "ally";
+
+export function installMinimap(scene: GameScene) {
+  const body = document.body;
+  const box = document.createElement("div");
+  box.id = "minimap";
+  box.innerHTML = `<canvas></canvas><div class="mm-legend"></div><div class="mm-key">Tab</div>`;
+  (document.getElementById("hud") ?? body).append(box);
+  const cv = box.querySelector("canvas")!;
+  const ctx = cv.getContext("2d")!;
+  const legend = box.querySelector<HTMLElement>(".mm-legend")!;
+
+  // couches : terrain (une fois par carte), brouillard des héros (au fil de l'exploration)
+  const base = document.createElement("canvas"), fog = document.createElement("canvas");
+  let mapKey = "", tilesSeen = "", w = 0, h = 0;
+  let explored = new Uint8Array(0);
+  let fogImg: ImageData | null = null, fogDirty = false;
+  let big = false;
+  let role = "";
+
+  function buildBase(s: any) {
+    w = s.mapW; h = s.mapH;
+    base.width = w; base.height = h;
+    const bctx = base.getContext("2d")!;
+    const img = bctx.createImageData(w, h);
+    const t = (x: number, y: number) => x < 0 || y < 0 || x >= w || y >= h ? WALL : s.tiles.charCodeAt(y * w + x) - 48;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const v = t(x, y);
+      let c: number[];
+      if (v === FLOOR) c = [112, 100, 88, 255];
+      else if (v === WATER) c = [46, 92, 140, 255];
+      else if (v === LAVA) c = [214, 92, 30, 255];
+      else if (v === GATE) c = [176, 120, 48, 255];
+      else {
+        // mur : bord clair s'il touche le sol, pour lire les couloirs
+        let edge = false;
+        for (let dy = -1; dy <= 1 && !edge; dy++) for (let dx = -1; dx <= 1; dx++) { const o = t(x + dx, y + dy); if (o !== WALL && o !== GATE) { edge = true; break; } }
+        c = edge ? [38, 32, 44, 255] : [0, 0, 0, 0];
+      }
+      img.data.set(c, (y * w + x) * 4);
+    }
+    bctx.putImageData(img, 0, 0);
+    cv.width = w * PX; cv.height = h * PX;
+    box.style.setProperty("--ratio", `${w / h}`);
+  }
+
+  function resetFog() {
+    explored = new Uint8Array(w * h);
+    fog.width = w; fog.height = h;
+    const fctx = fog.getContext("2d")!;
+    fogImg = fctx.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) fogImg.data.set([6, 5, 9, 255], i * 4);
+    fogDirty = true;
+  }
+
+  /** Dévoile les tuiles autour de chaque héros (même rayon que le brouillard en jeu). */
+  function reveal(s: any) {
+    const r = scene.heroCanSeeR / TILE, r2 = r * r;
+    s.players.forEach((p: any, id: string) => {
+      if (!isTeam(p) || (!p.alive && id !== scene.me)) return;
+      const v = scene.heroes.get(id);
+      const cx = (v ? v.rx : p.x) / TILE, cy = (v ? v.ry : p.y) / TILE;
+      const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(w - 1, Math.ceil(cx + r));
+      const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(h - 1, Math.ceil(cy + r));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const i = y * w + x;
+        if (explored[i]) continue;
+        const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+        if (dx * dx + dy * dy > r2) continue;
+        explored[i] = 1;
+        fogImg!.data[i * 4 + 3] = 0;
+        fogDirty = true;
+      }
+    });
+  }
+  const seenAt = (x: number, y: number) => role !== "hero" || !!explored[Math.floor(y / TILE) * w + Math.floor(x / TILE)];
+
+  function setBig(on: boolean) {
+    big = on;
+    box.classList.toggle("big", on);
+    body.classList.toggle("mm-big", on);
+    legend.innerHTML = !on ? "" : role === "dm"
+      ? `<span><i class="lg hero"></i>Héros</span><span><i class="lg mon"></i>Monstres</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg mimic"></i>Mimiques</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span class="hint">Clic : y aller · Tab : fermer</span>`
+      : `<span><i class="lg me"></i>Toi</span><span><i class="lg hero"></i>Équipe</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span class="hint">Tab : fermer</span>`;
+  }
+
+  // Tab : agrandir / réduire ; Échap ferme la grande carte avant le menu de pause
+  document.addEventListener("keydown", (e) => {
+    if ((e.target as HTMLElement)?.tagName === "INPUT") return;
+    if (!box.classList.contains("on")) return;
+    if (e.key === "Tab") { e.preventDefault(); e.stopPropagation(); setBig(!big); }
+    else if (e.key === "Escape" && big) { e.stopPropagation(); setBig(false); }
+  }, true);
+
+  // Maître : clic (ou glisser) sur la carte → la caméra y va
+  let dragging = false;
+  const goTo = (e: PointerEvent, smooth: boolean) => {
+    if (role !== "dm" || scene.possessed || !w) return;
+    const r = cv.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * w * TILE, y = ((e.clientY - r.top) / r.height) * h * TILE;
+    const cam = scene.cameras.main;
+    if (smooth) cam.pan(x, y, 350, "Sine.easeInOut", true);
+    else { cam.panEffect.reset(); cam.centerOn(x, y); }
+  };
+  cv.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    if (role !== "dm") { setBig(!big); return; }
+    dragging = true; cv.setPointerCapture(e.pointerId); goTo(e, true);
+  });
+  cv.addEventListener("pointermove", (e) => { if (dragging) goTo(e, false); });
+  cv.addEventListener("pointerup", () => { dragging = false; });
+  box.addEventListener("wheel", (e) => e.stopPropagation());
+
+  function draw(s: any, now: number) {
+    const W = w * PX, H = h * PX;
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(base, 0, 0, W, H);
+    if (role === "hero") {
+      if (fogDirty) { fog.getContext("2d")!.putImageData(fogImg!, 0, 0); fogDirty = false; }
+      ctx.drawImage(fog, 0, 0, W, H);
+    }
+    const P = (v: number) => (v / TILE) * PX;
+    const K = big ? 1 : 1.7;   // petite carte : symboles grossis pour rester lisibles
+    const blink = 0.5 + 0.5 * Math.sin(now / 180);
+    const dot = (x: number, y: number, r: number, fill: string, stroke = "#000") => {
+      ctx.beginPath(); ctx.arc(P(x), P(y), r * K, 0, Math.PI * 2);
+      ctx.fillStyle = fill; ctx.fill();
+      ctx.lineWidth = 2 * K; ctx.strokeStyle = stroke; ctx.stroke();
+    };
+    const square = (x: number, y: number, r: number, fill: string, stroke = "#000") => {
+      r *= K;
+      ctx.fillStyle = stroke; ctx.fillRect(P(x) - r - 1.5, P(y) - r - 1.5, 2 * r + 3, 2 * r + 3);
+      ctx.fillStyle = fill; ctx.fillRect(P(x) - r, P(y) - r, 2 * r, 2 * r);
+    };
+    // entrée
+    square(s.entranceX, s.entranceY, 4, "#5fd07a");
+    // pièges (Maître seulement : les héros ne les voient pas venir)
+    if (role === "dm") s.traps.forEach((t: any) => square(t.x, t.y, 3, "#ff8a3a"));
+    // coffres : toujours visibles (c'est l'appât de l'exploration) ; potions une fois vues
+    s.pickups.forEach((pk: any, id: string) => {
+      if (pk.kind === "potion") { if (seenAt(pk.x, pk.y)) dot(pk.x, pk.y, 3, "#e05a6a"); return; }
+      const mimic = role === "dm" && scene.mimicIds.has(id);
+      square(pk.x, pk.y, pk.kind === "chest_gold" ? 6 : 5, mimic ? "#b06bff" : pk.kind === "chest_gold" ? "#ffe27a" : "#e8b65a");
+    });
+    // leviers, salle au trésor
+    s.features.forEach((f: any) => {
+      if (f.kind !== "lever" || !seenAt(f.x, f.y)) return;
+      const done = f.v >= 2;
+      ctx.beginPath(); ctx.arc(P(f.x), P(f.y), 9 * K, 0, Math.PI * 2);
+      ctx.lineWidth = 4 * K; ctx.strokeStyle = "#000"; ctx.stroke();
+      ctx.lineWidth = 2.5 * K; ctx.strokeStyle = done ? "#7a7a7a" : `rgba(255, 214, 90, ${0.6 + 0.4 * blink})`; ctx.stroke();
+      ctx.fillStyle = done ? "#7a7a7a" : "#ffd65a";
+      ctx.fillRect(P(f.x) - 1.5 * K, P(f.y) - 6 * K, 3 * K, 9 * K);
+      if (!done && f.v > 0) { ctx.beginPath(); ctx.moveTo(P(f.x), P(f.y)); ctx.arc(P(f.x), P(f.y), 9 * K, -Math.PI / 2, -Math.PI / 2 + f.v * Math.PI * 2); ctx.closePath(); ctx.fillStyle = "rgba(255,214,90,.55)"; ctx.fill(); }
+    });
+    // cœur
+    if (s.heart && seenAt(s.heart.x, s.heart.y)) {
+      const x = P(s.heart.x), y = P(s.heart.y), r = (8 + 2 * blink) * K;
+      ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
+      ctx.fillStyle = "#ff3048"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#000"; ctx.stroke();
+    }
+    // monstres (Maître), ou ceux que l'équipe voit en ce moment (héros)
+    s.monsters.forEach((m: any) => {
+      if (role === "hero" && !scene.heroCanSee(m.x, m.y)) return;
+      if (isBoss(m.kind)) dot(m.x, m.y, 7, "#c03cff", "#000");
+      else dot(m.x, m.y, 2.5, role === "dm" ? "#a35cff" : "#ff5a5a", "rgba(0,0,0,.6)");
+    });
+    // héros : points de couleur, halo qui pulse pour le Maître
+    s.players.forEach((p: any, id: string) => {
+      if (!isTeam(p)) return;
+      const v = scene.heroes.get(id);
+      const x = v ? v.rx : p.x, y = v ? v.ry : p.y;
+      const col = p.role === "ally" ? "#80f0a0" : hex(HERO_COLORS[p.color % 4]);
+      if (role === "dm" && p.alive) { ctx.beginPath(); ctx.arc(P(x), P(y), (10 + 6 * blink) * K, 0, Math.PI * 2); ctx.strokeStyle = col; ctx.globalAlpha = 0.5 * (1 - blink) + 0.2; ctx.lineWidth = 2 * K; ctx.stroke(); ctx.globalAlpha = 1; }
+      const me = id === scene.me;
+      dot(x, y, me ? 7 : 6, p.alive ? col : "#555", me ? "#fff" : "#000");
+    });
+    // champ de la caméra
+    const wv = scene.cameras.main.worldView;
+    ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,.75)";
+    ctx.strokeRect(P(wv.x), P(wv.y), P(wv.width), P(wv.height));
+  }
+
+  let last = 0;
+  function frame(now: number) {
+    requestAnimationFrame(frame);
+    const s: any = scene.room?.state;
+    const show = !!s?.tiles && !!s.heart && body.dataset.screen === "game" && s.phase !== "lobby" && scene.grid != null;
+    box.classList.toggle("on", show);
+    if (!show) { if (big) setBig(false); mapKey = ""; return; }
+    if (now - last < (big ? 33 : 50)) return;   // 20 à 30 images/s suffisent
+    last = now;
+    const r = scene.role;
+    if (r !== role) { role = r; box.dataset.role = r; setBig(big); }
+    const key = `${s.seed}:${s.mapW}x${s.mapH}`;
+    if (key !== mapKey) { mapKey = key; tilesSeen = s.tiles; buildBase(s); resetFog(); }
+    else if (s.tiles !== tilesSeen) { tilesSeen = s.tiles; buildBase(s); }   // grilles levées
+    if (role === "hero") reveal(s);
+    draw(s, now);
+  }
+  requestAnimationFrame(frame);
+}

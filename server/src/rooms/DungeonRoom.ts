@@ -14,6 +14,7 @@ import {
 } from "../../../shared/constants";
 import { FLOOR, Grid, LAVA, bfs, biomeOfSeed, flameDir, generateDungeon, lineOfSight, moveCircle, roomCenter, tileInRect, type Dungeon } from "../../../shared/dungeon";
 import { stepHero, type HeroInput } from "../../../shared/movement";
+import { HeroBots, botClasses, botName } from "./herobots";
 
 interface HeroScratch { queue: HeroInput[]; atkCd: number; combo: number; comboT: number; hitN: number; lavaT?: number }
 interface AllyScratch { atkCd: number; burnless?: boolean }
@@ -74,8 +75,12 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   as = new Map<string, AllyScratch>();  // chevaliers libérés
   meteors: Meteor[] = [];
   pin = { mx: 0, my: 0, a: 0, r: 0, age: 9 };   // entrées du Maître quand il incarne son boss
+  bots = new HeroBots(this);                     // héros-bots du mode solo
+  soloBots = 0;                                  // partie créée en solo : nombre de bots à ajouter au premier joueur
 
-  onCreate() {
+  onCreate(options?: any) {
+    const n = Math.floor(Number(options?.solo) || 0);
+    if (n > 0) this.soloBots = Math.min(GAME.maxHeroes, n);
     this.state = new GameState();
     this.setPatchRate(PATCH_RATE_MS);
     this.setTimestep((dtMs) => this.tick(Math.min(dtMs, 100) / 1000), SERVER_TICK_MS);
@@ -102,6 +107,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.pin = { mx: clamp(m.mx, -1, 1), my: clamp(m.my, -1, 1), a: m.a ? 1 : 0, r: m.r, age: 0 };
     });
     this.onMessage("lobby", () => { if (this.state.phase === "end") this.toLobby(); });
+    // Mode solo : le joueur devient Maître et affronte n héros-bots (0 = on retire les bots)
+    this.onMessage("bots", (c, m: any) => this.setBots(c, Math.floor(Number(m?.n) || 0)));
     // Choix du boss par le Maître (salon ou préparation)
     this.onMessage("boss", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
@@ -148,6 +155,35 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.role = "none";
     this.state.players.set(client.sessionId, p);
     this.hs.set(client.sessionId, { queue: [], atkCd: 0, combo: 0, comboT: 0, hitN: 0 });
+    if (this.soloBots) { const n = this.soloBots; this.soloBots = 0; this.setBots(client, n); }
+  }
+
+  /** Mode solo : le demandeur devient Maître du Donjon, et l'équipe de héros est complétée par n bots. */
+  setBots(c: Client, n: number) {
+    const s = this.state;
+    if (s.phase !== "lobby") return;
+    const p = s.players.get(c.sessionId);
+    if (!p) return;
+    for (const id of [...this.bots.ids]) { s.players.delete(id); this.hs.delete(id); this.bots.remove(id); }
+    if (n <= 0) return;
+    if (p.role !== "dm") {
+      if (this.countRole("dm") > 0) return c.send("err", { m: "Il y a déjà un Maître du Donjon." });
+      p.role = "dm";
+    }
+    const used = new Set<number>();
+    s.players.forEach((o) => used.add(o.color));
+    for (const cls of botClasses(n)) {
+      if (this.countRole("hero") >= GAME.maxHeroes) break;
+      const b = new Player();
+      let color = 0;
+      while (used.has(color)) color++;
+      used.add(color);
+      b.color = color; b.cls = cls; b.role = "hero"; b.bot = true; b.name = botName(cls);
+      const id = this.newId("bot");
+      s.players.set(id, b);
+      this.hs.set(id, { queue: [], atkCd: 0, combo: 0, comboT: 0, hitN: 0 });
+      this.bots.add(id);
+    }
   }
 
   // Coupure réseau : on garde la place du joueur 20 s, le client se reconnecte tout seul
@@ -168,6 +204,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (this.state.players.get(client.sessionId)?.role === "dm") this.state.possessed = false;
     this.state.players.delete(client.sessionId);
     this.hs.delete(client.sessionId);
+    // il ne reste que des bots : plus personne pour jouer
+    if (!this.clients.some((c) => c.sessionId !== client.sessionId)) { for (const id of this.bots.ids) this.state.players.delete(id); this.bots.clear(); }
     if (this.state.phase !== "lobby" && this.countRole("hero") === 0) this.toLobby();
   }
 
@@ -207,6 +245,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (this.countRole("hero") === 0) return;
 
     const seed = (Math.random() * 0xffffffff) >>> 0;
+    this.bots.reset();
     const s0 = this.state;
     const d = generateDungeon(seed, isBiome(s0.biomePick) ? s0.biomePick : biomeOfSeed(seed));
     s0.biome = d.biome;
@@ -664,6 +703,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   // ── Boucle de simulation ─────────────────────────────────────
   tick(dt: number) {
     const s = this.state;
+    this.bots.tick(dt);
     switch (s.phase) {
       case "prep":
         s.timer -= dt;

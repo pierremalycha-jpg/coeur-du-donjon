@@ -17,7 +17,8 @@
     "test:maitre": "tsx tools/test-maitre.ts",
     "test:renommee": "tsx tools/test-renommee.ts",
     "test:lieux": "tsx tools/test-lieux.ts",
-    "test:mimique": "tsx tools/test-mimique.ts"
+    "test:mimique": "tsx tools/test-mimique.ts",
+    "test:solo": "tsx tools/test-solo.ts"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",

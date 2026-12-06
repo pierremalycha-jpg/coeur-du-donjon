@@ -1,0 +1,55 @@
+/* Annonces, journal et flèches du Maître du Donjon */
+#dm-announce {
+  position: absolute; top: 140px; left: 50%; transform: translate(-50%, -8px); z-index: 25;
+  min-width: 340px; max-width: 80vw; padding: 10px 22px 9px; text-align: center;
+  font-family: "Jacquarda Bastarda 9", serif; font-size: 28px; line-height: 1.05; color: #ffe7b0;
+  background: linear-gradient(180deg, rgba(40, 18, 14, .92), rgba(18, 10, 12, .92));
+  border: 2px solid #8a5a2a; border-radius: 6px; box-shadow: 0 6px 20px rgba(0, 0, 0, .6);
+  text-shadow: 0 2px 0 #000; opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s;
+}
+#dm-announce.show { opacity: 1; transform: translate(-50%, 0); }
+#dm-announce.show.link { pointer-events: auto; cursor: pointer; }
+#dm-announce.warn { border-color: #c0502a; }
+#dm-announce.good { border-color: #4f9a5a; }
+#dm-announce small { display: block; margin-top: 4px; font-family: "Pixelify Sans", sans-serif; font-size: 14px; color: #e8dfd2; text-shadow: 0 1px 2px #000; }
+#dm-announce em { display: block; margin-top: 3px; font-family: "Pixelify Sans", sans-serif; font-style: normal; font-size: 11px; color: #a39a8f; }
+
+#dm-feed {
+  position: absolute; top: 230px; right: 10px; z-index: 25; width: 230px;
+  list-style: none; margin: 0; padding: 0; display: none; flex-direction: column; gap: 4px; pointer-events: none;
+}
+#dm-feed.on { display: flex; }
+#dm-feed li {
+  display: flex; align-items: flex-start; gap: 7px; padding: 5px 8px; font-size: 12.5px; line-height: 1.25; color: #efe6da;
+  background: rgba(10, 8, 12, .78); border: 1px solid #3d3242; border-radius: 4px;
+  animation: dmfeed-in .25s ease-out; transition: opacity 1s; pointer-events: auto;
+}
+#dm-feed li.link { cursor: pointer; }
+#dm-feed li.link:hover { border-color: #8a7a5a; }
+#dm-feed li.old { opacity: 0; }
+#dm-feed li i { flex: none; width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; border: 1px solid #000; }
+#dm-feed li b { color: #ffe7b0; font-weight: normal; }
+@keyframes dmfeed-in { from { opacity: 0; transform: translateX(14px); } }
+@media (max-height: 640px) { #dm-feed { top: 190px; } }
+
+#dm-arrows { position: absolute; inset: 0; display: none; pointer-events: none; z-index: 20; }
+#dm-arrows.on { display: block; }
+.dm-arrow {
+  --c: #4fc3f7;
+  position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; padding: 0; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; flex-direction: column;
+  background: rgba(10, 8, 12, .85); border: 2px solid var(--c); color: #fff; cursor: pointer; pointer-events: auto;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--c) 60%, transparent);
+  animation: dmarrow-pulse 1.2s ease-in-out infinite;
+}
+.dm-arrow:hover { background: rgba(40, 30, 40, .95); }
+.dm-arrow .tip { position: absolute; inset: 0; pointer-events: none; }
+.dm-arrow .tip::after {
+  content: ""; position: absolute; left: 100%; top: 50%; margin: -7px 0 0 1px;
+  border: 7px solid transparent; border-left: 10px solid var(--c);
+}
+.dm-arrow b { font-size: 14px; line-height: 1; font-weight: normal; }
+.dm-arrow small { font-size: 8.5px; line-height: 1; color: #cfc6bb; }
+@keyframes dmarrow-pulse { 50% { box-shadow: 0 0 18px var(--c); } }
+@media (prefers-reduced-motion: reduce) { .dm-arrow { animation: none; } }
+body.mm-big #dm-arrows, body.mm-big #dm-feed { display: none; }

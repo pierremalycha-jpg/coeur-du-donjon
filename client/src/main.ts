@@ -19,6 +19,9 @@ import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Setting
 import { addRenown, profile, toggleStart } from "./profile";
 import { loadFonts } from "./fonts";
 import { boot, goToHost, inviteLink, onHosting, parseInvite, renderInvite, setToast } from "./frontend";
+import { installMinimap } from "./minimap";
+import { installDmWatch } from "./dmwatch";
+import { setSoloHandler } from "./solo";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const body = document.body;
@@ -40,6 +43,8 @@ new Phaser.Game({
 let room: Room<any, any> | null = null;
 /** Vrai quand le joueur quitte la partie de lui-même (menu de pause). */
 let leaving = false;
+installMinimap(scene);
+installDmWatch(scene);
 
 // ── Toast ────────────────────────────────────────────────────
 let toastTimer = 0;
@@ -155,13 +160,14 @@ const params = new URLSearchParams(location.search);
 if (params.get("code")) codeInput.value = params.get("code")!;
 if (params.get("name")) nameInput.value = params.get("name")!;
 
-async function connect(mode: "create" | "join") {
+async function connect(mode: "create" | "join" | "solo", bots = 3) {
   if (!nameInput.value.trim()) nameInput.value = randomName();
   const name = nameInput.value.trim();
   localStorage.setItem("cdd-name", name);
   $("menu-msg").textContent = "Connexion…";
   try {
     if (mode === "create") room = await client.create("dungeon", { name });
+    else if (mode === "solo") room = await client.create("dungeon", { name, solo: bots });
     else {
       const inv = parseInvite(codeInput.value);
       if (!inv || !inv.code) { $("menu-msg").textContent = "Colle le lien d'invitation (ou le code) de la partie."; return; }
@@ -181,6 +187,7 @@ async function connect(mode: "create" | "join") {
   onJoined(room);
 }
 $("btn-create").onclick = () => connect("create");
+setSoloHandler((n) => connect("solo", n));
 $("btn-join").onclick = () => connect("join");
 codeInput.onkeydown = (e) => { if (e.key === "Enter") connect("join"); };
 
@@ -502,8 +509,7 @@ function onFx(m: any) {
     else banner("Chevalier libéré !<small>Il vous suit et attaque les monstres proches</small>", 2400, "items/prison");
   }
   if (m.t === "lever") {
-    if (m.n < m.of && meRole === "dm") toast(`Un levier a été actionné (${m.n}/${m.of}).`);
-    else if (m.n < m.of) banner(`Levier actionné : ${m.n}/${m.of}<small>Trouvez les autres pour ouvrir la chambre du cœur</small>`, 2200);
+    if (m.n < m.of && meRole !== "dm") banner(`Levier actionné : ${m.n}/${m.of}<small>Trouvez les autres pour ouvrir la chambre du cœur</small>`, 2200);
   }
   if (m.t === "gates") {
     if (meRole === "dm") banner("Les grilles se lèvent !<small>Les héros peuvent atteindre le cœur : défends-le</small>", 2800);
