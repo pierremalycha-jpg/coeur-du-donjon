@@ -1,92 +1,269 @@
 // ─────────────────────────────────────────────────────────────
-//  Fond animé du menu et du salon : lueur du cœur qui bat, deux
-//  torches qui vacillent, brume et braises qui montent.
-//  Dessiné en basse résolution (pixels visibles, très léger).
+//  Fond animé du menu et du salon, dessiné en basse résolution
+//  (pixels visibles, très léger).
+//
+//  Le décor est un « puits » vertical :
+//    - en haut, la salle du menu : mur de pierre, deux torches,
+//      lueur du cœur qui bat, braises qui montent ;
+//    - au milieu, le sol puis la terre et la roche (racines, os) ;
+//    - en bas, une caverne de cristaux.
+//  menuCam(1) fait descendre la caméra sous terre (Options,
+//  Comment jouer), menuCam(0) la fait remonter. La position de la
+//  caméra est publiée dans la variable CSS --cam (0 → 1) : les
+//  panneaux HTML glissent exactement avec le décor.
 // ─────────────────────────────────────────────────────────────
-interface Ember { x: number; y: number; vx: number; vy: number; life: number; max: number; hot: boolean }
+interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; hot: boolean; blue: boolean }
 
 const SCALE = 3;
+/** Distance de la descente, en hauteurs d'écran (doit valoir le 160vh de menus.css). */
+export const DESCENT = 1.6;
+const DUR = 1.25;           // durée de la descente (s)
+
+let camFrom = 0, camTo = 0, camT = 1, cam = 0, onArrive: (() => void) | null = null, rumble = 0;
+let burstAt: ((x: number, y: number) => void) | null = null;
+
+const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+/** Fait descendre (1) ou remonter (0) la caméra du menu. */
+export function menuCam(target: 0 | 1, done?: () => void) {
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  if (target === camTo && camT >= 1) { done?.(); return; }
+  camFrom = cam; camTo = target; camT = still ? 1 : 0; onArrive = done ?? null;
+  if (still) { cam = target; publish(); onArrive?.(); onArrive = null; }
+}
+export const menuCamAt = () => camTo;
+
+/** Gerbe d'étincelles à une position de l'écran (pixels CSS), au clic d'un bouton. */
+export function menuBurst(x: number, y: number) { burstAt?.(x, y); }
+
+function publish() { document.documentElement.style.setProperty("--cam", cam.toFixed(4)); }
+
+// petit bruit déterministe pour la texture de la roche
+function hash(x: number, y: number) {
+  let h = (x * 374761393 + y * 668265263) | 0;
+  h = (h ^ (h >>> 13)) * 1274126177;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
 
 export function startMenuFx(cv: HTMLCanvasElement, active: () => boolean) {
   const c = cv.getContext("2d")!;
   const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-  const embers: Ember[] = [];
+  const parts: Part[] = [];
   let w = 0, h = 0, t = 0, last = performance.now(), shown = false;
-  const resize = () => { w = cv.width = Math.ceil(window.innerWidth / SCALE); h = cv.height = Math.ceil(window.innerHeight / SCALE); };
+  let world: HTMLCanvasElement = document.createElement("canvas");
+  let crystals: { x: number; y: number; s: number; col: string }[] = [];
+
+  // ── Décor fixe : peint une fois par taille d'écran ──
+  const paint = () => {
+    const H = Math.ceil(h * (DESCENT + 1)) + 2;
+    world = document.createElement("canvas");
+    world.width = w; world.height = H;
+    const g = world.getContext("2d")!;
+    const img = g.createImageData(w, H);
+    const d = img.data;
+    const floor = Math.round(h * 0.93);            // sol de la salle du menu
+    const caveTop = Math.round(h * (DESCENT + 0.08)); // plafond de la caverne
+    const caveBot = Math.round(h * (DESCENT + 0.86)); // sol de la caverne
+    const set = (i: number, r: number, gg: number, b: number) => { d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = 255; };
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4, n = hash(x, y), n2 = hash(x >> 2, y >> 2);
+        // bord irrégulier du plafond et du sol de la caverne
+        const ceil = caveTop + Math.round(6 * Math.sin(x * 0.09) + 4 * hash(x >> 3, 7) * 3);
+        const grd = caveBot - Math.round(5 * Math.sin(x * 0.05 + 1) + 6 * hash(x >> 3, 9));
+        if (y < floor) {
+          // mur de briques de la salle, sombre, plus chaud vers le bas
+          const k = y / floor;
+          const by = Math.floor(y / 8), bx = Math.floor((x + (by % 2) * 8) / 16);
+          const mortar = y % 8 === 0 || (x + (by % 2) * 8) % 16 === 0;
+          const tone = hash(bx, by) * 4;
+          const base = mortar ? 3 : 7 + tone + n * 2;
+          set(i, base + 6 * k + 3, base * 0.8 + 1, base + 4 - 3 * k);
+        } else if (y < floor + 3) {
+          set(i, 46 + n * 8, 36 + n * 6, 42 + n * 6);   // dalle du sol
+        } else if (y < ceil) {
+          // terre puis roche : strates ondulées
+          const depth = (y - floor) / (ceil - floor);
+          const band = Math.sin(y * 0.11 + Math.sin(x * 0.03) * 2.2 + n2 * 1.5);
+          const r = 34 - depth * 10 + band * 5 + n * 7;
+          const gg = 24 - depth * 4 + band * 3 + n * 5;
+          const b = 22 + depth * 14 + band * 3 + n * 6;
+          set(i, r, gg, b);
+          if (n > 0.985) set(i, r + 18, gg + 16, b + 18);   // cailloux
+        } else if (y < grd) {
+          // vide de la caverne : bleu nuit, plus clair vers les cristaux
+          const k = (y - ceil) / (grd - ceil);
+          set(i, 10 + k * 8 + n * 3, 12 + k * 12 + n * 3, 26 + k * 22 + n * 4);
+        } else {
+          set(i, 20 + n * 8, 20 + n * 6, 34 + n * 9);    // sol de la caverne
+        }
+      }
+    }
+    g.putImageData(img, 0, 0);
+
+    // racines qui pendent sous le sol
+    g.fillStyle = "#1a120e";
+    for (let k = 0; k < Math.ceil(w / 22); k++) {
+      let x = Math.round(hash(k, 3) * w), y = floor + 3;
+      const len = 10 + hash(k, 4) * h * 0.22;
+      for (let s = 0; s < len; s++) { g.fillRect(x, y + s, 1, 1); if (hash(k, s) > 0.8) x += hash(s, k) > 0.5 ? 1 : -1; }
+    }
+    // os et crânes enfouis
+    for (let k = 0; k < Math.ceil(w / 40); k++) {
+      const x = Math.round(hash(k, 11) * (w - 12)) + 4;
+      const y = Math.round(floor + 20 + hash(k, 12) * (caveTop - floor - 40));
+      g.fillStyle = "#8f8472";
+      if (hash(k, 13) > 0.6) {
+        g.fillRect(x, y, 5, 4); g.fillRect(x + 1, y + 4, 3, 1);
+        g.fillStyle = "#2a2024"; g.fillRect(x + 1, y + 1, 1, 1); g.fillRect(x + 3, y + 1, 1, 1);
+      } else { g.fillRect(x, y, 7, 1); g.fillRect(x - 1, y - 1, 1, 3); g.fillRect(x + 7, y - 1, 1, 3); }
+    }
+    // stalactites au plafond de la caverne
+    for (let k = 0; k < Math.ceil(w / 9); k++) {
+      const x = Math.round(hash(k, 21) * w), len = 5 + Math.round(hash(k, 22) * 22);
+      const top = caveTop + Math.round(6 * Math.sin(x * 0.09)) - 2;
+      for (let s = 0; s < len; s++) {
+        const wd = Math.max(1, Math.round(4 * (1 - s / len)));
+        g.fillStyle = "#2c2a3c"; g.fillRect(x - (wd >> 1), top + s, wd, 1);
+        g.fillStyle = "#4a4660"; g.fillRect(x - (wd >> 1), top + s, 1, 1);
+      }
+      if (hash(k, 23) > 0.7) { g.fillStyle = "#8fd8ff"; g.fillRect(x, top + len + 1, 1, 1); } // goutte
+    }
+    // cristaux de la caverne (leur lueur est animée)
+    crystals = [];
+    const cols = ["#6ad6ff", "#b27cff", "#7cffd6"];
+    for (let k = 0; k < Math.ceil(w / 18); k++) {
+      const x = Math.round(hash(k, 31) * w), s = 4 + Math.round(hash(k, 32) * 9), col = cols[k % 3];
+      const y = caveBot - 4 - Math.round(hash(k, 33) * 4);
+      crystals.push({ x, y, s, col });
+      for (let j = -1; j <= 1; j++) {
+        const hx = x + j * Math.round(s * 0.7), hh = j === 0 ? s * 2 : s;
+        g.fillStyle = col; g.fillRect(hx - 1, y - hh, 3, hh);
+        g.fillStyle = "rgba(255,255,255,.55)"; g.fillRect(hx - 1, y - hh, 1, Math.max(1, hh - 2));
+        g.fillStyle = col; g.fillRect(hx, y - hh - 1, 1, 1);
+      }
+    }
+  };
+
+  const resize = () => { w = cv.width = Math.ceil(window.innerWidth / SCALE); h = cv.height = Math.ceil(window.innerHeight / SCALE); paint(); };
   resize();
   window.addEventListener("resize", resize);
 
   const glow = (x: number, y: number, r: number, col: string, a: number) => {
+    if (y + r < 0 || y - r > h) return;
     const g = c.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, col); g.addColorStop(1, "rgba(0,0,0,0)");
     c.globalAlpha = a; c.fillStyle = g; c.fillRect(x - r, y - r, r * 2, r * 2); c.globalAlpha = 1;
   };
+  // braises (salle du menu) et poussières bleues (caverne), en coordonnées du décor
   const spawn = (anywhere: boolean) => {
-    // la plupart des braises naissent près des torches, les autres sur toute la largeur
+    const deep = Math.random() < 0.35;
+    if (deep) {
+      const y0 = h * (DESCENT + 0.85);
+      parts.push({ x: Math.random() * w, y: anywhere ? h * (DESCENT + 0.1) + Math.random() * h * 0.75 : y0, vx: (Math.random() - 0.5) * 4,
+        vy: -(3 + Math.random() * 7), life: 0, max: 5 + Math.random() * 6, hot: Math.random() < 0.3, blue: true });
+      return;
+    }
     const r = Math.random();
     const x = r < 0.3 ? w * 0.1 + (Math.random() - 0.5) * 14 : r < 0.6 ? w * 0.9 + (Math.random() - 0.5) * 14 : Math.random() * w;
-    const y = r < 0.6 ? h * 0.42 : h + 4;
-    embers.push({
-      x, y: anywhere ? Math.random() * h : y, vx: (Math.random() - 0.5) * 6, vy: -(8 + Math.random() * 16),
-      life: 0, max: 3 + Math.random() * 5, hot: Math.random() < 0.3,
-    });
+    const y = r < 0.6 ? h * 0.42 : h * 0.93;
+    parts.push({ x, y: anywhere ? Math.random() * h : y, vx: (Math.random() - 0.5) * 6, vy: -(8 + Math.random() * 16),
+      life: 0, max: 3 + Math.random() * 5, hot: Math.random() < 0.3, blue: false });
   };
-  for (let i = 0; i < 40; i++) spawn(true);
+  for (let i = 0; i < 50; i++) spawn(true);
+  burstAt = (sx, sy) => {
+    const x = sx / SCALE, y = sy / SCALE + cam * DESCENT * h;
+    for (let i = 0; i < 14; i++) {
+      const a = Math.random() * Math.PI * 2, v = 10 + Math.random() * 30;
+      parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 12, life: 0, max: 0.5 + Math.random() * 0.6, hot: true, blue: cam > 0.5 });
+    }
+  };
 
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const on = active();
     if (on !== shown) { shown = on; cv.style.display = on ? "block" : "none"; }
-    if (!on) { last = now; return; }
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const real = Math.min(0.25, (now - last) / 1000);   // la caméra suit le vrai temps, même si l'image rame
+    const dt = Math.min(0.05, real);
     last = now;
+    // caméra : descente / remontée
+    if (camT < 1) {
+      camT = Math.min(1, camT + real / DUR);
+      cam = camFrom + (camTo - camFrom) * ease(camT);
+      publish();
+      if (camT >= 1) { rumble = 0.35; const f = onArrive; onArrive = null; f?.(); }
+    }
+    if (!on) return;
     if (!still) t += dt;
+    rumble = Math.max(0, rumble - dt);
 
-    // fond : pierre sombre, plus chaude vers le bas
-    const bg = c.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, "#07060a"); bg.addColorStop(0.6, "#120a10"); bg.addColorStop(1, "#200c0e");
-    c.fillStyle = bg; c.fillRect(0, 0, w, h);
+    const moving = camT < 1;
+    const shake = moving ? Math.sin(t * 61) * 0.6 : rumble > 0 ? Math.sin(t * 80) * rumble * 2.5 : 0;
+    const oy = Math.round(cam * DESCENT * h + shake);
+    c.drawImage(world, 0, -oy);
+    const Y = (wy: number) => wy - oy;
 
     // lueur du cœur : double battement (toutes les 1,6 s, comme le logo)
     const ph = (t % 1.6) / 1.6;
     const beat = Math.exp(-((ph - 0.08) ** 2) / 0.003) + 0.6 * Math.exp(-((ph - 0.26) ** 2) / 0.004);
-    glow(w / 2, h * 0.52, h * (0.5 + 0.05 * beat), "rgba(200,30,50,1)", 0.16 + 0.12 * beat);
+    glow(w / 2, Y(h * 0.45), h * (0.5 + 0.05 * beat), "rgba(200,30,50,1)", 0.16 + 0.12 * beat);
 
-    // brume qui dérive
+    // brume qui dérive dans la salle
     for (let i = 0; i < 4; i++) {
       const x = ((t * (4 + i * 1.5) + i * w * 0.31) % (w + 160)) - 80;
-      glow(x, h * (0.72 + 0.07 * Math.sin(t * 0.3 + i * 2)), 70 + i * 12, "rgba(120,90,140,1)", 0.07);
+      glow(x, Y(h * (0.78 + 0.07 * Math.sin(t * 0.3 + i * 2))), 70 + i * 12, "rgba(120,90,140,1)", 0.07);
     }
 
     // torches murales : halo vacillant + flamme
     for (const tx of [0.1, 0.9]) {
       const fl = 0.8 + 0.2 * Math.sin(t * 13 + tx * 40) * Math.sin(t * 7.3 + tx * 9);
-      const x = Math.round(w * tx), y = Math.round(h * 0.42);
+      const x = Math.round(w * tx), y = Math.round(Y(h * 0.42));
+      if (y < -80) continue;
       glow(x, y, 62 * fl, "rgba(255,140,50,1)", 0.3);
-      c.fillStyle = "#2a2028"; c.fillRect(x - 1, y + 2, 3, 12);            // manche
-      c.fillStyle = "#4a3a30"; c.fillRect(x - 3, y, 7, 3);                  // coupelle
+      c.fillStyle = "#2a2028"; c.fillRect(x - 1, y + 2, 3, 12);
+      c.fillStyle = "#4a3a30"; c.fillRect(x - 3, y, 7, 3);
       c.fillStyle = "#ff8a30"; c.fillRect(x - 2, y - 5 - Math.round(fl * 2), 5, 5 + Math.round(fl * 2));
       c.fillStyle = "#ffe08a"; c.fillRect(x - 1, y - 3, 3, 3);
     }
 
-    // braises
-    if (!still && embers.length < 90 && Math.random() < dt * 22) spawn(false);
-    for (let i = embers.length - 1; i >= 0; i--) {
-      const e = embers[i];
+    // cristaux : lueur qui respire
+    for (let i = 0; i < crystals.length; i++) {
+      const k = crystals[i];
+      glow(k.x, Y(k.y - k.s), 18 + k.s * 3, k.col, 0.18 + 0.1 * Math.sin(t * 1.7 + i));
+    }
+
+    // particules
+    if (!still && parts.length < 120 && Math.random() < dt * 26) spawn(false);
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const e = parts[i];
       e.life += dt;
       e.x += (e.vx + Math.sin(t * 2 + i) * 5) * dt; e.y += e.vy * dt;
-      if (e.life > e.max || e.y < -4) { embers.splice(i, 1); continue; }
+      if (e.life > e.max) { parts.splice(i, 1); continue; }
+      const sy = Y(e.y);
+      if (sy < -4 || sy > h + 4) continue;
       const k = 1 - e.life / e.max;
       c.globalAlpha = Math.min(1, k * 1.6) * (0.55 + 0.45 * Math.sin(t * 9 + i));
-      c.fillStyle = e.hot ? "#ffd27a" : "#ff6a2a";
-      c.fillRect(Math.round(e.x), Math.round(e.y), e.hot ? 2 : 1, e.hot ? 2 : 1);
+      c.fillStyle = e.blue ? (e.hot ? "#d8f4ff" : "#6ad6ff") : e.hot ? "#ffd27a" : "#ff6a2a";
+      c.fillRect(Math.round(e.x), Math.round(sy), e.hot ? 2 : 1, e.hot ? 2 : 1);
     }
     c.globalAlpha = 1;
+
+    // gravats qui tombent pendant la descente (vitesse relative à la caméra)
+    if (moving) {
+      c.fillStyle = "#6a5a50";
+      for (let i = 0; i < 24; i++) {
+        const x = (hash(i, 77) * w + t * 3) % w, sp = 0.4 + hash(i, 78);
+        const y = (hash(i, 79) * h + t * 40 * sp) % h;
+        c.globalAlpha = 0.5; c.fillRect(Math.round(x), Math.round(y), 1, 2);
+      }
+      c.globalAlpha = 1;
+    }
 
     // vignette
     const vg = c.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
     vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,0.85)");
     c.fillStyle = vg; c.fillRect(0, 0, w, h);
   };
+  publish();
   requestAnimationFrame(frame);
 }
