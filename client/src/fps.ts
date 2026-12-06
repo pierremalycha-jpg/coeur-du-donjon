@@ -71,6 +71,11 @@ export interface Decal {
   tex?: Tex; tint?: number;
   color?: number; ring?: boolean;
   a: number;
+  /** Secteur (coup en arc) : direction et demi-angle ; couloir (charge) : direction, longueur et demi-largeur en px. */
+  sector?: { dir: number; half: number };
+  lane?: { dir: number; len: number; w: number };
+  /** Remplissage qui progresse du centre vers le bord (0..1) : l'attaque arrive quand il est plein. */
+  prog?: number;
 }
 
 export interface FpsFrame {
@@ -224,8 +229,8 @@ export class FpsView {
     const lFrame = this.lava.length ? this.lava[Math.floor(t * 6) % this.lava.length] : undefined;
     const floors = this.floors, ceil = this.ceil!;
     // marques au sol proches (en tuiles)
-    const decs = (f.decals ?? []).filter((d) => Math.hypot(d.x / TILE - px, d.y / TILE - py) < vis + d.r / TILE)
-      .map((d) => ({ ...d, cx: d.x / TILE, cy: d.y / TILE, rr: d.r / TILE }));
+    const decs = (f.decals ?? []).filter((d) => Math.hypot(d.x / TILE - px, d.y / TILE - py) < vis + (d.lane ? d.lane.len : d.r) / TILE)
+      .map((d) => ({ ...d, cx: d.x / TILE, cy: d.y / TILE, rr: (d.lane ? d.lane.len : d.r) / TILE }));
     const nDec = decs.length;
     for (let y = 0; y < H; y++) {
       const below = y > hor;
@@ -378,12 +383,27 @@ export class FpsView {
         col = blend(col, c, d.a);
         continue;
       }
-      const r = Math.hypot(ox, oy);
-      if (r > d.rr) continue;
       const cc = d.color ?? 0xff3030;
       const c = rgb((cc >> 16) & 255, (cc >> 8) & 255, cc & 255);
+      if (d.lane) {
+        // couloir de charge : rectangle devant le monstre
+        const ux = Math.cos(d.lane.dir), uy = Math.sin(d.lane.dir);
+        const along = ox * ux + oy * uy, across = Math.abs(-ox * uy + oy * ux), w = d.lane.w / TILE;
+        if (along < 0 || along > d.rr || across > w) continue;
+        const edge = w - across < 0.1 || (d.prog !== undefined && Math.abs(along - d.rr * d.prog) < 0.12);
+        col = blend(col, c, edge ? Math.min(1, d.a + 0.4) : d.a * (0.7 + 0.3 * Math.sin(t * 12)));
+        continue;
+      }
+      const r = Math.hypot(ox, oy);
+      if (r > d.rr) continue;
+      if (d.sector) {
+        let da = Math.atan2(oy, ox) - d.sector.dir;
+        da = Math.atan2(Math.sin(da), Math.cos(da));
+        if (Math.abs(da) > d.sector.half) continue;
+      }
+      const edge = d.rr - r < 0.12 || (d.prog !== undefined && Math.abs(r - d.rr * d.prog) < 0.1);
       if (d.ring) { if (d.rr - r < 0.14) col = blend(col, c, d.a); }
-      else col = blend(col, c, d.rr - r < 0.1 ? Math.min(1, d.a + 0.35) : d.a * (0.7 + 0.3 * Math.sin(t * 12)));
+      else col = blend(col, c, edge ? Math.min(1, d.a + 0.35) : d.a * (0.7 + 0.3 * Math.sin(t * 12)));
     }
     return col;
   }

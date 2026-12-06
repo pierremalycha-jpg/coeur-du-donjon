@@ -10,8 +10,8 @@
 //    chiffres de dégâts, noms des alliés.
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
-import { CLASSES, HERO_COLORS, INVASION, MST, MONSTERS, TILE, isBoss, type HeroClass, type MonsterKind } from "../../shared/constants";
-import { WALL } from "../../shared/dungeon";
+import { BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, type HeroClass, type MonsterKind } from "../../shared/constants";
+import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
 import { PIXEL_FONT } from "./fonts";
@@ -47,7 +47,18 @@ export class FpsMode {
   private flashes: Flash[] = [];
   private texCache = new Map<string, Tex>();
   private deadT = 0;
+  /** Jauges et noms des salles spéciales à dessiner cette image (repère du monde). */
+  private widgets: { x: number; y: number; z: number; name: string; prog: number; color: number; done: boolean }[] = [];
+  /** Zones annoncées au sol pour un temps donné (rochers, météores). */
+  private zones: { x: number; y: number; r: number; color: number; t: number; dur: number }[] = [];
+  /** Avertissement en gros au centre de l'écran (cette image). */
+  private warn = "";
+  /** Butin qu'on vient de ramasser : carte affichée en bas de l'écran. */
+  private loot: { k: string; name: string; desc: string; color: string; t: number } | null = null;
   private lookX = 0;
+  private mouseX = -1;
+  /** La capture de la souris a échoué : on tourne en approchant la souris des bords de l'écran. */
+  lockFailed = false;
   /** Appelé quand le joueur libère la souris (Échap) en pleine partie : la scène ouvre la pause. */
   onLockLost: () => void = () => {};
   /** Vrai quand un menu ou un choix d'amélioration demande la souris. */
@@ -57,23 +68,36 @@ export class FpsMode {
 
   /** Écouteurs d'entrée (appelé à la fin de GameScene.create). */
   install() {
-    const sc = this.sc;
-    sc.input.on("pointermove", (p: Phaser.Input.Pointer) => {
-      if (this.active && this.locked) this.lookX += p.movementX;
+    const sc = this.sc, canvas = sc.game.canvas;
+    // mouvements de souris lus directement dans le navigateur (et pas via Phaser) : le regard tourne sans butée
+    document.addEventListener("mousemove", (e) => {
+      if (!this.active) return;
+      this.mouseX = e.clientX;
+      if (this.locked) this.lookX += e.movementX;
     });
-    sc.input.on("pointerdown", () => {
-      if (!this.active || this.locked) return;
+    canvas.addEventListener("mousedown", () => {
+      if (!this.active || this.locked || this.isBlocked()) return;
       // ce clic sert à reprendre la souris : il ne frappe pas
-      sc.wantAtk = false; sc.wantSkill = false;
-      if (!this.isBlocked()) sc.input.mouse?.requestPointerLock();
+      if (!this.lockFailed) { sc.wantAtk = false; sc.wantSkill = false; }
+      this.requestLock();
     });
     document.addEventListener("pointerlockchange", () => {
       const was = this.locked;
-      this.locked = document.pointerLockElement === sc.game.canvas;
+      this.locked = document.pointerLockElement === canvas;
+      if (this.locked) this.lockFailed = false;
       if (was && !this.locked && this.active && !this.expectUnlock) this.onLockLost();
       this.expectUnlock = false;
     });
+    document.addEventListener("pointerlockerror", () => { this.lockFailed = true; });
     window.addEventListener("resize", () => { if (this.active) this.rebuildView(); });
+  }
+  /** Capture la souris (le navigateur refuse parfois juste après un Échap : on le signale et on garde un plan B). */
+  private requestLock() {
+    const canvas = this.sc.game.canvas as HTMLCanvasElement & { requestPointerLock(o?: object): Promise<void> | void };
+    try {
+      const r = canvas.requestPointerLock();
+      if (r && typeof (r as Promise<void>).catch === "function") (r as Promise<void>).catch(() => { this.lockFailed = true; });
+    } catch { this.lockFailed = true; }
   }
 
   get wanted() {
@@ -133,6 +157,12 @@ export class FpsMode {
     const k = this.sc.keys;
     this.yaw = wrap(this.yaw + this.lookX * SENS * settings.mouseSens);
     this.lookX = 0;
+    // plan B sans capture : la souris près d'un bord fait tourner en continu
+    if (!this.locked && this.mouseX >= 0 && !this.isBlocked()) {
+      const W = window.innerWidth, e = W * 0.12;
+      if (this.mouseX < e) this.yaw = wrap(this.yaw - TURN * dt * (1 - this.mouseX / e));
+      else if (this.mouseX > W - e) this.yaw = wrap(this.yaw + TURN * dt * (1 - (W - this.mouseX) / e));
+    }
     if (k.left.isDown) this.yaw = wrap(this.yaw - TURN * dt);
     if (k.right.isDown) this.yaw = wrap(this.yaw + TURN * dt);
     const fwd = (k.w.isDown || k.z.isDown || k.up.isDown ? 1 : 0) - (k.s.isDown || k.down.isDown ? 1 : 0);
@@ -141,7 +171,7 @@ export class FpsMode {
     let mx = c * fwd - s * str, my = s * fwd + c * str;
     const l = Math.hypot(mx, my);
     if (l > 1) { mx /= l; my /= l; }
-    const held = this.locked && this.sc.input.activePointer.leftButtonDown();
+    const held = (this.locked || this.lockFailed) && this.sc.input.activePointer.leftButtonDown();
     return { mx, my, aim: this.yaw, held };
   }
 
@@ -160,6 +190,21 @@ export class FpsMode {
     if (!this.active) return;
     this.flashes.push({ x, y, color, r, t: 0, dur: dur / 1000, ring });
     if (this.flashes.length > 30) this.flashes.shift();
+  }
+  /** Zone qui va être frappée (rochers du Maître, météore du Phénix…). */
+  onZone(x: number, y: number, r: number, color: number, dur: number) {
+    if (!this.active) return;
+    this.zones.push({ x, y, r, color, t: 0, dur });
+  }
+  /** Objet trouvé dans un coffre : carte « butin » si c'est nous (ou tout près). */
+  onItem(m: any) {
+    if (!this.active || !m.n) return;
+    const sc = this.sc;
+    if (m.id !== sc.me && Math.hypot(m.x - sc.pred.x, m.y - sc.pred.y) > 3 * TILE) return;
+    const rar = (ITEMS as any)[m.k]?.rarity ?? "common";
+    const color = rar === "epic" ? "#ffb040" : rar === "rare" ? "#80b8ff" : "#ffd060";
+    const who = m.id === sc.me ? "" : `${sc.state.players.get(m.id)?.name ?? "Un allié"} : `;
+    this.loot = { k: m.k, name: who + m.n, desc: m.d ?? "", color, t: 0 };
   }
   /** Coup reçu : repère rouge du côté d'où il vient (ennemi ou projectile le plus proche). */
   onHurt() {
@@ -242,6 +287,7 @@ export class FpsMode {
   // ── Sprites et lumières lus dans la scène ───────────────────
   private gather(out: Sprite3D[], lights: { x: number; y: number; r: number; k: number }[], decals: Decal[], cx: number, cy: number, dt: number) {
     const sc = this.sc, s = sc.state;
+    this.widgets = []; this.warn = "";
     const near = (x: number, y: number, r = 14) => Math.abs(x - cx) < r * TILE && Math.abs(y - cy) < r * TILE;
     const add = (img: Phaser.GameObjects.Image, x = img.x, y = img.y, extra: Partial<Sprite3D> = {}) => {
       if (!img.visible || img.alpha < 0.04 || !near(x, y)) return null;
@@ -286,7 +332,7 @@ export class FpsMode {
         size: tex.h * SPRITE_K,
         ...(p.alive ? {} : { tint: 0x707070 }),
         ...(v.hurtT > 0.6 ? { flash: (v.hurtT - 0.6) * 2 } : {}),
-        label: { name: p.name, hp: p.alive ? p.hp / Math.max(1, p.maxHp) : -1, color: HERO_COLORS[p.color % 4] },
+        label: { name: p.alive ? p.name : `${p.name} — K.O.`, hp: p.alive ? p.hp / Math.max(1, p.maxHp) : -1, color: HERO_COLORS[p.color % 4] },
       };
       out.push(sp);
       const l = sc.heroLights.get(id);
@@ -309,12 +355,7 @@ export class FpsMode {
           lights.push({ x: m.x, y: m.y, r: 3 * TILE, k: 0.5 });
         }
         // attaque en préparation : un cercle rouge au sol (de quoi esquiver sans la vue de dessus)
-        if (m.st === MST.WINDUP && m.kind !== "lair") {
-          const def = MONSTERS[m.kind as MonsterKind];
-          const prog = Math.min(1, (m.stT ?? 0) / Math.max(0.1, def?.windup ?? 0.5));
-          if (isBoss(m.kind) && (m.ax || m.ay)) decals.push({ x: m.ax, y: m.ay, r: 70, color: 0xff3030, a: 0.25 + 0.4 * prog });
-          else if (def && def.range < 3 * TILE) decals.push({ x: m.x, y: m.y, r: def.range + def.radius, color: 0xff3030, a: 0.15 + 0.3 * prog });
-        }
+        if (m.st === MST.WINDUP && m.kind !== "lair") this.telegraph(m, decals, v.rx, v.ry);
       }
     });
 
@@ -340,8 +381,18 @@ export class FpsMode {
       if (tex) decals.push({ x: img.x, y: img.y, r: img.displayWidth / 2, tex, a: img.alpha * 0.9 });
     });
     // Salles spéciales : fontaine, autel, leviers…
-    sc.feats.forEach((v) => {
+    sc.feats.forEach((v, id) => {
       const sp = add(v.img);
+      const f = s.features?.get(id);
+      if (sp && f?.kind === "lever") {
+        sp.size = 0.42;   // socle de pierre (sa texture de vue de dessus contient une grande ombre)
+        // manette : penchée à gauche (rouge) tant que le levier n'est pas actionné, à droite (verte) ensuite
+        const k = f.v >= 2 ? 1 : Math.min(1, f.v);
+        const step = Math.round(k * 4);
+        const tex = this.leverTex(step, f.v >= 2);
+        const toCam = Math.atan2(cy - v.img.y, cx - v.img.x);
+        out.push({ tex, x: v.img.x + Math.cos(toCam) * 2, y: v.img.y + Math.sin(toCam) * 2, size: 0.6, z: 0.05, flip: false });
+      }
       if (sp && v.img.texture.key === "gold") sp.size = 0.35;
       for (const d of v.deco) add(d);
       if (v.glow.visible && near(v.glow.x, v.glow.y)) lights.push({ x: v.glow.x, y: v.glow.y, r: v.glow.displayWidth / 2, k: 0.5 * v.glow.alpha });
@@ -366,10 +417,107 @@ export class FpsMode {
       lights.push({ x: f.x, y: f.y, r: Math.max(2 * TILE, f.r * 1.5), k: 0.9 * k });
     }
     this.flashes = this.flashes.filter((f) => f.t < f.dur);
+    // Cœur : onde de choc qui se charge, bouclier du Gardien
+    const h = s.heart;
+    if (h && near(h.x, h.y, 16)) {
+      if (s.phase === "run" && h.pulse < GAME.heartPulseEvery - 0.05) {
+        const prog = 1 - h.pulse / GAME.heartPulseEvery;
+        decals.push({ x: h.x, y: h.y, r: GAME.heartPulseRange, color: 0xff2040, a: 0.08 + 0.3 * prog * prog, prog });
+        if (prog > 0.55 && Math.hypot(h.x - cx, h.y - cy) < GAME.heartPulseRange + TILE) this.warn = "Onde de choc du cœur : écartez-vous !";
+      }
+      let bossUp = false;
+      s.monsters?.forEach((m: any) => { if (isBoss(m.kind)) bossUp = true; });
+      if (bossUp) decals.push({ x: h.x, y: h.y, r: GAME.heartRadius + 18, color: 0x9fd8ff, a: 0.7, ring: true });
+    }
+    // Salles spéciales : zone d'activation au sol et jauge au-dessus
+    s.features?.forEach((f: any, id: string) => {
+      if (!near(f.x, f.y, 12)) return;
+      const meP = s.players.get(sc.me);
+      let r = 0, col = 0xffd040, prog = -1, done = false, name = "";
+      switch (f.kind) {
+        case "lever": r = ROOMS.lever.radius; done = f.v >= 2; prog = Math.min(1, f.v); name = done ? "Levier actionné" : "Levier"; break;
+        case "prison": r = ROOMS.prison.radius; col = 0x80f0a0; done = f.v >= 2; prog = Math.min(1, f.v); name = done ? "Chevalier libéré" : "Prison : libérez le chevalier"; break;
+        case "library": case "forge": {
+          const lib = f.kind === "library";
+          r = ROOMS[f.kind as "library" | "forge"].radius; col = lib ? 0xb080ff : 0xff9040;
+          done = !!meP && (lib ? !!(meP.usedRooms & 1) : (!!(meP.usedRooms & 2) || meP.wl >= 2));
+          prog = sc.roomProg.get(id) ?? 0; name = lib ? "Bibliothèque : un sort de grimoire" : "Forge : améliorer l'arme"; break;
+        }
+        case "fountain": r = ROOMS.fountain.radius; col = 0x60b0ff; done = f.v <= 15; prog = f.v / ROOMS.fountain.capacity; name = "Fontaine de soin"; break;
+        case "altar": r = ROOMS.altar.radius; col = 0xc070ff; done = f.v >= 1; name = done ? "" : "Autel maudit : force contre malédiction"; break;
+        case "treasure": name = "Salle au trésor"; break;
+      }
+      if (r && !done) decals.push({ x: f.x, y: f.y, r, color: col, a: 0.55, ring: true });
+      if (name && Math.hypot(f.x - cx, f.y - cy) < 8 * TILE && lineOfSight(sc.grid!, cx, cy, f.x, f.y))
+        this.widgets.push({ x: f.x, y: f.y, z: f.kind === "lever" ? 0.75 : 0.95, name, prog: done ? -1 : prog, color: col, done });
+    });
+    // Alertes temporaires au sol (chute de rochers, météores…)
+    for (const z of this.zones) {
+      z.t += dt;
+      const prog = Math.min(1, z.t / z.dur);
+      decals.push({ x: z.x, y: z.y, r: z.r, color: z.color, a: 0.2 + 0.35 * prog, prog });
+      if (Math.hypot(z.x - cx, z.y - cy) < z.r + TILE * 0.5) this.warn = "Attention : ça tombe ici !";
+    }
+    this.zones = this.zones.filter((z) => z.t < z.dur);
     // invasion : zone où les héros réparent la barricade
     if (s.exitX > 0 && s.barricade < 1 && s.phase === "run") decals.push({ x: s.exitX, y: s.exitY, r: INVASION.repairR, color: 0xffd080, a: 0.55, ring: true });
     // les flammes des pièges éclairent
     sc.traps.forEach((img) => { if (img.texture.key === "flames_grate" && img.visible && (img as any).tintTopLeft !== 0xffffff) lights.push({ x: img.x, y: img.y, r: 2.5 * TILE, k: 0.4 }); });
+  }
+
+  /** Attaque en préparation : forme au sol (cercle, arc, couloir) qui se remplit jusqu'au coup. */
+  private telegraph(m: any, decals: Decal[], x: number, y: number) {
+    const def = MONSTERS[m.kind as MonsterKind];
+    if (!def) return;
+    const wind = this.sc.windupOf(m, def);
+    const prog = Math.max(0, Math.min(1, 1 - Math.max(0, m.stT) / wind));
+    const a = 0.15 + 0.3 * prog;
+    if (m.kind === "lich") {
+      if (m.atk === BATK.BLINK) decals.push({ x: m.ax, y: m.ay, r: 26, color: 0x7ff0e0, a: 0.6, prog });
+      else {
+        const enr = m.hp < m.maxHp * 0.5, n = enr ? LICH.volley.nRage : LICH.volley.n, arc = enr ? 1.9 : 1.1;
+        for (let i = 0; i < n; i++) decals.push({ x, y, r: 0, color: 0x7ff0e0, a, lane: { dir: m.dir - arc / 2 + (arc * i) / (n - 1), len: 230, w: 5 }, prog });
+      }
+      return;
+    }
+    if (m.kind === "spider" && (m.atk === BATK.LEAP || m.atk === BATK.WEB)) {
+      const leap = m.atk === BATK.LEAP;
+      decals.push({ x: m.ax, y: m.ay, r: leap ? SPIDER.leap.radius : SPIDER.web.radius, color: leap ? 0xff3040 : 0xeef4ff, a, prog });
+      return;
+    }
+    if (m.kind === "spider") {
+      decals.push({ x, y, r: def.range + def.radius + HERO.radius, color: 0xff2020, a, sector: { dir: m.dir, half: SPIDER.biteHalfArc }, prog });
+      return;
+    }
+    if (isBoss(m.kind)) {
+      if (m.atk === BATK.CHARGE) decals.push({ x, y, r: 0, color: 0xff3020, a, lane: { dir: m.dir, len: BOSS.charge.speed * BOSS.charge.time, w: def.radius + HERO.radius }, prog });
+      else if (m.atk === BATK.NOVA) decals.push({ x, y, r: BOSS.nova.radius + HERO.radius, color: 0xff7a20, a, prog });
+      else decals.push({ x, y, r: def.range + def.radius + HERO.radius, color: 0xff2020, a, sector: { dir: m.dir, half: BOSS.slamHalfArc }, prog });
+      return;
+    }
+    if (m.kind === "necro") { decals.push({ x, y, r: 40, color: 0xb070ff, a: 0.5, prog }); return; }
+    if (def.range < 3 * TILE) decals.push({ x, y, r: def.range + def.radius + HERO.radius, color: 0xff3030, a, sector: { dir: m.dir, half: 1.1 }, prog });
+    else decals.push({ x, y, r: 0, color: 0xff3030, a: a * 0.8, lane: { dir: m.dir, len: def.range, w: 4 }, prog });
+  }
+
+  /** Manette du levier (5 positions) : rouge avant, verte une fois actionné. */
+  private leverTex(step: number, pulled: boolean): Tex {
+    const key = `lever:${step}:${pulled ? 1 : 0}`;
+    let t = this.texCache.get(key);
+    if (t) return t;
+    const W = 24, H = 24, c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const g = c.getContext("2d")!;
+    const a = -0.9 + 1.8 * (step / 4), hx = 12, hy = 22;
+    const ex = hx + Math.sin(a) * 17, ey = hy - Math.cos(a) * 17;
+    g.lineCap = "square";
+    g.strokeStyle = "#2a2430"; g.lineWidth = 4; g.beginPath(); g.moveTo(hx, hy); g.lineTo(ex, ey); g.stroke();
+    g.strokeStyle = "#b8b0c0"; g.lineWidth = 2; g.beginPath(); g.moveTo(hx, hy); g.lineTo(ex, ey); g.stroke();
+    g.fillStyle = "#140e12"; g.fillRect(Math.round(ex) - 4, Math.round(ey) - 4, 8, 8);
+    g.fillStyle = pulled ? "#60e080" : "#e04040"; g.fillRect(Math.round(ex) - 3, Math.round(ey) - 3, 6, 6);
+    t = { w: W, h: H, px: new Uint32Array(g.getImageData(0, 0, W, H).data.buffer) };
+    this.texCache.set(key, t);
+    return t;
   }
 
   /** Texture lisible d'une image Phaser (image de l'atlas découpée, en cache). */
@@ -556,6 +704,48 @@ export class FpsMode {
     }
     g.globalAlpha = 1;
     this.floats = this.floats.filter((f) => f.t < f.dur);
+    // salles spéciales : nom et jauge (levier, prison, grimoire, forge, fontaine)
+    for (const w of this.widgets) {
+      const p = view.project(w.x, w.y, w.z);
+      if (!p || p.sx < -40 || p.sx > view.W + 40) continue;
+      const x = p.sx * kx, y = p.sy * ky;
+      const col = "#" + w.color.toString(16).padStart(6, "0");
+      const R = Math.max(14, Math.min(34, p.scale * 0.35));
+      if (w.prog >= 0) {
+        g.lineWidth = 7; g.strokeStyle = "rgba(0,0,0,.65)";
+        g.beginPath(); g.arc(x, y, R, 0, Math.PI * 2); g.stroke();
+        g.lineWidth = 5; g.strokeStyle = col;
+        g.beginPath(); g.arc(x, y, R, -Math.PI / 2, -Math.PI / 2 + Math.max(0.001, w.prog) * Math.PI * 2); g.stroke();
+      }
+      g.font = `bold 15px ${PIXEL_FONT}`;
+      g.lineWidth = 4; g.strokeStyle = "#000"; g.strokeText(w.name, x, y - R - 8);
+      g.fillStyle = w.done ? "#a0e8a0" : "#f0e2c0"; g.fillText(w.name, x, y - R - 8);
+    }
+    // alerte : onde du cœur, chute de rochers
+    if (this.warn && !dead) {
+      const pulse = 0.65 + 0.35 * Math.sin(performance.now() / 90);
+      g.font = `bold 24px ${PIXEL_FONT}`;
+      g.lineWidth = 6; g.strokeStyle = "#000"; g.strokeText(this.warn, W / 2, H * 0.3);
+      g.fillStyle = `rgba(255,90,70,${pulse})`; g.fillText(this.warn, W / 2, H * 0.3);
+    }
+    // butin : carte en bas de l'écran (icône, nom, effet)
+    if (this.loot) {
+      const L = this.loot;
+      L.t += dt;
+      const a = Math.min(1, L.t * 5, Math.max(0, (3.2 - L.t) * 2));
+      g.globalAlpha = a;
+      const bw = Math.min(520, W * 0.6), bh = 74, bx = W / 2 - bw / 2, by = H - 250 - (1 - Math.min(1, L.t * 5)) * 20;
+      g.fillStyle = "rgba(12,8,14,.88)"; g.fillRect(bx, by, bw, bh);
+      g.strokeStyle = L.color; g.lineWidth = 2; g.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
+      const ic = this.sc.textures.exists(`it_${L.k}`) ? this.sc.textures.get(`it_${L.k}`).getSourceImage() as HTMLImageElement : null;
+      if (ic) { g.imageSmoothingEnabled = false; g.drawImage(ic, bx + 10, by + 9, 56, 56); }
+      g.textAlign = "left";
+      g.font = `bold 20px ${PIXEL_FONT}`; g.fillStyle = L.color; g.fillText(L.name, bx + 76, by + 30);
+      g.font = `15px ${PIXEL_FONT}`; g.fillStyle = "#e8dcc0"; g.fillText(L.desc, bx + 76, by + 55, bw - 86);
+      g.textAlign = "center";
+      g.globalAlpha = 1;
+      if (L.t > 3.2) this.loot = null;
+    }
     // réticule
     if (!dead) {
       const cx = W / 2, cy = H / 2;
@@ -576,7 +766,7 @@ export class FpsMode {
     if (!this.locked && !this.isBlocked() && !dead) {
       g.font = `bold 22px ${PIXEL_FONT}`;
       g.lineWidth = 5; g.strokeStyle = "#000";
-      const txt = "Cliquez pour reprendre le contrôle";
+      const txt = this.lockFailed ? "Cliquez dans le jeu pour capturer la souris (ou approchez-la d'un bord pour tourner)" : "Cliquez pour reprendre le contrôle";
       g.strokeText(txt, W / 2, H / 2 + 60); g.fillStyle = "#ffe8b0"; g.fillText(txt, W / 2, H / 2 + 60);
     }
   }

@@ -19,7 +19,7 @@ import { LOOKS } from "./biomes";
 import { installPostFx, type GlowPipeline, type ToonPipeline } from "./postfx";
 import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbience, stopMusic } from "./sfx";
 import type { FloorStyle } from "./pixelart";
-import { onSettings, settings } from "./settings";
+import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
@@ -244,6 +244,8 @@ export class GameScene extends Phaser.Scene {
       if (this.role === "hero" && (e.code === "Space" || e.key === "Shift")) this.wantDash = true;
       if (this.role === "hero" && (e.key === "e" || e.key === "E")) this.wantSkill = true;
       if (this.role === "hero" && (e.key === "f" || e.key === "F")) this.wantTome = true;
+      // C : passer de la vue à la première personne à la vue de dessus (regard à 360°) et inversement
+      if (this.role === "hero" && (e.key === "c" || e.key === "C")) setSetting("heroView", settings.heroView === "fps" ? "top" : "fps");
       if (this.role === "dm") {
         const key = e.key.toLowerCase();
         if (key === "e") { this.togglePossess(); return; }
@@ -2104,6 +2106,7 @@ export class GameScene extends Phaser.Scene {
   /** Éboulement : zone d'avertissement qui se remplit avant la chute (visible même dans le noir). */
   rockWarning(x: number, y: number, delay: number) {
     const R = SPELLS.rocks.radius;
+    this.fps.onZone(x, y, R, 0xffa040, delay);
     const g = this.add.graphics().setDepth(55).setPosition(x, y);
     this.tweens.addCounter({
       from: 0, to: 1, duration: delay * 1000,
@@ -2390,6 +2393,7 @@ export class GameScene extends Phaser.Scene {
         break;
       }
       case "item": {
+        this.fps.onItem(m);
         const rar = ITEMS[m.k as keyof typeof ITEMS]?.rarity ?? "common";
         const col = rar === "epic" ? "#ffb040" : rar === "rare" ? "#80b8ff" : "#ffd060";
         this.floatText(m.x, m.y - 10, m.n ? `${m.n} (${m.d})` : "+50 PV", m.n ? col : "#ff7090", rar === "common" ? 14 : 16, rar === "common" ? 1400 : 2200);
@@ -2688,6 +2692,7 @@ export class GameScene extends Phaser.Scene {
         if (this.role === "dm") { this.floatText(m.x, m.y - 30, `+${m.v} mana`, "#c0a0ff", 16, 1200); play("soul", m); }
         break;
       case "meteorWarn": {
+        this.fps.onZone(m.x, m.y, m.r, 0xff7020, m.d);
         const g = this.add.graphics().setDepth(55).setPosition(m.x, m.y);
         this.tweens.addCounter({
           from: 0, to: 1, duration: m.d * 1000,
