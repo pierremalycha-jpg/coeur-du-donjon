@@ -1,0 +1,35 @@
+{
+  "name": "coeur-du-donjon-desktop",
+  "productName": "Coeur du Donjon",
+  "version": "1.0.0",
+  "description": "Cœur du Donjon, un jeu La Brochette production",
+  "author": "La Brochette production",
+  "main": "main.mjs",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "prepare-app": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "dist": "node build.mjs && electron-builder --win portable --x64"
+  },
+  "dependencies": {
+    "@colyseus/schema": "^5.0.52",
+    "colyseus": "^0.18.12",
+    "express": "^4.22.3"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0",
+    "esbuild": "^0.25.0"
+  },
+  "build": {
+    "appId": "fr.labrochette.coeurdudonjon",
+    "productName": "Coeur du Donjon",
+    "directories": { "output": "release" },
+    "files": ["main.mjs", "preload.cjs", "app/**/*", "build/icon.png", "package.json", "node_modules/**/*"],
+    "extraResources": [{ "from": "resources/cloudflared.exe", "to": "cloudflared.exe" }],
+    "win": { "target": "portable", "icon": "build/icon.png" },
+    "portable": { "artifactName": "CoeurDuDonjon.exe" },
+    "asar": true
+  }
+}

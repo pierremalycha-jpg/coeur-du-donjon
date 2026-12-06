@@ -16,6 +16,7 @@ import { Hand, type HandPose } from "./hand";
 import { startMenuFx } from "./menufx";
 import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Settings } from "./settings";
 import { addRenown, profile, toggleStart } from "./profile";
+import { boot, goToHost, inviteLink, onHosting, parseInvite, renderInvite, setToast } from "./frontend";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const body = document.body;
@@ -147,6 +148,7 @@ nameInput.value = localStorage.getItem("cdd-name") ?? "";
 const codeInput = $<HTMLInputElement>("code");
 const params = new URLSearchParams(location.search);
 if (params.get("code")) codeInput.value = params.get("code")!;
+if (params.get("name")) nameInput.value = params.get("name")!;
 
 async function connect(mode: "create" | "join") {
   const name = nameInput.value.trim();
@@ -155,9 +157,11 @@ async function connect(mode: "create" | "join") {
   try {
     if (mode === "create") room = await client.create("dungeon", { name });
     else {
-      const code = codeInput.value.trim();
-      if (!code) { $("menu-msg").textContent = "Entre le code de la partie."; return; }
-      room = await client.joinById(code, { name });
+      const inv = parseInvite(codeInput.value);
+      if (!inv || !inv.code) { $("menu-msg").textContent = "Colle le lien d'invitation (ou le code) de la partie."; return; }
+      // lien vers le PC d'un autre joueur : on va chercher le jeu chez lui
+      if (inv.origin !== location.origin) { $("menu-msg").textContent = "Connexion à l'hôte…"; goToHost(inv.origin, inv.code, name); return; }
+      room = await client.joinById(inv.code, { name });
     }
   } catch (e: any) {
     $("menu-msg").textContent = mode === "join"
@@ -166,6 +170,8 @@ async function connect(mode: "create" | "join") {
     return;
   }
   $("menu-msg").textContent = "";
+  play("confirm");
+  if (mode === "create") onHosting();
   onJoined(room);
 }
 $("btn-create").onclick = () => connect("create");
@@ -175,6 +181,7 @@ codeInput.onkeydown = (e) => { if (e.key === "Enter") connect("join"); };
 function onJoined(r: Room<any, any>) {
   body.dataset.screen = "game";
   $("room-code").textContent = r.roomId;
+  void renderInvite(r.roomId);
   history.replaceState(null, "", `?code=${r.roomId}`);
   scene.attach(r);
   r.onMessage("err", (m: any) => errorToast(m.m));
@@ -268,7 +275,7 @@ $("btn-hero").onclick = () => room?.send("role", { role: "hero" });
 $("btn-dm").onclick = () => room?.send("role", { role: "dm" });
 $("btn-start").onclick = () => room?.send("start");
 $("btn-copy").onclick = () => {
-  const url = `${location.origin}${location.pathname}?code=${room?.roomId}`;
+  const url = inviteLink(room?.roomId ?? "");
   navigator.clipboard?.writeText(url).then(() => toast("Lien d'invitation copié !"), () => toast(url));
 };
 $("btn-ready").onclick = () => room?.send("ready");
@@ -837,3 +844,8 @@ setInterval(applyHandHue, 2000);
 
 // Accès de débogage depuis la console du navigateur : cdd.scene, cdd.room
 (window as any).cdd = { scene, get room() { return room; } };
+
+// ── Démarrage : intro du studio puis menu ; lien « auto » = on rejoint tout de suite ──
+setToast((m) => toast(m));
+boot();
+if (params.get("auto") && params.get("code")) void connect("join");

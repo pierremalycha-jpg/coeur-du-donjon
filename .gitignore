@@ -4,3 +4,6 @@ dist/
 *.log
 *.zip
 apercu-*.png
+desktop/app/
+desktop/release/
+desktop/resources/cloudflared.exe

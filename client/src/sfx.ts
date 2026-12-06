@@ -1,6 +1,6 @@
 // ─────────────────────────────────────────────────────────────
-//  Sons du jeu, synthétisés en direct avec Web Audio :
-//  aucun fichier audio à télécharger. Volume réglable, M = muet.
+//  Sons du jeu, synthétisés en direct avec Web Audio (les deux
+//  musiques, menu et partie, sont des fichiers). Volume réglable, M = muet.
 // ─────────────────────────────────────────────────────────────
 
 import { onSettings, settings } from "./settings";
@@ -214,6 +214,15 @@ const SOUNDS: Record<string, Sfx> = {
   slap: (v, pan) => { noise({ dur: 0.09, f: 2600, to: 900, q: 0.7, vol: 0.34 * v, attack: 0.001, pan }); tone({ f: 420, to: 180, dur: 0.1, type: "square", vol: 0.07 * v, pan }); },
   release: (v, pan) => { tone({ f: 240, to: 90, dur: 0.5, type: "sawtooth", vol: 0.09 * v, attack: 0.05, pan }); noise({ dur: 0.5, f: 2000, to: 300, q: 1.2, vol: 0.1 * v, attack: 0.05, pan }); },
   hover: (v) => tone({ f: 980, dur: 0.03, type: "sine", vol: 0.025 * v }),
+  // ── Menus : valider, revenir, ouvrir un panneau ──
+  confirm: (v) => { noise({ dur: 0.25, f: 700, to: 2400, q: 0.9, vol: 0.1 * v, attack: 0.03 }); [392, 587, 784].forEach((f, i) => tone({ f, dur: 0.35, type: "triangle", vol: 0.08 * v, at: 0.04 + i * 0.05 })); tone({ f: 98, to: 70, dur: 0.4, vol: 0.2 * v }); },
+  back: (v) => { tone({ f: 520, to: 300, dur: 0.12, type: "triangle", vol: 0.07 * v }); noise({ dur: 0.1, f: 1500, to: 500, q: 1, vol: 0.05 * v }); },
+  open: (v) => { noise({ dur: 0.3, f: 300, to: 1400, q: 0.7, vol: 0.09 * v, attack: 0.08 }); tone({ f: 660, dur: 0.2, type: "sine", vol: 0.04 * v, at: 0.12 }); },
+  // ── Intro « La brochette production » ──
+  skewer: (v) => { noise({ dur: 0.18, f: 4200, to: 900, q: 2.5, vol: 0.16 * v, attack: 0.002 }); tone({ f: 1900, to: 1500, dur: 0.25, type: "triangle", vol: 0.05 * v }); },
+  plop: (v, pan) => { tone({ f: vary(300, 0.15), to: 120, dur: 0.12, type: "sine", vol: 0.3 * v, pan }); noise({ dur: 0.05, f: 2200, q: 1.5, vol: 0.08 * v, pan }); },
+  sizzle: (v) => { for (let i = 0; i < 26; i++) noise({ dur: 0.05 + Math.random() * 0.08, f: vary(6500, 0.35), q: 4, vol: (0.03 + Math.random() * 0.05) * v, at: i * 0.06 + Math.random() * 0.04 }); noise({ dur: 1.8, f: 5000, q: 0.6, vol: 0.05 * v, attack: 0.2 }); },
+  fanfare: (v) => { [[262, 330, 392], [294, 370, 440], [392, 494, 587, 784]].forEach((ch, i) => ch.forEach((f) => tone({ f, dur: i === 2 ? 1.4 : 0.22, type: "sawtooth", vol: 0.045 * v, at: i * 0.16, attack: 0.01 }))); tone({ f: 98, dur: 1.4, vol: 0.3 * v, at: 0.32 }); noise({ dur: 1.2, f: 7000, q: 1, vol: 0.05 * v, at: 0.32, attack: 0.05 }); },
   count: (v) => { tone({ f: 220, to: 110, dur: 0.3, type: "triangle", vol: 0.22 * v }); tone({ f: 880, dur: 0.06, type: "square", vol: 0.04 * v }); },
 };
 
@@ -276,55 +285,50 @@ export function startAmbience() {
 }
 export function stopAmbience() { drone?.stop(); drone = null; }
 
-// ── Musique adaptative ───────────────────────────────────────
-// Petit séquenceur en la mineur (Am – F – G – E) : 0 = exploration,
-// 1 = boss réveillé / dernière minute, 2 = boss enragé. Programmé en
-// avance (« lookahead ») sur l'horloge audio, donc sans à-coups.
-const PROG = [[45, 57, 60, 64], [41, 53, 57, 60], [43, 55, 59, 62], [40, 52, 56, 59]];   // notes MIDI : basse + accord
-const mtof = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
-let music: { timer: number; level: number; next: number; step: number } | null = null;
+// ── Musique : deux pistes (menu, partie) en fichiers, en boucle ──
+// Elles passent par le bus « musique » : le réglage de volume et le muet
+// s'appliquent. Passage de l'une à l'autre en fondu enchaîné.
+const TRACKS: Record<string, string> = { menu: "/audio/menu.mp3", partie: "/audio/partie.mp3" };
+const players = new Map<string, { el: HTMLAudioElement; g: GainNode }>();
+let wantTrack = "", curTrack = "";
 
-export function setMusicLevel(n: number) { if (music) music.level = Math.max(0, Math.min(2, n)); }
-export const musicLevel = () => music?.level ?? -1;
-
-function musicStep(step: number, t: number, lvl: number) {
-  const c = ctx!, at = Math.max(0, t - c.currentTime), bus = musicBus;
-  const bar = Math.floor(step / 16) % 4, s = step % 16, ch = PROG[bar];
-  const sixteenth = 60 / [84, 112, 136][lvl] / 4;
-  // basse
-  if (lvl === 0 ? s === 0 || s === 10 : s % 4 === 0 || (lvl === 2 && s % 4 === 3)) {
-    tone({ f: mtof(ch[0] - 12), dur: sixteenth * (lvl === 0 ? 7 : 3), type: "triangle", vol: lvl ? 0.16 : 0.12, at, bus, attack: 0.01 });
-    if (lvl) tone({ f: mtof(ch[0]), dur: sixteenth * 2, type: "sawtooth", vol: 0.025, at, bus });
+function player(name: string) {
+  let p = players.get(name);
+  if (!p && ctx) {
+    const el = new Audio(TRACKS[name]);
+    el.loop = true; el.preload = "auto"; el.crossOrigin = "anonymous";
+    const g = ctx.createGain(); g.gain.value = 0.0001;
+    ctx.createMediaElementSource(el).connect(g); g.connect(musicBus);
+    p = { el, g }; players.set(name, p);
   }
-  // nappe (accord tenu) au début de chaque mesure
-  if (s === 0) for (const n of ch.slice(1)) tone({ f: mtof(n), dur: sixteenth * 16, type: "sine", vol: 0.022, at, bus, attack: sixteenth * 4 });
-  // arpège
-  if (lvl >= 1 || s % 4 === 2) {
-    const arp = [ch[1], ch[2], ch[3], ch[2] + 12, ch[3], ch[2]];
-    const n = arp[(lvl ? s : s / 2) % arp.length | 0] + (lvl === 2 ? 12 : 0);
-    if (lvl || s % 8 === 2) tone({ f: mtof(n), dur: sixteenth * 1.6, type: lvl === 2 ? "square" : "triangle", vol: lvl === 2 ? 0.02 : 0.035, at, bus });
+  return p;
+}
+function applyTrack() {
+  if (!ctx || wantTrack === curTrack) return;
+  const t = ctx.currentTime;
+  const old = players.get(curTrack);
+  if (old) {
+    old.g.gain.setTargetAtTime(0.0001, t, 0.5);
+    window.setTimeout(() => { if (players.get(curTrack) !== old) old.el.pause(); }, 2500);
   }
-  // percussions
-  const kick = lvl === 0 ? s === 0 : lvl === 1 ? s === 0 || s === 8 || s === 10 : s % 4 === 0 || s === 14;
-  if (kick) tone({ f: 110, to: 38, dur: 0.22, vol: lvl ? 0.3 : 0.18, at, bus });
-  if (lvl >= 1 && (s === 4 || s === 12)) noise({ dur: 0.16, f: 1800, q: 0.7, vol: 0.12, at, bus });
-  if (lvl >= 1 && s % 2 === 0) noise({ dur: 0.04, f: 8000, q: 2, vol: lvl === 2 ? 0.05 : 0.03, at, bus });
-  if (lvl === 2 && (s === 13 || s === 15)) tone({ f: 160, to: 90, dur: 0.15, vol: 0.14, at, bus });
-  return sixteenth;
+  curTrack = wantTrack;
+  const p = wantTrack ? player(wantTrack) : undefined;
+  if (p) {
+    if (wantTrack === "partie") p.el.currentTime = 0;   // la musique de partie repart du début
+    void p.el.play().catch(() => { curTrack = ""; });
+    p.g.gain.cancelScheduledValues(t);
+    p.g.gain.setValueAtTime(Math.max(0.0001, p.g.gain.value), t);
+    p.g.gain.setTargetAtTime(wantTrack === "partie" ? 0.75 : 0.9, t, 0.6);
+  }
 }
+/** Choisit la piste qui joue ("" = silence). Sans effet tant que l'audio n'est pas débloqué. */
+export function playTrack(name: "menu" | "partie" | "") { wantTrack = name; applyTrack(); }
+window.addEventListener("pointerdown", () => applyTrack());
+window.addEventListener("keydown", () => applyTrack());
 
-export function startMusic(level = 0) {
-  if (!ctx) return;
-  if (music) { setMusicLevel(level); return; }
-  const m = { timer: 0, level, next: ctx.currentTime + 0.1, step: 0 };
-  m.timer = window.setInterval(() => {
-    if (!ctx || ctx.state !== "running") return;
-    while (m.next < ctx.currentTime + 0.25) { m.next += musicStep(m.step, m.next, m.level); m.step++; }
-  }, 50);
-  music = m;
-}
-export function stopMusic() {
-  if (!music) return;
-  clearInterval(music.timer);
-  music = null;
-}
+// Le jeu appelle encore ces fonctions : la musique de partie est choisie par l'écran
+// (voir main.ts), elles ne servent plus qu'à garder la même interface.
+export function setMusicLevel(_n: number) { /* piste unique */ }
+export const musicLevel = () => (curTrack === "partie" ? 0 : -1);
+export function startMusic(_level = 0) { /* voir playTrack */ }
+export function stopMusic() { /* voir playTrack */ }
