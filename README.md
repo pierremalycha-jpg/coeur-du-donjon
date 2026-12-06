@@ -575,7 +575,7 @@ défaut » les remet d'origine. Code : `client/src/settings.ts`.
 1. **Salon** : chacun choisit son camp.
 2. **Préparation (45 s)** : le Maître dépense son **or** pour poser des gardiens
    et des pièges n'importe où, sauf dans la salle d'entrée. Les héros attendent.
-3. **Exploration (4 min)** : les héros avancent dans le noir (vision limitée).
+3. **Exploration (5, 10, 15 ou 20 min, 10 par défaut, choisi par le Maître au salon)** : les héros avancent dans le noir (vision limitée).
    La **chambre du cœur est fermée par des grilles** : il faut d'abord trouver
    et actionner les **3 leviers** cachés dans le dédale (voir plus bas).
    Le Maître dépense sa **mana**, qui se recharge de plus en plus vite, pour

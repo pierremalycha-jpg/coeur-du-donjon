@@ -47,7 +47,7 @@ check("message stats reçu", !!stats);
 if (stats) {
   console.log(JSON.stringify(stats, null, 1));
   check(`3 héros dans la fiche`, stats.heroes.length === 3);
-  check(`durée cohérente (${stats.time} s)`, stats.time > 0 && stats.time <= 240);
+  check(`durée cohérente (${stats.time} s)`, stats.time > 0 && stats.time <= s.runTime);
   check(`fiche du Maître présente`, !!stats.dm);
   check(`repaires posés comptés (${stats.dm?.lairs} = ${lairs})`, stats.dm?.lairs === lairs);
   check(`pièges posés comptés (${stats.dm?.traps} = ${traps})`, stats.dm?.traps === traps);

@@ -9,6 +9,7 @@ import {
   PERKS, atkCdFor, auraRadius, classOf, heroDamage, heroMaxHp, holyRadius, manaRegenAt, meleeReach, novaRadius,
   perkCount, skillCdFor, splashRadius, whirlRadius, xpForLevel, SPELLS, spawnMinDistNow, NECRO, FLAMES, BOSS, BATK, LICH, SPIDER, ROOMS, DM_MONSTERS, isBoss,
   HAND, MIMIC, TERRAIN, INVASION, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, lairCap, isLairKind, packSize, invasionMax, isBiome, DM_PROG, dmXpForLevel, TALENTS, TALENT_IDS, DM_T, ELITE, POSSESS, dmRankOf, dmStartValid, renownFor,
+  DEFAULT_MINUTES, isDuration, paceOf, hourglassCut, invasionCd, invasionFirst, heartPace,
   ALLY, TOME, TOME_IDS, TOMES, WEAPON, RELIC, LOOT, COMMON_ITEMS, WEAPON_ITEMS, RELIC_ITEMS, BOSS_ORDERS, BOSS_ORDER_RANGE, effMult,
   type ItemKind, type MonsterKind, type Role, type TomeKind,
 } from "../../../shared/constants";
@@ -57,6 +58,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   flow = new Int32Array(MAP_W * MAP_H);
   flowTimer = 0;
   elapsed = 0;
+  /** Facteur de rythme de la partie en cours (durée / 4 min) : divise les gains d'XP. */
+  pace = 1;
+  /** Tests : durée en secondes imposée à la prochaine partie (0 = celle du salon). */
+  testRunTime = 0;
   manaMult = 1;
   rocks: { x: number; y: number; t: number }[] = [];   // éboulements en attente
   corpses: { x: number; y: number; t: number }[] = []; // squelettes tombés (le nécromancien les relève)
@@ -133,6 +138,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (p?.role !== "dm" || this.state.phase !== "lobby" || (m?.k !== "random" && !isBiome(m?.k))) return;
       this.state.biomePick = m.k;
     });
+    // Durée de la partie (par le Maître, au salon ; sans Maître, n'importe quel joueur)
+    this.onMessage("minutes", (c, m: any) => {
+      const p = this.state.players.get(c.sessionId);
+      if (!p || this.state.phase !== "lobby" || !isDuration(m?.m)) return;
+      if (p.role !== "dm" && this.countRole("dm") > 0) return;
+      this.state.minutes = m.m;
+    });
     // Raccourci réservé aux tests automatiques (jamais actif en partie normale)
     if (process.env.CDD_TEST === "1") this.onMessage("test", (_c, m: any) => {
       if (m?.gates) this.openGates();
@@ -140,6 +152,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.time === "number") this.state.timer = m.time;
       if (isBoss(m?.bossKind)) this.state.bossKind = m.bossKind;
       if (isBiome(m?.biome) && this.state.phase === "lobby") this.state.biomePick = m.biome;
+      if (typeof m?.runTime === "number" && m.runTime >= 30 && this.state.phase === "lobby") this.testRunTime = m.runTime;
       if (typeof m?.bossHp === "number" && this.bossAlive()) this.state.monsters.get(this.bossId)!.hp = m.bossHp;
       if (m?.tp) this.state.players.forEach((p) => { if (p.role === "hero") { p.x = m.tp.x; p.y = m.tp.y; } });
       if (typeof m?.heroHp === "number") this.state.players.forEach((p) => { if (p.role === "hero" && p.alive) p.hp = Math.min(p.maxHp, m.heroHp); });
@@ -148,7 +161,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.mana === "number") this.state.mana = m.mana;
       if (m?.wake && !this.bossWoken && this.state.phase === "run") this.wakeBoss();
       if (m?.clear) { this.state.monsters.clear(); this.ms.clear(); }
-      if (typeof m?.dmxp === "number") this.dmXp(m.dmxp);
+      if (typeof m?.dmxp === "number") this.dmXp(m.dmxp * this.pace);
       if (typeof m?.talent === "string" && m.talent in TALENTS) { this.state.dmPicks++; this.state.dmChoices.clear(); this.state.dmChoices.push(m.talent); this.pickTalent([...this.state.players.entries()].find(([, p]) => p.role === "dm")?.[0] ?? "", m.talent); }
       if (m?.wave && isNum(m.wave.x) && isNum(m.wave.y)) {
         const n = Number(m.wave.n) || 1;
@@ -158,7 +171,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.invasion === "number") this.state.invasion = m.invasion;
       if (typeof m?.cdWave === "number") this.state.cdWave = m.cdWave;
       if (typeof m?.barricade === "number") this.state.barricade = m.barricade;
-      if (typeof m?.heroXp === "number") this.state.players.forEach((p, id) => { if (p.role === "hero") this.giveXp(id, p, m.heroXp); });
+      if (typeof m?.heroXp === "number") this.state.players.forEach((p, id) => { if (p.role === "hero") this.giveXp(id, p, m.heroXp * this.pace); });
       if (typeof m?.lairHp === "number") this.state.monsters.forEach((mo) => { if (mo.kind === "lair") mo.hp = Math.min(mo.maxHp, m.lairHp); });
       if (m?.spawn && m.spawn.k in MONSTERS && isNum(m.spawn.x) && isNum(m.spawn.y)) this.spawnMonster(m.spawn.k, m.spawn.x, m.spawn.y, false);
     });
@@ -288,6 +301,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // Porte du donjon : au milieu du mur ouest de la salle d'entrée (la salle la plus à l'ouest)
     s.exitX = (er.x + 0.5) * TILE;
     s.exitY = (er.y + Math.floor(er.h / 2) + 0.5) * TILE;
+    s.runTime = this.testRunTime || (isDuration(s.minutes) ? s.minutes : DEFAULT_MINUTES) * 60;
+    this.pace = paceOf(s.runTime);
     s.invasion = 0; s.invasionMax = invasionMax(this.countRole("hero")); s.barricade = 1; s.cdWave = 0; s.endWhy = "";
     this.burrows = [];
 
@@ -295,7 +310,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const heart = new Heart();
     heart.x = (hc.tx + 0.5) * TILE; heart.y = (hc.ty + 0.5) * TILE;
     const nHeroes = this.countRole("hero");
-    heart.hp = heart.maxHp = Math.round(GAME.heartHp * (1 + GAME.heartHpPerExtraHero * (nHeroes - 1)));
+    heart.hp = heart.maxHp = Math.round(GAME.heartHp * (1 + GAME.heartHpPerExtraHero * (nHeroes - 1)) * heartPace(s.runTime));
     this.manaMult = 1 + GAME.manaPerExtraHero * (nHeroes - 1);
     heart.pulse = GAME.heartPulseEvery;
     s.heart = heart;
@@ -377,14 +392,14 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   startRun() {
     this.state.phase = "run";
-    this.state.timer = GAME.runTime;
+    this.state.timer = this.state.runTime;
     this.elapsed = 0;
     const s = this.state;
     s.dark = 0; s.cdDark = 0; s.cdCurse = 0; s.cdRocks = 0;
     s.cdOrder0 = 0; s.cdOrder1 = 0; s.cdOrder2 = 0;
     this.rocks = []; this.meteors = [];
     this.corpses = [];
-    s.cdWave = INVASION.firstAt; this.burrows = [];
+    s.cdWave = invasionFirst(s.runTime); this.burrows = [];
     bfs(this.grid!, [{ tx: Math.floor(s.exitX / TILE), ty: Math.floor(s.exitY / TILE) }], this.exitFlow);
     this.bossId = ""; this.bossWoken = false;
     // Gardiens de la salle au trésor et geôliers de la prison : ils attendent qu'on entre
@@ -570,7 +585,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const n = packSize(this.countRole("hero"));
       if (s.monsters.size + n > GAME.maxMonsters) return err("Trop de monstres en jeu.");
       if (!this.pay(this.dmCost(INVASION.costPer * n), false)) return err("Pas assez de mana.");
-      s.cdWave = INVASION.cd;
+      s.cdWave = invasionCd(s.runTime);
       const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE;
       for (let i = 0; i < n; i++) this.burrows.push({ x, y, t: i * INVASION.stagger });
       this.broadcast("fx", { t: "wave", x, y, n });
@@ -876,7 +891,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.elapsed += dt;
         // Le Maître panique (et se renforce) quand le cœur passe sous la moitié
         const panic = s.heart.hp < s.heart.maxHp * 0.5 ? GAME.panicRegen : 1;
-        s.mana = Math.min(s.manaMax, s.mana + manaRegenAt(this.elapsed / GAME.runTime) * this.manaMult * panic * DM_T.regen(s.dmTalents) * dt);
+        s.mana = Math.min(s.manaMax, s.mana + manaRegenAt(this.elapsed / s.runTime) * this.manaMult * panic * DM_T.regen(s.dmTalents) * dt);
         this.dmXp(DM_PROG.xpPassive * dt);
         this.pin.age += dt;
         if (s.possessed && !s.monsters.has(s.possessId)) this.release();
@@ -1538,7 +1553,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   }
 
   giveXp(id: string, p: Player, amount: number) {
-    p.xp += amount;
+    p.xp += amount / this.pace;   // progression étalée sur la durée choisie
     while (p.xp >= p.xpNext) {
       p.xp -= p.xpNext;
       p.level++;
@@ -2376,7 +2391,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   dmXp(v: number) {
     const s = this.state;
     if (s.phase !== "run" || s.dmLevel >= DM_PROG.maxLevel || !(v > 0)) return;
-    s.dmXp += v;
+    s.dmXp += v / this.pace;   // progression étalée sur la durée choisie
     while (s.dmXp >= s.dmXpNext && s.dmLevel < DM_PROG.maxLevel) {
       s.dmXp -= s.dmXpNext;
       s.dmLevel++;
@@ -2410,11 +2425,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const k = (1 + 0.2 * (n + 1)) / (1 + 0.2 * n), add = Math.round(b.maxHp * (k - 1));
       b.maxHp += add; b.hp += add;
     }
-    if (id === "hourglass") s.timer = Math.max(10, s.timer - 15);
+    if (id === "hourglass") s.timer = Math.max(10, s.timer - hourglassCut(s.runTime));
     s.dmPicks--;
     s.dmChoices.clear();
     if (s.dmPicks > 0) this.rollTalents();
-    this.broadcast("fx", { t: "talent", k: id, n: TALENTS[id].name });
+    this.broadcast("fx", { t: "talent", k: id, n: TALENTS[id].name, s: id === "hourglass" ? hourglassCut(s.runTime) : undefined });
   }
 
   // ── Incarnation du boss ──────────────────────────────────────

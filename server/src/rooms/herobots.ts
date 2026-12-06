@@ -5,7 +5,7 @@
 //  actionner les leviers, puis attaquer le cœur), mais tourne dans la
 //  room : les bots fabriquent des entrées comme un vrai client.
 // ─────────────────────────────────────────────────────────────
-import { CLASSES, GAME, HERO_PROJ, MONSTERS, TILE, type HeroClass } from "../../../shared/constants";
+import { CLASSES, GAME, HERO_PROJ, MONSTERS, TILE, paceOf, type HeroClass } from "../../../shared/constants";
 import { Grid, bfs, lineOfSight } from "../../../shared/dungeon";
 import type { HeroInput } from "../../../shared/movement";
 import type { GameState, Player } from "./schema";
@@ -75,7 +75,7 @@ export class HeroBots {
     if (!team.length) return { f: this.heartDist!, lever: null };
     const cx = team.reduce((a, p) => a + p.x, 0) / team.length, cy = team.reduce((a, p) => a + p.y, 0) / team.length;
     let best: { id: string; x: number; y: number; lever: boolean } | null = null, bd = Infinity;
-    if (GAME.runTime - s.timer < EXPLORE_TIME) s.pickups.forEach((p, id) => {
+    if (s.runTime - s.timer < EXPLORE_TIME * paceOf(s.runTime)) s.pickups.forEach((p, id) => {
       if (p.kind === "potion") return;
       const d = Math.hypot(p.x - cx, p.y - cy);
       if (d < bd) { bd = d; best = { id, x: p.x, y: p.y, lever: false }; }

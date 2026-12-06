@@ -17,7 +17,7 @@ export const PATCH_RATE_MS = 1000 / 30;
 export const GAME = {
   maxHeroes: 4,
   prepTime: 45,           // s — phase de préparation du Maître du Donjon
-  runTime: 240,           // s — temps imparti aux héros
+  runTime: 600,           // s — temps imparti aux héros par défaut (10 min, choisi au salon : voir DURATIONS)
   endTime: 30,            // s — écran de fin (et statistiques) avant retour au salon
   heartHp: 8500,             // PV du cœur pour 1 héros
   heartHpPerExtraHero: 0.8,  // +80 % par héros supplémentaire
@@ -40,6 +40,21 @@ export const GAME = {
   maxMonsters: 110,       // plafond, repaires et rejetons compris (performances réseau et affichage)
   potionDropChance: 0.2,
 };
+
+// ── Durée des parties ─────────────────────────────────────────
+// Le Maître choisit la durée au salon. Tout ce qui « monte » au fil de la partie (niveaux du Maître
+// et rangs des repaires, niveaux des héros, rampe de mana, exploration des héros-bots) est étalé
+// sur la durée choisie : le rythme reste le même, une partie longue est simplement plus ample.
+export const DURATIONS = [5, 10, 15, 20];   // minutes proposées
+export const DEFAULT_MINUTES = 10;
+export const isDuration = (m: unknown): m is number => typeof m === "number" && DURATIONS.includes(m);
+/** Durée de référence de l'équilibrage (les anciennes parties de 4 min). */
+export const PACE_REF = 240;
+/** Facteur de rythme : 1 pour 4 min, 2,5 pour 10 min, 5 pour 20 min. Les gains d'XP sont divisés par ce facteur. */
+export const paceOf = (runTime: number) => Math.max(0.25, runTime / PACE_REF);
+/** PV du cœur selon la durée : proportionnels, car les héros ont d'autant plus de temps pour frapper
+ *  (×1,25 à 5 min, ×2,5 à 10 min, ×5 à 20 min ; la barre de vie, elle, descend au même rythme). */
+export const heartPace = (runTime: number) => paceOf(runTime);
 
 /** Salles spéciales placées par la génération du donjon. */
 export type FeatureKind = "fountain" | "altar" | "treasure" | "library" | "forge" | "prison" | "lever";
@@ -450,8 +465,10 @@ export const TALENTS: Record<string, TalentDef> = {
   tyrant: { name: "Tyran", desc: "Ordres au boss : recharge −30 %, coût −20 %", max: 1 },
   elite: { name: "Élites", desc: "20 % de chances qu'un monstre invoqué soit une élite (PV ×2, dégâts +30 %)", max: 2 },
   dread: { name: "Regard de l'abîme", desc: "Tu peux faire surgir les monstres 15 % plus près des héros", max: 2 },
-  hourglass: { name: "Sablier noir", desc: "Le temps restant diminue de 15 s", max: 1 },
+  hourglass: { name: "Sablier noir", desc: "Le temps restant diminue de 6 % de la durée de la partie (36 s sur 10 min)", max: 1 },
 };
+/** Secondes retirées par le Sablier noir (15 s pour une partie de 4 min). */
+export const hourglassCut = (runTime: number) => Math.round(runTime * 0.0625);
 export const TALENT_IDS = Object.keys(TALENTS);
 type Talents = Parameters<typeof perkCount>[0];
 const tk = (t: Talents, id: string) => perkCount(t, id);
@@ -503,6 +520,10 @@ export const INVASION = {
   repairTime: 4,        // s pour la réparer entièrement (aucun pillard à côté)
   repairR: 1.6 * TILE,
 };
+/** Recharge entre deux meutes, étalée sur la durée de la partie (30 s pour 4 min, 75 s pour 10 min). */
+export const invasionCd = (runTime: number) => Math.round(INVASION.cd * paceOf(runTime));
+/** Délai avant la première meute (12 s pour 4 min, 30 s pour 10 min). */
+export const invasionFirst = (runTime: number) => Math.round(INVASION.firstAt * paceOf(runTime));
 export const packSize = (nHeroes: number) => INVASION.packBase + INVASION.packPerHero * Math.max(0, nHeroes - 1);
 /** Pillards évadés qui font gagner le Maître (4 héros : 18, 1 héros : 6). */
 export const invasionMax = (nHeroes: number) => INVASION.maxPacks * packSize(nHeroes);

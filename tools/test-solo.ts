@@ -36,7 +36,7 @@ while (s.phase === "run" && Date.now() - t0 < secs * 1000) {
   for (const b of bots as any[]) maxD = Math.max(maxD, Math.hypot(b.x - start.x, b.y - start.y));
   if (Math.round((Date.now() - t0) / 1000) % 15 === 0) {
     const levers = [...s.features.values()].filter((f: any) => f.kind === "lever");
-    console.log(`t=${Math.round(240 - s.timer)}s cœur=${Math.round(s.heart.hp)}/${s.heart.maxHp} leviers ${levers.filter((f: any) => f.v >= 2).length}/${levers.length} coffres restants ${[...s.pickups.values()].filter((p: any) => p.kind !== "potion").length}/${chests0} | `
+    console.log(`t=${Math.round(s.runTime - s.timer)}s cœur=${Math.round(s.heart.hp)}/${s.heart.maxHp} leviers ${levers.filter((f: any) => f.v >= 2).length}/${levers.length} coffres restants ${[...s.pickups.values()].filter((p: any) => p.kind !== "potion").length}/${chests0} | `
       + bots.map((b: any) => `${b.cls} niv${b.level} ${Math.round(b.hp)}PV${b.alive ? "" : " KO"}`).join(" · "));
   }
 }

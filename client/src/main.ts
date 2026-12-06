@@ -8,6 +8,7 @@ import {
   perkCount, skillCdFor, type BossKind, type HeroClass, type SpellKind,
   ITEMS, RELIC, TOMES, WEAPON, BOSS_ORDERS, TALENTS, DM_PROG, DM_RANKS, RENOWN, dmRankOf, dmStartPool, type ItemKind, type TomeKind,
   BIOMES, BIOME_IDS, MIMIC, isBiome, type Biome, INVASION, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
+  DURATIONS, DEFAULT_MINUTES, isDuration, invasionCd,
 } from "../../shared/constants";
 /** Ce qu'apporte chaque rang de repaires (bannière du Maître). */
 const LAIR_PERKS = ["",
@@ -393,6 +394,7 @@ function renderLobby(s: any) {
   renderClassPick(me);
   renderBossPick(s, me);
   renderBiomePick(s, me);
+  renderTimePick(s, me);
   renderMeta(me);
   $<HTMLButtonElement>("btn-dm").disabled = nd > 0 && me?.role !== "dm";
   $("btn-dm").hidden = nd > 0;
@@ -402,7 +404,7 @@ function renderLobby(s: any) {
   $<HTMLButtonElement>("btn-start").disabled = !canStart;
   $("btn-start").textContent = nd === 0 ? "Lancer sans Maître" : "Lancer la partie";
   const bk = (isBoss(s.bossKind) ? s.bossKind : "boss") as BossKind;
-  $("dm-choice").textContent = nd === 0 ? "" : `Le Maître a choisi : ${MONSTERS[bk].name} · ${isBiome(s.biomePick) ? BIOMES[s.biomePick as Biome].name : "lieu surprise"}`;
+  $("dm-choice").textContent = nd === 0 ? "" : `Le Maître a choisi : ${MONSTERS[bk].name} · ${isBiome(s.biomePick) ? BIOMES[s.biomePick as Biome].name : "lieu surprise"} · ${isDuration(s.minutes) ? s.minutes : DEFAULT_MINUTES} min`;
 }
 
 // ── Choix du boss (par le Maître, au salon ou pendant la préparation) ──
@@ -436,6 +438,20 @@ function renderBiomePick(s: any, me: any) {
   $("biome-desc").innerHTML = k === "random" ? "<b>Au hasard</b> — Crypte, égouts, cavernes ou fournaise : la surprise à l'ouverture des portes."
     : `<b>${BIOMES[k as Biome].name}</b> — ${BIOMES[k as Biome].desc}`;
 }
+// ── Durée de la partie (par le Maître, au salon) ──
+const timePick = DURATIONS.map((m) => {
+  const el = document.createElement("button");
+  el.className = "bcard time";
+  el.textContent = `${m} min`;
+  el.title = m === DEFAULT_MINUTES ? "Durée conseillée" : m < DEFAULT_MINUTES ? "Partie express" : "Partie longue : le Maître et ses repaires montent en puissance plus lentement";
+  el.onclick = () => { room?.send("minutes", { m }); play("click"); };
+  $("time-pick").append(el);
+  return { m, el };
+});
+function renderTimePick(s: any, me: any) {
+  const m = isDuration(s.minutes) ? s.minutes : DEFAULT_MINUTES;
+  for (const c of timePick) { c.el.classList.toggle("sel", c.m === m); c.el.disabled = me?.role !== "dm"; }
+}
 function renderBossPick(s: any, me: any) {
   const k = (isBoss(s.bossKind) ? s.bossKind : "boss") as BossKind;
   const canPick = me?.role === "dm";
@@ -449,7 +465,7 @@ const slots = TOOLS.map((t) => {
   const el = document.createElement("div");
   el.className = "slot" + (t.a === "spell" ? " spell" : t.a === "wave" ? " spell wave" : "");
   if (t.a === "spell") el.title = SPELLS[t.k as SpellKind].desc;
-  if (t.a === "wave") el.title = `Invasion : une meute de pillards sort d'un terrier et court vers la sortie du donjon (${packSize(1)} pillards, +${INVASION.packPerHero} par héros en plus). Lâche-la loin de la porte. Si assez de pillards s'échappent, le monde extérieur est envahi et tu gagnes. Une meute toutes les ${INVASION.cd} s, jusqu'à l'ouverture de la chambre du cœur.`;
+  if (t.a === "wave") el.title = `Invasion : une meute de pillards sort d'un terrier et court vers la sortie du donjon (${packSize(1)} pillards, +${INVASION.packPerHero} par héros en plus). Lâche-la loin de la porte. Si assez de pillards s'échappent, le monde extérieur est envahi et tu gagnes. Une meute toutes les ${invasionCd(DURATIONS[0] * 60)} à ${invasionCd(DURATIONS[DURATIONS.length - 1] * 60)} s selon la durée de la partie, jusqu'à l'ouverture de la chambre du cœur.`;
   if (t.a === "mimic") el.title = `Piège un coffre fermé : il mord le héros qui l'ouvre (${MIMIC.bite} dégâts, l'esquive passe au travers) puis se bat. Vaincue, la mimique rend le butin. ${MIMIC.max} à la fois ; elles tressaillent de temps en temps.`;
   if (t.a === "lair") {
     const L = LAIR_KINDS[t.k as keyof typeof LAIR_KINDS], name = MONSTERS[t.k as keyof typeof MONSTERS].name.toLowerCase();
@@ -585,7 +601,7 @@ function onFx(m: any) {
   }
   if (m.t === "lairdown" && meRole !== "dm") toast("Repaire détruit !");
   if (m.t === "talent" && meRole !== "dm") toast(`Le Maître a acquis : ${m.n}.`);
-  if (m.t === "talent" && m.k === "hourglass") toast("Le Sablier noir dévore 15 secondes !");
+  if (m.t === "talent" && m.k === "hourglass") toast(`Le Sablier noir dévore ${m.s ?? 15} secondes !`);
   if (m.t === "possess" && meRole !== "dm") {
     const boss = isBoss(m.k), name = (MONSTERS[m.k as keyof typeof MONSTERS]?.name ?? "monstre").toLowerCase();
     if (m.on && boss) banner("Le Maître incarne son boss !<small>Ses coups sont désormais guidés par une volonté humaine…</small>", 2600, "talents/possess");
@@ -873,7 +889,7 @@ function updateHud() {
         const shut = !s.tiles?.includes("4");
         sl.cost.textContent = prep ? "" : shut ? "—" : s.cdWave > 0 ? `${Math.ceil(s.cdWave)} s` : `${c}`;
         sl.el.classList.toggle("poor", prep || shut || s.cdWave > 0 || s.mana < c);
-        sl.el.style.setProperty("--cd", prep || shut ? "1" : String(Math.min(1, s.cdWave / INVASION.cd)));
+        sl.el.style.setProperty("--cd", prep || shut ? "1" : String(Math.min(1, s.cdWave / invasionCd(s.runTime))));
         continue;
       }
       if (sl.t.a === "spell") {
