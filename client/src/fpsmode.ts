@@ -10,12 +10,13 @@
 //    chiffres de dégâts, noms des alliés.
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
-import { BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, type HeroClass, type MonsterKind } from "../../shared/constants";
+import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
 import { PIXEL_FONT } from "./fonts";
 import { settings } from "./settings";
+import { play } from "./sfx";
 import { heroTexKey } from "./textures";
 import type { HeroDir } from "./pixelart";
 import type { GameScene } from "./GameScene";
@@ -23,7 +24,7 @@ import type { GameScene } from "./GameScene";
 const wrap = (a: number) => Phaser.Math.Angle.Wrap(a);
 const LOW_H = 225;                 // hauteur de la vue basse résolution (pixels)
 const SENS = 0.0026;               // radians par pixel de souris (× réglage)
-const TURN = 2.6;                  // radians/s aux flèches
+const TURN = 3.4;                  // radians/s aux flèches
 
 interface Float { x: number; y: number; text: string; color: string; size: number; t: number; dur: number; dx: number }
 interface Flash { x: number; y: number; color: number; r: number; t: number; dur: number; ring: boolean }
@@ -53,10 +54,27 @@ export class FpsMode {
   private zones: { x: number; y: number; r: number; color: number; t: number; dur: number }[] = [];
   /** Avertissement en gros au centre de l'écran (cette image). */
   private warn = "";
+  /** Direction pour sortir de l'onde du cœur (angle monde), NaN sinon. */
+  private warnAway = NaN;
+  /** Jauge de la salle où l'on se tient (levier, prison…) : affichée autour du réticule. */
+  private crossGauge: { prog: number; color: number; name: string } | null = null;
+  /** Monstres qui préparent un coup tout près : « ! » au-dessus d'eux. */
+  private bangs: Sprite3D[] = [];
+  /** Cible sous le réticule (nom + vie) et mêlée à portée. */
+  private target: { name: string; hp: number } | null = null;
+  private inReach = false;
+  private windSeen = new Set<string>();
   /** Butin qu'on vient de ramasser : carte affichée en bas de l'écran. */
   private loot: { k: string; name: string; desc: string; color: string; t: number } | null = null;
   private lookX = 0;
   private mouseX = -1;
+  private turnHeld = 0;
+  private quickTurn = 0;
+  private btnDown = false;
+  private hitT = 0; private hitCrit = false;
+  private resizeTimer = 0;
+  /** Menaces hors du champ (chevrons au bord de l'écran) : angle relatif, gravité, préparation d'attaque. */
+  private threats: { a: number; k: number; wind: boolean }[] = [];
   /** La capture de la souris a échoué : on tourne en approchant la souris des bords de l'écran. */
   lockFailed = false;
   /** Appelé quand le joueur libère la souris (Échap) en pleine partie : la scène ouvre la pause. */
@@ -72,8 +90,8 @@ export class FpsMode {
     // mouvements de souris lus directement dans le navigateur (et pas via Phaser) : le regard tourne sans butée
     document.addEventListener("mousemove", (e) => {
       if (!this.active) return;
-      this.mouseX = e.clientX;
       if (this.locked) this.lookX += e.movementX;
+      else this.mouseX = e.clientX;
     });
     canvas.addEventListener("mousedown", () => {
       if (!this.active || this.locked || this.isBlocked()) return;
@@ -81,18 +99,31 @@ export class FpsMode {
       if (!this.lockFailed) { sc.wantAtk = false; sc.wantSkill = false; }
       this.requestLock();
     });
+    // bouton gauche suivi à part : Phaser ne voit pas toujours le relâchement quand la souris est capturée
+    document.addEventListener("mousedown", (e) => { if (e.button === 0) this.btnDown = true; });
+    document.addEventListener("mouseup", (e) => { if (e.button === 0) this.btnDown = false; });
+    window.addEventListener("blur", () => { this.btnDown = false; });
+    // « Reprendre » dans la pause : on recapture la souris tout de suite (sans second clic)
+    document.addEventListener("click", (e) => {
+      const t = e.target as HTMLElement | null;
+      if (this.active && t?.closest?.("#pause-resume")) setTimeout(() => { if (!this.isBlocked()) this.requestLock(); }, 0);
+    });
     document.addEventListener("pointerlockchange", () => {
       const was = this.locked;
       this.locked = document.pointerLockElement === canvas;
       if (this.locked) this.lockFailed = false;
+      this.mouseX = -1; this.btnDown = false;
       if (was && !this.locked && this.active && !this.expectUnlock) this.onLockLost();
       this.expectUnlock = false;
     });
     document.addEventListener("pointerlockerror", () => { this.lockFailed = true; });
-    window.addEventListener("resize", () => { if (this.active) this.rebuildView(); });
+    window.addEventListener("resize", () => {
+      clearTimeout(this.resizeTimer);
+      this.resizeTimer = window.setTimeout(() => { if (this.active) this.rebuildView(); }, 150);
+    });
   }
   /** Capture la souris (le navigateur refuse parfois juste après un Échap : on le signale et on garde un plan B). */
-  private requestLock() {
+  requestLock() {
     const canvas = this.sc.game.canvas as HTMLCanvasElement & { requestPointerLock(o?: object): Promise<void> | void };
     try {
       const r = canvas.requestPointerLock();
@@ -111,17 +142,31 @@ export class FpsMode {
     this.rebuildView();
     this.sc.cameras.main.setVisible(false);
     document.body.classList.add("fps");
-    this.yaw = this.bestYaw();
+    // on garde la direction de la vue de dessus (dernière visée, sinon l'orientation du héros)
+    const sc = this.sc, last = sc.pending[sc.pending.length - 1] as any;
+    const v = sc.heroes.get(sc.me);
+    const a = typeof last?.r === "number" ? last.r : v ? v.wAng : NaN;
+    this.yaw = Number.isFinite(a) && sc.mapKey === this.seenMap ? wrap(a) : this.bestYaw();
+    this.seenMap = sc.mapKey;
   }
-  deactivate() {
+  /** Dernier niveau vu en FPS (pas remis à zéro) : un nouveau niveau oriente la vue vers le passage le plus dégagé. */
+  private seenMap = "";
+  deactivate(keepLock = false) {
     if (!this.active) return;
     this.active = false;
+    // la vue de dessus reprend là où le héros regardait
+    const v = this.sc.heroes.get(this.sc.me);
+    if (v) {
+      v.wAng = this.yaw;
+      const c = Math.cos(this.yaw), sn = Math.sin(this.yaw);
+      if (Math.abs(sn) > Math.abs(c)) v.dir = sn < 0 ? "up" : "down"; else { v.dir = "side"; v.faceX = c < 0 ? -1 : 1; }
+    }
     this.view?.destroy(); this.view = undefined;
     this.hud?.remove(); this.hud = undefined;
     this.levelKey = "";
     this.sc.cameras.main.setVisible(true);
     document.body.classList.remove("fps");
-    if (this.locked) { this.expectUnlock = true; document.exitPointerLock(); }
+    if (this.locked && !keepLock) { this.expectUnlock = true; document.exitPointerLock(); }
   }
   private rebuildView() {
     const parent = document.getElementById("game")!;
@@ -158,20 +203,24 @@ export class FpsMode {
     this.yaw = wrap(this.yaw + this.lookX * SENS * settings.mouseSens);
     this.lookX = 0;
     // plan B sans capture : la souris près d'un bord fait tourner en continu
-    if (!this.locked && this.mouseX >= 0 && !this.isBlocked()) {
+    if (!this.locked && this.lockFailed && this.mouseX >= 0 && !this.isBlocked()) {
       const W = window.innerWidth, e = W * 0.12;
       if (this.mouseX < e) this.yaw = wrap(this.yaw - TURN * dt * (1 - this.mouseX / e));
       else if (this.mouseX > W - e) this.yaw = wrap(this.yaw + TURN * dt * (1 - (W - this.mouseX) / e));
     }
-    if (k.left.isDown) this.yaw = wrap(this.yaw - TURN * dt);
-    if (k.right.isDown) this.yaw = wrap(this.yaw + TURN * dt);
+    // flèches : rotation qui accélère si on la maintient
+    const turn = (k.right.isDown ? 1 : 0) - (k.left.isDown ? 1 : 0);
+    this.turnHeld = turn ? this.turnHeld + dt : 0;
+    if (turn) this.yaw = wrap(this.yaw + turn * TURN * dt * (this.turnHeld > 0.25 ? 1.6 : 1));
+    // demi-tour rapide (touche X)
+    if (this.quickTurn > 0) { const st = Math.min(this.quickTurn, Math.PI * dt / 0.18); this.yaw = wrap(this.yaw + st); this.quickTurn -= st; }
     const fwd = (k.w.isDown || k.z.isDown || k.up.isDown ? 1 : 0) - (k.s.isDown || k.down.isDown ? 1 : 0);
     const str = (k.d.isDown ? 1 : 0) - (k.a.isDown || k.q.isDown ? 1 : 0);
     const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
     let mx = c * fwd - s * str, my = s * fwd + c * str;
     const l = Math.hypot(mx, my);
     if (l > 1) { mx /= l; my /= l; }
-    const held = (this.locked || this.lockFailed) && this.sc.input.activePointer.leftButtonDown();
+    const held = (this.locked || this.lockFailed) && !this.isBlocked() && (this.btnDown || this.sc.input.activePointer.leftButtonDown());
     return { mx, my, aim: this.yaw, held };
   }
 
@@ -180,6 +229,10 @@ export class FpsMode {
     this.swingDur = classOf(cls).attack === "melee" ? (fin ? 0.34 : 0.24) : 0.2;
     this.swingT = this.swingDur; this.fin = fin;
   }
+  /** Demi-tour rapide (touche X). */
+  turnAround() { if (this.active && this.quickTurn <= 0) this.quickTurn = Math.PI; }
+  /** Notre coup a touché : petite croix sur le réticule. */
+  onHitConfirm(crit: boolean) { if (this.active) { this.hitT = 0.16; this.hitCrit = crit; } }
   onSkill(cls: string) { this.skillT = 0.6; this.skillCls = cls; }
   onFloat(x: number, y: number, text: string, color: string, size: number, dur: number) {
     if (!this.active) return;
@@ -207,8 +260,10 @@ export class FpsMode {
     this.loot = { k: m.k, name: who + m.n, desc: m.d ?? "", color, t: 0 };
   }
   /** Coup reçu : repère rouge du côté d'où il vient (ennemi ou projectile le plus proche). */
-  onHurt() {
+  onHurt(kx = 0, ky = 0) {
     if (!this.active) return;
+    // le coup nous repousse : il vient du côté opposé
+    if (Math.hypot(kx, ky) > 0.2) { this.hurts.push({ a: Math.atan2(-ky, -kx), t: 0 }); return; }
     const sc = this.sc, s = sc.state, x = sc.pred.x, y = sc.pred.y;
     let best = Infinity, bx = 0, by = 0;
     const look = (ex: number, ey: number) => {
@@ -217,7 +272,7 @@ export class FpsMode {
     };
     s.monsters?.forEach((m: any) => { if (m.kind !== "lair" && m.hp > 0) look(m.x, m.y); });
     s.projectiles?.forEach((p: any) => { if (!String(p.kind).startsWith("h_") && p.kind !== "fire") look(p.x, p.y); });
-    if (best < 12 * TILE) this.hurts.push({ a: Math.atan2(by - y, bx - x), t: 0 });
+    if (best < 2.5 * TILE) this.hurts.push({ a: Math.atan2(by - y, bx - x), t: 0 });
   }
 
   // ── Image ────────────────────────────────────────────────────
@@ -229,6 +284,7 @@ export class FpsMode {
     // libère la souris pour les menus et les choix d'amélioration
     if (this.locked && this.isBlocked()) { this.expectUnlock = true; document.exitPointerLock(); }
 
+    if (sc.mapKey !== this.seenMap) { this.seenMap = sc.mapKey; this.yaw = this.bestYaw(); }   // nouveau niveau, nouvelle partie
     if (sc.mapKey !== this.levelKey) {
       this.levelKey = sc.mapKey;
       view.setLevel(sc.grid!, sc.biome, s.seed ?? 1, sc.torchGlows.map((g) => ({ x: g.x, y: g.y })));
@@ -287,7 +343,13 @@ export class FpsMode {
   // ── Sprites et lumières lus dans la scène ───────────────────
   private gather(out: Sprite3D[], lights: { x: number; y: number; r: number; k: number }[], decals: Decal[], cx: number, cy: number, dt: number) {
     const sc = this.sc, s = sc.state;
-    this.widgets = []; this.warn = "";
+    this.widgets = []; this.warn = ""; this.warnAway = NaN; this.crossGauge = null;
+    if (this.windSeen.size > 64) this.windSeen.clear();
+    this.bangs = []; this.threats = []; this.target = null; this.inReach = false;
+    const meP0 = s.players.get(sc.me);
+    const reach = meleeReach(meP0?.cls ?? "warrior", meP0?.perks);
+    const melee = classOf(meP0?.cls ?? "warrior").attack === "melee";
+    let bestAim = 0.09;
     const near = (x: number, y: number, r = 14) => Math.abs(x - cx) < r * TILE && Math.abs(y - cy) < r * TILE;
     const add = (img: Phaser.GameObjects.Image, x = img.x, y = img.y, extra: Partial<Sprite3D> = {}) => {
       if (!img.visible || img.alpha < 0.04 || !near(x, y)) return null;
@@ -328,7 +390,7 @@ export class FpsMode {
       // un allié collé à la caméra devient translucide (il ne bouche pas la vue)
       const close = Math.hypot(v.rx - cx, v.ry - cy) / TILE;
       const sp: Sprite3D = {
-        tex, x: v.rx, y: v.ry, flip, alpha: v.c.alpha * (close < 1.6 ? 0.25 + 0.75 * Math.max(0, (close - 0.6)) : 1),
+        tex, x: v.rx, y: v.ry, flip, alpha: v.c.alpha * (close < 0.9 ? 0 : close < 1.8 ? 0.2 + 0.8 * (close - 0.9) / 0.9 : 1),
         size: tex.h * SPRITE_K,
         ...(p.alive ? {} : { tint: 0x707070 }),
         ...(v.hurtT > 0.6 ? { flash: (v.hurtT - 0.6) * 2 } : {}),
@@ -350,6 +412,28 @@ export class FpsMode {
         if (m.kind !== "spider" && m.kind !== "spiderling" && m.kind !== "lair") sp.flip = Math.sin(m.dir - this.yaw) < 0;
         if (m.hp > 0 && m.hp < m.maxHp && m.kind !== "lair") sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030 };
         if (isBoss(m.kind)) sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030, boss: true };
+        const dist = Math.hypot(m.x - cx, m.y - cy);
+        const rel = wrap(Math.atan2(m.y - cy, m.x - cx) - this.yaw);
+        const alive = m.hp > 0 && m.kind !== "lair";
+        const wind = m.st === MST.WINDUP && alive;
+        // un monstre collé à nous ne bouche pas toute la vue
+        // l'ogre reste nettement plus gros que les squelettes et les archers
+        if (m.kind === "brute") sp.size = Math.max(sp.size ?? 0, 1.25);
+        const nearR = 0.7 * TILE * Math.max(1, sp.size ?? 1);
+        if (!isBoss(m.kind) && dist < nearR) sp.alpha = (sp.alpha ?? 1) * Math.max(0.35, dist / nearR);
+        if (wind && dist < 4 * TILE) { sp.aura = 0xff3030; this.bangs.push(sp); }
+        if (wind && !isBoss(m.kind) && dist < 6 * TILE && !this.windSeen.has(id)) { this.windSeen.add(id); play("windup", m, 0.9); }
+        if (!wind) this.windSeen.delete(id);
+        // menaces hors du champ : chevrons au bord de l'écran
+        if (alive && dist < 5 * TILE && Math.abs(rel) > 0.6 && lineOfSight(sc.grid!, cx, cy, m.x, m.y)) this.threats.push({ a: rel, k: 1 - dist / (5 * TILE), wind });
+        // cible sous le réticule
+        if (alive && dist < 9 * TILE && Math.abs(rel) < bestAim && lineOfSight(sc.grid!, cx, cy, m.x, m.y)) {
+          bestAim = Math.abs(rel);
+          this.target = { name: MONSTERS[m.kind as MonsterKind]?.name ?? "", hp: m.hp / Math.max(1, m.maxHp) };
+        }
+        // à portée de mêlée
+        const def = MONSTERS[m.kind as MonsterKind];
+        if (melee && alive && dist < reach.range + (def?.radius ?? 12) && (Math.abs(rel) < reach.halfArc || dist < (def?.radius ?? 12) + HERO.radius + 4)) this.inReach = true;
         if (id === possessed) {
           sp.aura = 0x9a6cff;
           lights.push({ x: m.x, y: m.y, r: 3 * TILE, k: 0.5 });
@@ -360,14 +444,25 @@ export class FpsMode {
     });
 
     // Projectiles : le feu et les âmes éclairent
-    sc.projs.forEach((img) => {
+    sc.projs.forEach((img, id) => {
       const sp = add(img);
       if (!sp) return;
       sp.z = 0.35;
+      const pk = String(s.projectiles?.get(id)?.kind ?? "h_");
+      const d = Math.hypot(img.x - cx, img.y - cy);
+      const rel = wrap(Math.atan2(img.y - cy, img.x - cx) - this.yaw);
+      if (!pk.startsWith("h_") && pk !== "fire" && d < 4 * TILE && Math.abs(rel) > 0.6 && lineOfSight(sc.grid!, cx, cy, img.x, img.y)) this.threats.push({ a: rel, k: 1 - d / (4 * TILE), wind: true });
       if (sp.bright) { sp.size = Math.max(sp.size ?? 0, 0.35); lights.push({ x: img.x, y: img.y, r: 2.2 * TILE, k: 0.6 }); }
     });
     // Coffres, potions
-    sc.pickups.forEach((img) => add(img));
+    sc.pickups.forEach((img) => {
+      const sp = add(img);
+      // coffre doré de la salle au trésor : il brille
+      if (sp && img.texture.key === "chest" && (img as any).tintTopLeft === 0xffe080) {
+        sp.aura = 0xffd040; sp.bright = true;
+        lights.push({ x: img.x, y: img.y, r: 2.5 * TILE, k: 0.5 });
+      }
+    });
     // Pièges et toiles : posés au sol
     sc.traps.forEach((img) => {
       if (!img.visible || !near(img.x, img.y, 10)) return;
@@ -422,8 +517,12 @@ export class FpsMode {
     if (h && near(h.x, h.y, 16)) {
       if (s.phase === "run" && h.pulse < GAME.heartPulseEvery - 0.05) {
         const prog = 1 - h.pulse / GAME.heartPulseEvery;
-        decals.push({ x: h.x, y: h.y, r: GAME.heartPulseRange, color: 0xff2040, a: 0.08 + 0.3 * prog * prog, prog });
-        if (prog > 0.55 && Math.hypot(h.x - cx, h.y - cy) < GAME.heartPulseRange + TILE) this.warn = "Onde de choc du cœur : écartez-vous !";
+        decals.push({ x: h.x, y: h.y, r: GAME.heartPulseRange, color: 0xffb020, a: 0.12 + 0.4 * prog * prog, prog });
+        decals.push({ x: h.x, y: h.y, r: GAME.heartPulseRange, color: 0xfff0a0, a: 0.5 + 0.4 * prog, ring: true });
+        if (prog > 0.55 && Math.hypot(h.x - cx, h.y - cy) < GAME.heartPulseRange + TILE) {
+          this.warn = "Onde de choc du cœur : sortez du cercle !";
+          this.warnAway = Math.atan2(cy - h.y, cx - h.x);
+        }
       }
       let bossUp = false;
       s.monsters?.forEach((m: any) => { if (isBoss(m.kind)) bossUp = true; });
@@ -448,6 +547,7 @@ export class FpsMode {
         case "treasure": name = "Salle au trésor"; break;
       }
       if (r && !done) decals.push({ x: f.x, y: f.y, r, color: col, a: 0.55, ring: true });
+      if (r && !done && prog >= 0 && Math.hypot(f.x - cx, f.y - cy) < r) this.crossGauge = { prog, color: col, name };
       if (name && Math.hypot(f.x - cx, f.y - cy) < 8 * TILE && lineOfSight(sc.grid!, cx, cy, f.x, f.y))
         this.widgets.push({ x: f.x, y: f.y, z: f.kind === "lever" ? 0.75 : 0.95, name, prog: done ? -1 : prog, color: col, done });
     });
@@ -608,7 +708,7 @@ export class FpsMode {
     const img = this.pixCanvas(`fp:${cls}:${meP.color}`, wp.main);
     const off = wp.off ? this.pixCanvas(`fpo:${cls}:${meP.color}`, wp.off) : null;
     const melee = CLASSES[cls].attack === "melee";
-    let px = W / 2 + 62 + bx, py = H - 34 + by, rot = 0, sc = 1;
+    let px = W / 2 + 88 + bx, py = H - 24 + by, rot = 0, sc = 1;
     if (melee) {
       // coup : l'arme part de l'épaule et balaie vers la gauche
       if (sw > 0) {
@@ -677,8 +777,9 @@ export class FpsMode {
     g.textAlign = "center";
     for (const s of sprites) {
       const o = s.out, L = s.label;
-      if (!L || !o?.visible || o.depth > 9 || o.depth < 1.6) continue;
-      const x = o.sx * kx, y = o.sy * ky - 6;
+      if (!L || !o?.visible || o.depth > 9 || (L.name && o.depth < 0.9)) continue;
+      // sous les bandeaux du haut, au-dessus de la barre de sorts
+      const x = o.sx * kx, y = Math.max(175, Math.min(H - 160, o.sy * ky - 6));
       const bw = L.boss ? 0 : Math.max(26, Math.min(70, 0.9 * o.scale * kx));
       if (L.hp >= 0 && bw) {
         g.fillStyle = "rgba(0,0,0,.7)"; g.fillRect(x - bw / 2 - 1, y - 5, bw + 2, 6);
@@ -689,6 +790,16 @@ export class FpsMode {
         g.lineWidth = 4; g.strokeStyle = "#000"; g.strokeText(L.name, x, y - 10);
         g.fillStyle = "#" + L.color.toString(16).padStart(6, "0"); g.fillText(L.name, x, y - 10);
       }
+    }
+    // « ! » au-dessus des monstres qui vont frapper tout près
+    for (const sp of this.bangs) {
+      const o = sp.out;
+      if (!o?.visible) continue;
+      const x = o.sx * kx, y = Math.max(200, o.sy * ky - 26);
+      const k = 0.7 + 0.3 * Math.sin(performance.now() / 60);
+      g.font = `bold 34px ${PIXEL_FONT}`;
+      g.lineWidth = 6; g.strokeStyle = "#000"; g.strokeText("!", x, y);
+      g.fillStyle = `rgba(255,60,40,${k})`; g.fillText("!", x, y);
     }
     // chiffres de dégâts et messages flottants
     for (const f of this.floats) {
@@ -726,7 +837,16 @@ export class FpsMode {
       const pulse = 0.65 + 0.35 * Math.sin(performance.now() / 90);
       g.font = `bold 24px ${PIXEL_FONT}`;
       g.lineWidth = 6; g.strokeStyle = "#000"; g.strokeText(this.warn, W / 2, H * 0.3);
-      g.fillStyle = `rgba(255,90,70,${pulse})`; g.fillText(this.warn, W / 2, H * 0.3);
+      g.fillStyle = "#ff6a50"; g.fillText(this.warn, W / 2, H * 0.3);
+      // flèche : par où sortir
+      if (Number.isFinite(this.warnAway)) {
+        const rel = wrap(this.warnAway - this.yaw) - Math.PI / 2;
+        const ax = W / 2, ay = H * 0.3 + 52;
+        g.save(); g.translate(ax, ay); g.rotate(rel + Math.PI / 2);
+        g.beginPath(); g.moveTo(0, -24); g.lineTo(16, 4); g.lineTo(6, 4); g.lineTo(6, 22); g.lineTo(-6, 22); g.lineTo(-6, 4); g.lineTo(-16, 4); g.closePath();
+        g.lineWidth = 4; g.strokeStyle = "#000"; g.stroke();
+        g.fillStyle = `rgba(255,220,120,${pulse})`; g.fill(); g.restore();
+      }
     }
     // butin : carte en bas de l'écran (icône, nom, effet)
     if (this.loot) {
@@ -734,7 +854,8 @@ export class FpsMode {
       L.t += dt;
       const a = Math.min(1, L.t * 5, Math.max(0, (3.2 - L.t) * 2));
       g.globalAlpha = a;
-      const bw = Math.min(520, W * 0.6), bh = 74, bx = W / 2 - bw / 2, by = H - 250 - (1 - Math.min(1, L.t * 5)) * 20;
+      // à gauche, à mi-hauteur : ni le centre de la vue ni les barres du bas
+      const bw = Math.min(440, W * 0.4), bh = 74, bx = 16 - (1 - Math.min(1, L.t * 5)) * 30, by = Math.round(H * 0.42);
       g.fillStyle = "rgba(12,8,14,.88)"; g.fillRect(bx, by, bw, bh);
       g.strokeStyle = L.color; g.lineWidth = 2; g.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
       const ic = this.sc.textures.exists(`it_${L.k}`) ? this.sc.textures.get(`it_${L.k}`).getSourceImage() as HTMLImageElement : null;
@@ -750,14 +871,76 @@ export class FpsMode {
     if (!dead) {
       const cx = W / 2, cy = H / 2;
       g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(cx - 3, cy - 3, 6, 6);
-      g.fillStyle = "rgba(255,240,210,.9)"; g.fillRect(cx - 2, cy - 2, 4, 4);
+      g.fillStyle = this.inReach ? "rgba(255,80,60,.95)" : "rgba(255,240,210,.9)"; g.fillRect(cx - 2, cy - 2, 4, 4);
+      // ennemi à portée de mêlée : crochets rouges
+      if (this.inReach) {
+        g.strokeStyle = "rgba(255,80,60,.9)"; g.lineWidth = 2;
+        for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(cx + sx * 9, cy - 7); g.lineTo(cx + sx * 12, cy - 7); g.lineTo(cx + sx * 12, cy + 7); g.lineTo(cx + sx * 9, cy + 7); g.stroke(); }
+      }
+      // coup porté : petite croix
+      if (this.hitT > 0) {
+        this.hitT -= dt;
+        const r0 = 6, r1 = this.hitCrit ? 15 : 12;
+        g.strokeStyle = this.hitCrit ? "#ffb040" : "#ffffff"; g.lineWidth = 2.5;
+        g.beginPath();
+        for (const [ax, ay] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { g.moveTo(cx + ax * r0, cy + ay * r0); g.lineTo(cx + ax * r1, cy + ay * r1); }
+        g.stroke();
+      }
+      // jauge de la salle où l'on se tient (levier qui se remplit…)
+      if (this.crossGauge) {
+        const G = this.crossGauge, col = "#" + G.color.toString(16).padStart(6, "0");
+        g.lineWidth = 8; g.strokeStyle = "rgba(0,0,0,.6)";
+        g.beginPath(); g.arc(cx, cy, 30, 0, Math.PI * 2); g.stroke();
+        g.lineWidth = 5; g.strokeStyle = col;
+        g.beginPath(); g.arc(cx, cy, 30, -Math.PI / 2, -Math.PI / 2 + Math.max(0.001, G.prog) * Math.PI * 2); g.stroke();
+        g.font = `bold 16px ${PIXEL_FONT}`;
+        const txt = `${G.name} — ${Math.round(G.prog * 100)} %`;
+        g.lineWidth = 4; g.strokeStyle = "#000"; g.strokeText(txt, cx, cy + 56);
+        g.fillStyle = col; g.fillText(txt, cx, cy + 56);
+      }
+      // cible visée : nom et vie sous le réticule
+      else if (this.target) {
+        const T = this.target, bw = 90, y = cy + 30;
+        g.fillStyle = "rgba(0,0,0,.7)"; g.fillRect(cx - bw / 2 - 1, y - 1, bw + 2, 7);
+        g.fillStyle = "#d83838"; g.fillRect(cx - bw / 2, y, bw * T.hp, 5);
+        if (T.name) {
+          g.font = `bold 13px ${PIXEL_FONT}`;
+          g.lineWidth = 3; g.strokeStyle = "#000"; g.strokeText(T.name, cx, y + 20);
+          g.fillStyle = "#f0d0c0"; g.fillText(T.name, cx, y + 20);
+        }
+      }
+      // menaces hors du champ : chevrons rouges au bord d'un cercle
+      const RC = Math.min(W, H) * 0.38;
+      const blink = 0.55 + 0.45 * Math.sin(performance.now() / 70);
+      for (const th of this.threats) {
+        const a = th.a - Math.PI / 2;
+        // ellipse aplatie : une menace dans le dos reste au-dessus de la barre de sorts
+        const x = cx + Math.cos(a) * RC * 1.25, y = Math.min(H - 170, cy + Math.sin(a) * RC * 0.62);
+        g.save(); g.translate(x, y); g.rotate(a + Math.PI / 2);
+        const sz = 10 + 8 * th.k;
+        g.beginPath(); g.moveTo(0, -sz); g.lineTo(sz * 0.9, sz * 0.4); g.lineTo(0, 0); g.lineTo(-sz * 0.9, sz * 0.4); g.closePath();
+        g.lineWidth = 3; g.strokeStyle = "rgba(0,0,0,.7)"; g.stroke();
+        g.fillStyle = `rgba(255,${th.wind ? 40 : 90},40,${(0.45 + 0.5 * th.k) * (th.wind ? blink : 1)})`; g.fill();
+        g.restore();
+      }
+    }
+    // héros à terre : compte à rebours avant de se relever
+    if (dead) {
+      const meP = this.sc.state.players.get(this.sc.me);
+      const r = Math.ceil(meP?.respawn ?? 0);
+      if (r > 0) {
+        g.font = `bold 30px ${PIXEL_FONT}`;
+        const txt = `Vous vous relevez dans ${r} s`;
+        g.lineWidth = 6; g.strokeStyle = "#000"; g.strokeText(txt, W / 2, H * 0.42);
+        g.fillStyle = "#f0e2c0"; g.fillText(txt, W / 2, H * 0.42);
+      }
     }
     // repères de coups reçus : arc rouge du côté de l'attaque
     for (const h of this.hurts) {
       h.t += dt;
       const rel = wrap(h.a - this.yaw) - Math.PI / 2;   // 0 = devant (haut de l'écran)
       const a = Math.max(0, 1 - h.t / 1.1);
-      const R = Math.min(W, H) * 0.3;
+      const R = Math.min(W, H) * 0.22;
       g.strokeStyle = `rgba(255,40,30,${0.85 * a})`; g.lineWidth = 10;
       g.beginPath(); g.arc(W / 2, H / 2, R, rel - 0.35, rel + 0.35); g.stroke();
     }

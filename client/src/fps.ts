@@ -322,7 +322,7 @@ export class FpsView {
       const y0 = Math.max(0, Math.ceil(top)), y1 = Math.min(H - 1, Math.floor(footY));
       if (x0 > x1 || y0 > y1) continue;
       const tx = Math.floor(s.x / TILE), ty = Math.floor(s.y / TILE);
-      const k = s.bright ? 1.1 : shade(d, tx, ty);
+      const k = s.bright ? 1.1 : Math.max(d < vis * 1.15 ? 0.4 : 0, shade(d, tx, ty));   // une silhouette reste lisible au bord de la lanterne
       const a = s.alpha ?? 1, fl = s.flash ?? 0;
       const tr = s.tint !== undefined ? ((s.tint >> 16) & 255) / 255 : 1;
       const tg = s.tint !== undefined ? ((s.tint >> 8) & 255) / 255 : 1;
