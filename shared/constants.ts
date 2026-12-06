@@ -19,7 +19,7 @@ export const GAME = {
   prepTime: 45,           // s — phase de préparation du Maître du Donjon
   runTime: 600,           // s — temps imparti aux héros par défaut (10 min, choisi au salon : voir DURATIONS)
   endTime: 30,            // s — écran de fin (et statistiques) avant retour au salon
-  heartHp: 8500,             // PV du cœur pour 1 héros
+  heartHp: 7000,             // PV du cœur pour 1 héros (8500 avant le 1er test réel du 06/12 : héros trop désavantagés)
   heartHpPerExtraHero: 0.8,  // +80 % par héros supplémentaire
   manaPerExtraHero: 0.35,    // +35 % de régénération de mana par héros supplémentaire
   heartRadius: 26,
@@ -52,9 +52,9 @@ export const isDuration = (m: unknown): m is number => typeof m === "number" && 
 export const PACE_REF = 240;
 /** Facteur de rythme : 1 pour 4 min, 2,5 pour 10 min, 5 pour 20 min. Les gains d'XP sont divisés par ce facteur. */
 export const paceOf = (runTime: number) => Math.max(0.25, runTime / PACE_REF);
-/** PV du cœur selon la durée : proportionnels, car les héros ont d'autant plus de temps pour frapper
- *  (×1,25 à 5 min, ×2,5 à 10 min, ×5 à 20 min ; la barre de vie, elle, descend au même rythme). */
-export const heartPace = (runTime: number) => paceOf(runTime);
+/** PV du cœur selon la durée : les héros ont plus de temps pour frapper (×1,2 à 5 min, ×2 à 10 min, ×3,3 à 20 min).
+ *  Un peu moins que proportionnel : les héros jouaient trop désavantagés en vraie partie. */
+export const heartPace = (runTime: number) => Math.pow(paceOf(runTime), 0.75);
 
 /** Salles spéciales placées par la génération du donjon. */
 export type FeatureKind = "fountain" | "altar" | "treasure" | "library" | "forge" | "prison" | "lever";
@@ -106,7 +106,7 @@ export const HERO = {
   comboWindow: 0.75,        // s — 3 coups enchaînés = coup final (guerrier)
   comboMult: 1.7,
   comboKnock: 520,
-  respawn: 6,
+  respawn: 4,               // s (6 avant le 1er test réel)
   xpBase: 170,
   xpPerLevel: 100,
   shareXp: 0.5,             // part d'XP donnée aux autres héros
@@ -501,7 +501,7 @@ export const POSSESS = {
 // Les héros perdent si trop de pillards s'échappent. Une meute grossit avec le nombre de héros :
 // un héros seul à la porte ne peut pas tout arrêter, il en faut au moins deux (ou un sacrifice).
 export const INVASION = {
-  maxPacks: 2,          // jauge = 2 meutes entières : le monde extérieur est envahi (victoire du Maître)
+  maxPacks: 3,          // jauge = 3 meutes entières (2 avant le 1er test réel) : le monde extérieur est envahi (victoire du Maître)
   packBase: 3,          // pillards par meute avec 1 héros…
   packPerHero: 2,       // … +2 par héros supplémentaire (4 héros : 9)
   costPer: 9,           // mana par pillard (4 héros : 81 mana la meute)
@@ -525,18 +525,19 @@ export const invasionCd = (runTime: number) => Math.round(INVASION.cd * paceOf(r
 /** Délai avant la première meute (12 s pour 4 min, 30 s pour 10 min). */
 export const invasionFirst = (runTime: number) => Math.round(INVASION.firstAt * paceOf(runTime));
 export const packSize = (nHeroes: number) => INVASION.packBase + INVASION.packPerHero * Math.max(0, nHeroes - 1);
-/** Pillards évadés qui font gagner le Maître (4 héros : 18, 1 héros : 6). */
+/** Pillards évadés qui font gagner le Maître (4 héros : 27, 1 héros : 9). */
 export const invasionMax = (nHeroes: number) => INVASION.maxPacks * packSize(nHeroes);
 
 // ── Repaires : le Maître ne pose plus ses monstres un par un ─────
 // Un repaire produit en continu des monstres d'une espèce. Il grandit avec le niveau du Maître (rangs I à IV) :
 // plus rapide, plus nombreux, des rejetons qui chassent les héros de plus en plus loin. Les héros peuvent le détruire.
 export interface LairKindDef { every: number; cap: number; cost: number; prepCost: number }
+// Intervalles de production +25 % après le 1er test réel (06/12) : trop de monstres pour les héros.
 export const LAIR_KINDS: Record<"grunt" | "archer" | "brute" | "necro", LairKindDef> = {
-  grunt: { every: 6, cap: 5, cost: 45, prepCost: 70 },
-  archer: { every: 8, cap: 3, cost: 55, prepCost: 85 },
-  brute: { every: 14, cap: 2, cost: 70, prepCost: 105 },
-  necro: { every: 18, cap: 2, cost: 75, prepCost: 115 },
+  grunt: { every: 7.5, cap: 5, cost: 45, prepCost: 70 },
+  archer: { every: 10, cap: 3, cost: 55, prepCost: 85 },
+  brute: { every: 17.5, cap: 2, cost: 70, prepCost: 105 },
+  necro: { every: 22.5, cap: 2, cost: 75, prepCost: 115 },
 };
 export const LAIR = {
   hpPerExtraHero: 0.5,   // PV +50 % par héros supplémentaire
