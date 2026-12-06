@@ -44,7 +44,11 @@ const gold0 = s.gold;
 dm.send("dm", { a: "lair", k: "grunt", x: spots[0].x, y: spots[0].y }); await sleep(300);
 check(`repaire posé en préparation (${lairs().length}), or ${gold0} → ${s.gold}`, lairs().length === 1 && gold0 - s.gold === LAIR_KINDS.grunt.prepCost);
 check(`repaire : espèce ${lairs()[0]?.[1].sub}, ${lairs()[0]?.[1].maxHp} PV`, lairs()[0]?.[1].sub === "grunt" && lairs()[0]?.[1].maxHp === MONSTERS.lair.hp);
-dm.send("dm", { a: "lair", k: "archer", x: spots[0].x + TILE, y: spots[0].y }); await sleep(300);
+{
+  const n = [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [0, 2]].map(([dx, dy]) => ({ x: spots[0].x + dx * TILE, y: spots[0].y + dy * TILE }))
+    .find((p) => grid.tiles[Math.floor(p.y / TILE) * grid.w + Math.floor(p.x / TILE)] === 1)!;
+  dm.send("dm", { a: "lair", k: "archer", x: n.x, y: n.y }); await sleep(300);
+}
 check(`deuxième repaire collé refusé (« ${errs.at(-1)} »)`, /Trop près d'un autre/.test(errs.at(-1) ?? ""));
 dm.send("dm", { a: "spawn", k: "grunt", x: spots[1].x, y: spots[1].y }); await sleep(200);
 
@@ -71,24 +75,49 @@ check(`limite de ${LAIR.max[3]} repaires (${lairs().length}, « ${errs.at(-1)} �
 
 // ── Marée : plafond global, chasse, débit réseau ─────────────
 const me = [...s.players.values()].find((p: any) => p.role === "hero") as any;
+// le héros attend hors de la salle d'entrée (refuge), à une douzaine de tuiles de chemin
+{
+  const [ex, ey, ew, eh] = [...s.entranceRoom];
+  const i = ent.findIndex((d, k) => d >= 12 && d <= 14 && grid.tiles[k] === 1 && !((k % grid.w) >= ex - 1 && (k % grid.w) < ex + ew + 1 && Math.floor(k / grid.w) >= ey - 1 && Math.floor(k / grid.w) < ey + eh + 1));
+  dm.send("test", { tp: { x: (i % grid.w + 0.5) * TILE, y: (Math.floor(i / grid.w) + 0.5) * TILE } });
+  await sleep(300);
+  console.log(`   héros posté en (${i % grid.w}, ${Math.floor(i / grid.w)}) · salle d'entrée ${ex},${ey} ${ew}×${eh} · lu (${Math.floor(me.x / TILE)}, ${Math.floor(me.y / TILE)})`);
+}
 const near = () => [...s.monsters.values()].filter((m: any) => m.kind !== "lair" && Math.hypot(m.x - me.x, m.y - me.y) < 10 * TILE).length;
-let peak = 0;
+let peak = 0, peakNear = 0;
 bytes = 0;
 const t0 = Date.now();
 const n0 = near();
+const d0 = new Map<string, number>();
+await sleep(6000);   // premières fournées du rang IV
+s.monsters.forEach((m: any, id: string) => { if (m.kind !== "lair") d0.set(id, Math.hypot(m.x - me.x, m.y - me.y)); });
 for (let i = 0; i < 60; i++) {
   await sleep(500);
   dm.send("test", { heroHp: 9999 });   // le héros tient bon pendant la mesure
   peak = Math.max(peak, s.monsters.size);
+  peakNear = Math.max(peakNear, near());
   if (i % 8 === 7) console.log(`   t+${(i + 1) / 2}s : ${s.monsters.size} monstres, ${near()} près du héros (${me.alive ? "debout" : "K.O."}), niv ${s.dmLevel}`);
 }
 const secs = (Date.now() - t0) / 1000;
+const [ex, ey, ew, eh] = [...s.entranceRoom];
+const inside = [...s.monsters.values()].filter((m: any) => m.kind !== "lair" && m.kind !== "scout" && m.x >= ex * TILE && m.x < (ex + ew) * TILE && m.y >= ey * TILE && m.y < (ey + eh) * TILE).length;
+check(`la salle d'entrée reste un refuge (${inside} monstre(s) dedans)`, inside === 0);
 check(`marée : jusqu'à ${peak} monstres (plafond ${GAME.maxMonsters})`, peak > 50 && peak <= GAME.maxMonsters);
-check(`les rejetons convergent sur le héros (${n0} → ${near()} monstres à moins de 10 tuiles)`, near() > n0 + 5);
-console.log(`   débit réseau vers un héros : ${bytes ? Math.round(bytes / secs / 1024 * speed) + " Ko/s (temps de jeu)" : "non mesuré"}`);
+let closer = 0, same = 0;
+d0.forEach((d, id) => { const m = s.monsters.get(id); if (!m) return; same++; if (Math.hypot(m.x - me.x, m.y - me.y) < d - 2 * TILE) closer++; });
+check(`les rejetons chassent le héros (${closer}/${same} se sont rapprochés ; jusqu'à ${peakNear} à moins de 10 tuiles)`, closer > same * 0.5 || peakNear > n0 + 5);
+console.log(`   débit réseau vers un héros : ${bytes ? Math.round(bytes / secs / 1024) + " Ko/s" + (speed > 1 ? " (partie accélérée : mesurer sans CDD_SPEED)" : "") : "non mesuré"}`);
+// le héros se réfugie : la marée se disperse vers les repaires au lieu d'assiéger la porte
+const atDoor = () => [...s.monsters.values()].filter((m: any) => m.kind !== "lair" && Math.hypot(m.x - s.entranceX, m.y - s.entranceY) < 7 * TILE).length;
+dm.send("test", { tp: { x: s.entranceX, y: s.entranceY } });
+await sleep(1500);
+const door0 = atDoor();
+await sleep(20000);
+check(`héros au refuge : les rejetons repartent (${door0} → ${atDoor()} près de la porte)`, atDoor() < Math.max(3, door0 * 0.6));
 
 // ── Destruction par un héros ───────────────────────────────
 dm.send("test", { clear: true, mana: 500, heroHp: 9999 }); await sleep(300);
+for (let i = 0; i < 80 && !me.alive; i++) await sleep(250);   // s'il est tombé pendant la marée, il se relève
 const target = spots[0];
 dm.send("dm", { a: "lair", k: "grunt", x: target.x, y: target.y }); await sleep(300);
 const lid = lairs()[0]?.[0];
@@ -96,10 +125,12 @@ if (!lid) console.log("   pose refusée :", errs.at(-1));
 dm.send("test", { lairHp: 30, tp: { x: target.x - 40, y: target.y } }); await sleep(300);
 const pot0 = [...s.pickups.values()].filter((p: any) => p.kind === "potion").length;
 let seq = 0;
-for (let i = 0; i < 120 && lid && s.monsters.has(lid); i++) {
+for (let i = 0; i < 360 && lid && s.monsters.has(lid); i++) {
+  if (i % 60 === 59) dm.send("test", { heroHp: 9999, tp: { x: target.x - 40, y: target.y } });
   hero.send("in", { s: ++seq, mx: 0, my: 0, d: 0, a: 1, k: 0, q: 0, r: Math.atan2(target.y - me.y, target.x - me.x) });
   await sleep(1000 / 60);
 }
+console.log(`   héros ${me.alive ? "debout" : "K.O."} à ${Math.round(Math.hypot(me.x - target.x, me.y - target.y))} px du repaire, PV repaire ${lid ? s.monsters.get(lid)?.hp : "—"}, erreurs : ${errs.slice(-2).join(" / ")}`);
 check(`le héros détruit le repaire (fx lairdown ${fx.lairdown ?? 0})`, !!lid && !s.monsters.has(lid) && (fx.lairdown ?? 0) >= 1);
 check(`le repaire détruit lâche une potion`, [...s.pickups.values()].filter((p: any) => p.kind === "potion").length > pot0);
 

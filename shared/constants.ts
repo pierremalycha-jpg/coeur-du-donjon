@@ -531,6 +531,8 @@ export const LAIR = {
   elite: [0, 0, 0.1, 0.2],           // chance d'élite en plus du talent
   max: [3, 4, 6, 8],                 // repaires en même temps
   xpSpawn: 2,                        // XP du Maître par rejeton produit
+  kidXp: 0.4,                        // un rejeton rapporte 40 % de l'XP normale aux héros (sinon la marée les ferait exploser de niveau)
+  kidPotion: 0.05,                   // … et lâche rarement une potion
 };
 export const LAIR_ROMAN = ["I", "II", "III", "IV"];
 /** Rang des repaires (0–3) selon le niveau du Maître. */
