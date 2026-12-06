@@ -154,6 +154,9 @@ export class GameScene extends Phaser.Scene {
   decorFx: MapDecor["emitters"] = [];
   decorT = 0;
   motes?: Phaser.GameObjects.Particles.ParticleEmitter;
+  /** Fonds assombris pour la vue du Maître (le niveau ressort mieux). */
+  bgDimmed = false;
+  mistAlpha = 1;
   heroLights = new Map<string, Phaser.GameObjects.Image>();
   fxp: { glow: GlowPipeline; toon: ToonPipeline } | null = null;
   hitFx = 0;              // aberration chromatique quand le héros local est touché
@@ -466,6 +469,7 @@ export class GameScene extends Phaser.Scene {
     };
     layer("px_far", -3, 0.2, 0.35, 3, this.biome === "crypt" ? 0 : 2.5, 1);
     layer("px_mid", -2, 0.48, 0.6, 3, 0, 0);
+    this.mistAlpha = look.mist; this.bgDimmed = false;
     layer("px_mist", 45, 1.3, 1, 5, 9, 3).setAlpha(look.mist).setTint(Phaser.Display.Color.HexStringToColor(look.far.speck).color).setBlendMode(Phaser.BlendModes.ADD);
     // poussières d'ambiance autour de la caméra (braises, spores, lucioles…)
     const cam0 = this.cameras.main, mo = look.motes;
@@ -544,6 +548,16 @@ export class GameScene extends Phaser.Scene {
     const cam = this.cameras.main, w = cam.width, h = cam.height, z = cam.zoom, now = this.time.now;
     // Parallaxe : chaque plan couvre l'écran ; plus il est loin, moins il suit la caméra et le zoom
     const cx = cam.scrollX + w / 2, cy = cam.scrollY + h / 2;
+    // Vue du Maître : fonds en parallaxe, brume et poussières assombris, le niveau ressort
+    const dimBg = this.role === "dm";
+    if (dimBg !== this.bgDimmed && this.parallax.length) {
+      this.bgDimmed = dimBg;
+      this.parallax[0]?.ts.setTint(dimBg ? 0x3a3a46 : 0xffffff);
+      this.parallax[1]?.ts.setTint(dimBg ? 0x40404c : 0xffffff);
+      const mist = this.parallax[2]?.ts;
+      if (mist) mist.setAlpha(dimBg ? mist.alpha * 0.35 : this.mistAlpha);
+      this.motes?.setAlpha(dimBg ? 0.35 : 1);
+    }
     for (const L of this.parallax) {
       const S = L.scale * Math.pow(z, L.zk);            // taille à l'écran d'un pixel de la texture
       L.ts.setPosition(w / 2, h / 2).setSize(w / z + 2, h / z + 2);
