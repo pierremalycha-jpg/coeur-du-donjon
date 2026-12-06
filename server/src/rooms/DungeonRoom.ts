@@ -49,6 +49,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   grid: Grid | null = null;
   dungeon: Dungeon | null = null;
+  gatesOpen = false;       // grilles de la chambre du cœur levées (tous les leviers actionnés)
   flow = new Int32Array(MAP_W * MAP_H);
   flowTimer = 0;
   elapsed = 0;
@@ -115,7 +116,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     });
     // Raccourci réservé aux tests automatiques (jamais actif en partie normale)
     if (process.env.CDD_TEST === "1") this.onMessage("test", (_c, m: any) => {
-      if (this.state.phase === "run" && typeof m?.heart === "number") this.damageHeart(Math.max(0, this.state.heart.hp - m.heart), false);
+      if (m?.gates) this.openGates();
+      if (this.state.phase === "run" && typeof m?.heart === "number") this.openGates(), this.damageHeart(Math.max(0, this.state.heart.hp - m.heart), false);
       if (typeof m?.time === "number") this.state.timer = m.time;
       if (isBoss(m?.bossKind)) this.state.bossKind = m.bossKind;
       if (isBiome(m?.biome) && this.state.phase === "lobby") this.state.biomePick = m.biome;
@@ -209,6 +211,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const d = generateDungeon(seed, isBiome(s0.biomePick) ? s0.biomePick : biomeOfSeed(seed));
     s0.biome = d.biome;
     this.dungeon = d;
+    this.gatesOpen = d.gates.length === 0;
     this.grid = new Grid(d.w, d.h, d.tiles);
     const s = this.state;
     s.seed = seed;
@@ -805,6 +808,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   damageHeart(dmg: number, crit: boolean) {
     const s = this.state;
     if (s.heart.hp <= 0 || s.phase !== "run") return;
+    // Grilles baissées : rien n'atteint le cœur (sorts lancés à travers les barreaux compris)
+    if (!this.gatesOpen) return;
     // Tant que le Gardien vit, le cœur est protégé par un bouclier
     if (this.bossAlive()) {
       if (this.elapsed - this.shieldFx > 0.35) { this.shieldFx = this.elapsed; this.broadcast("fx", { t: "shield", x: s.heart.x, y: s.heart.y }); }
@@ -1679,6 +1684,17 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
   }
 
+  /** Tous les leviers sont actionnés : les grilles de la chambre du cœur se lèvent. */
+  openGates() {
+    if (!this.grid || !this.dungeon || this.gatesOpen) return;
+    this.gatesOpen = true;
+    for (const g of this.dungeon.gates) this.grid.tiles[g.i] = g.t;
+    this.state.tiles = this.grid.toString();
+    this.flowTimer = 0;
+    const hc = roomCenter(this.dungeon.rooms[this.dungeon.heartRoom]);
+    this.broadcast("fx", { t: "gates", x: (hc.tx + 0.5) * TILE, y: (hc.ty + 0.5) * TILE });
+  }
+
   /** Fontaine de soin et autel du pacte. */
   updateFeatures(dt: number) {
     const s = this.state;
@@ -1704,6 +1720,19 @@ export class DungeonRoom extends Room<{ state: GameState }> {
             this.broadcast("fx", { t: "forge", id, x: f.x, y: f.y, l: p.wl, w: p.weapon });
           }
         });
+      } else if (f.kind === "lever" && f.v < 2) {
+        // Levier : un héros (ou plusieurs, plus vite) reste à côté ; la progression retombe s'il s'en va
+        const L = ROOMS.lever;
+        let n = 0;
+        s.players.forEach((p) => { if (p.role === "hero" && p.alive && Math.hypot(p.x - f.x, p.y - f.y) < L.radius) n++; });
+        f.v = n ? Math.min(1, f.v + (dt / L.activate) * (1 + 0.5 * (n - 1))) : Math.max(0, f.v - dt * 0.3);
+        if (f.v >= 1) {
+          f.v = 2;
+          let done = 0, total = 0;
+          s.features.forEach((o) => { if (o.kind === "lever") { total++; if (o.v >= 2) done++; } });
+          this.broadcast("fx", { t: "lever", x: f.x, y: f.y, n: done, of: total });
+          if (done === total) this.openGates();
+        }
       } else if (f.kind === "prison" && f.v < 2) {
         // Cage : il faut y rester (à plusieurs, c'est plus rapide) ; la progression retombe lentement sinon
         const P = ROOMS.prison;

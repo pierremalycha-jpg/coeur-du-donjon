@@ -7,9 +7,27 @@
   <link rel="stylesheet" href="/src/style.css" />
   <link rel="stylesheet" href="/src/ui-skin.css" />
 </head>
-<body data-screen="menu" data-phase="lobby" data-role="none">
+<body data-screen="boot" data-phase="lobby" data-role="none">
   <div id="game"></div>
   <canvas id="menu-fx"></canvas>
+
+  <!-- ── Écran de démarrage (navigateur : un clic pour autoriser le son) ── -->
+  <section id="start" class="panel-screen">
+    <div class="press">
+      <img src="/ui/ic-heart.png" alt="" />
+      <p>Clique ou appuie sur une touche</p>
+    </div>
+  </section>
+
+  <!-- ── Intro du studio ──────────────────────────────── -->
+  <section id="intro">
+    <canvas></canvas>
+    <div class="studio">
+      <div class="studio-name">La Brochette</div>
+      <div class="studio-sub">production</div>
+    </div>
+    <p class="skip">Clic ou touche pour passer</p>
+  </section>
 
   <!-- ── Menu principal ─────────────────────────────── -->
   <section id="menu" class="panel-screen">
@@ -20,12 +38,23 @@
       <label>Ton nom
         <input id="name" maxlength="16" placeholder="Aventurier" autocomplete="off" />
       </label>
-      <button id="btn-create" class="primary">Créer une partie</button>
-      <div class="row">
-        <input id="code" placeholder="Code de la partie" autocomplete="off" />
-        <button id="btn-join">Rejoindre</button>
+      <div class="menu-list main">
+        <button id="btn-create" class="primary">Héberger une partie</button>
+        <button id="btn-show-join">Rejoindre une partie</button>
+        <button id="btn-menu-settings">Réglages</button>
+        <button id="btn-quit" class="desktop-only">Quitter</button>
+      </div>
+      <div class="menu-list joinbox">
+        <label>Lien d'invitation ou code
+          <input id="code" placeholder="Colle ici le lien envoyé par l'hôte" autocomplete="off" />
+        </label>
+        <div class="row">
+          <button id="btn-join-back">Retour</button>
+          <button id="btn-join" class="primary">Rejoindre</button>
+        </div>
       </div>
       <p id="menu-msg" class="msg"></p>
+      <p class="credit">Un jeu <b>La Brochette production</b></p>
     </div>
   </section>
 
@@ -33,7 +62,8 @@
   <section id="lobby" class="panel-screen">
     <div class="card wide">
       <h2>Salon</h2>
-      <div class="room-code">Code : <b id="room-code"></b> <button id="btn-copy" class="small">Copier</button></div>
+      <div class="room-code">Code : <b id="room-code"></b> <button id="btn-copy" class="small">Copier le lien d'invitation</button></div>
+      <div id="invite"></div>
       <div class="teams">
         <div class="team">
           <h3>Héros <small>(1 à 4)</small></h3>
