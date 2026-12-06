@@ -8,7 +8,7 @@ import {
   ARROW, CLASSES, GAME, HERO, HERO_PROJ, ITEMS, MAP_H, MAP_W, MONSTERS, MST, PATCH_RATE_MS, SERVER_TICK_MS, SKILLS, TILE, TRAPS, TST,
   PERKS, atkCdFor, auraRadius, classOf, heroDamage, heroMaxHp, holyRadius, manaRegenAt, meleeReach, novaRadius,
   perkCount, skillCdFor, splashRadius, whirlRadius, xpForLevel, SPELLS, spawnMinDistNow, NECRO, FLAMES, BOSS, BATK, LICH, SPIDER, ROOMS, DM_MONSTERS, isBoss,
-  HAND, MIMIC, TERRAIN, isBiome, DM_PROG, dmXpForLevel, TALENTS, TALENT_IDS, DM_T, ELITE, POSSESS, dmRankOf, dmStartValid, renownFor,
+  HAND, MIMIC, TERRAIN, INVASION, packSize, invasionMax, isBiome, DM_PROG, dmXpForLevel, TALENTS, TALENT_IDS, DM_T, ELITE, POSSESS, dmRankOf, dmStartValid, renownFor,
   ALLY, TOME, TOME_IDS, TOMES, WEAPON, RELIC, LOOT, COMMON_ITEMS, WEAPON_ITEMS, RELIC_ITEMS, BOSS_ORDERS, BOSS_ORDER_RANGE, effMult,
   type ItemKind, type MonsterKind, type Role, type TomeKind,
 } from "../../../shared/constants";
@@ -77,13 +77,19 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   pin = { mx: 0, my: 0, a: 0, r: 0, age: 9 };   // entrées du Maître quand il incarne son boss
   bots = new HeroBots(this);                     // héros-bots du mode solo
   soloBots = 0;                                  // partie créée en solo : nombre de bots à ajouter au premier joueur
+  // Invasion : champ de distances vers la porte du donjon, meutes de pillards en train de sortir du terrier
+  exitFlow = new Int32Array(MAP_W * MAP_H);
+  burrows: { x: number; y: number; t: number }[] = [];
+  escaped = 0;
 
   onCreate(options?: any) {
     const n = Math.floor(Number(options?.solo) || 0);
     if (n > 0) this.soloBots = Math.min(GAME.maxHeroes, n);
     this.state = new GameState();
     this.setPatchRate(PATCH_RATE_MS);
-    this.setTimestep((dtMs) => this.tick(Math.min(dtMs, 100) / 1000), SERVER_TICK_MS);
+    // CDD_SPEED (tests seulement) : la simulation tourne k fois plus vite, pour mesurer l'équilibre sans attendre
+    const k = process.env.CDD_TEST === "1" ? Math.max(1, Math.min(8, Math.floor(Number(process.env.CDD_SPEED) || 1))) : 1;
+    this.setTimestep((dtMs) => { for (let i = 0; i < k; i++) this.tick(Math.min(dtMs, 100) / 1000); }, SERVER_TICK_MS);
 
     this.onMessage("role", (c, m: any) => this.setRole(c, m?.role));
     this.onMessage("start", () => this.tryStart());
@@ -138,6 +144,14 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (m?.clear) { this.state.monsters.clear(); this.ms.clear(); }
       if (typeof m?.dmxp === "number") this.dmXp(m.dmxp);
       if (typeof m?.talent === "string" && m.talent in TALENTS) { this.state.dmPicks++; this.state.dmChoices.clear(); this.state.dmChoices.push(m.talent); this.pickTalent([...this.state.players.entries()].find(([, p]) => p.role === "dm")?.[0] ?? "", m.talent); }
+      if (m?.wave && isNum(m.wave.x) && isNum(m.wave.y)) {
+        const n = Number(m.wave.n) || 1;
+        for (let i = 0; i < n; i++) this.burrows.push({ x: m.wave.x, y: m.wave.y, t: i * INVASION.stagger });
+        this.broadcast("fx", { t: "wave", x: m.wave.x, y: m.wave.y, n });
+      }
+      if (typeof m?.invasion === "number") this.state.invasion = m.invasion;
+      if (typeof m?.cdWave === "number") this.state.cdWave = m.cdWave;
+      if (typeof m?.barricade === "number") this.state.barricade = m.barricade;
       if (m?.spawn && m.spawn.k in MONSTERS && isNum(m.spawn.x) && isNum(m.spawn.y)) this.spawnMonster(m.spawn.k, m.spawn.x, m.spawn.y, false);
     });
   }
@@ -263,6 +277,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.entranceY = (ec.ty + 0.5) * TILE;
     s.entranceRoom.clear();
     s.entranceRoom.push(er.x, er.y, er.w, er.h);
+    // Porte du donjon : au milieu du mur ouest de la salle d'entrée (la salle la plus à l'ouest)
+    s.exitX = (er.x + 0.5) * TILE;
+    s.exitY = (er.y + Math.floor(er.h / 2) + 0.5) * TILE;
+    s.invasion = 0; s.invasionMax = invasionMax(this.countRole("hero")); s.barricade = 1; s.cdWave = 0; s.endWhy = "";
+    this.burrows = [];
 
     const hc = roomCenter(d.rooms[d.heartRoom]);
     const heart = new Heart();
@@ -356,6 +375,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.cdOrder0 = 0; s.cdOrder1 = 0; s.cdOrder2 = 0;
     this.rocks = []; this.meteors = [];
     this.corpses = [];
+    s.cdWave = INVASION.firstAt; this.burrows = [];
+    bfs(this.grid!, [{ tx: Math.floor(s.exitX / TILE), ty: Math.floor(s.exitY / TILE) }], this.exitFlow);
     this.bossId = ""; this.bossWoken = false;
     // Gardiens de la salle au trésor et geôliers de la prison : ils attendent qu'on entre
     s.features.forEach((f) => {
@@ -371,8 +392,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.broadcast("fx", { t: "go" });
   }
 
-  endGame(winner: "heroes" | "dm") {
+  endGame(winner: "heroes" | "dm", why: "heart" | "time" | "invasion" = winner === "heroes" ? "heart" : "time") {
     if (this.state.phase !== "run") return;
+    this.state.endWhy = why;
     this.state.phase = "end";
     this.state.winner = winner;
     this.state.timer = GAME.endTime;
@@ -441,6 +463,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (m.a === "spell") return this.castSpell(m.k, m.x, m.y, err);
     if (m.a === "order") return this.bossOrder(m.k, m.x, m.y, err);
     if (m.a === "slap") return this.slap(m.id, err);
+    if (m.a === "wave" && s.phase !== "run") return err("Les pillards attendent l'ouverture des portes.");
     // Mimique : on vise un coffre, et c'est sa position qui compte pour toutes les vérifications
     if (m.a === "mimic") {
       const pk = typeof m.id === "string" ? s.pickups.get(m.id) : undefined;
@@ -498,6 +521,21 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.ts.set(id, { t: kind === "flames" ? Math.random() * def.cooldown : 0, hit: new Set(), tick: 0 });
       this.broadcast("fx", { t: "trap", x, y });
       this.handFx(x, y, "place");
+    } else if (m.a === "wave") {
+      // Invasion : une meute de pillards sort d'un terrier et court vers la porte du donjon
+      if (this.gatesOpen) return err("La chambre du cœur est ouverte : plus d'invasion.");
+      if (s.cdWave > 0) return err(`Prochaine meute dans ${Math.ceil(s.cdWave)} s.`);
+      const d = this.exitFlow[ty * this.grid.w + tx];
+      if (d < 0) return err("Aucun chemin d'ici vers la sortie.");
+      if (d < INVASION.minPath) return err("Trop près de la sortie : lâche-les plus loin.");
+      const n = packSize(this.countRole("hero"));
+      if (s.monsters.size + n > GAME.maxMonsters) return err("Trop de monstres en jeu.");
+      if (!this.pay(this.dmCost(INVASION.costPer * n), false)) return err("Pas assez de mana.");
+      s.cdWave = INVASION.cd;
+      const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE;
+      for (let i = 0; i < n; i++) this.burrows.push({ x, y, t: i * INVASION.stagger });
+      this.broadcast("fx", { t: "wave", x, y, n });
+      this.handFx(x, y, "cast");
     } else if (m.a === "mimic") {
       if (this.mimics.has(m.id)) return err("Ce coffre a déjà des dents.");
       if (this.mimics.size >= MIMIC.max) return err(`Pas plus de ${MIMIC.max} mimiques à la fois.`);
@@ -732,6 +770,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.updatePickups();
         this.updateHeart(dt);
         this.updateSpells(dt);
+        this.updateInvasion(dt);
         if (s.phase === "run" && s.timer <= 0) { s.timer = 0; this.endGame("dm"); }
         break;
       }
@@ -1267,7 +1306,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (proc && attacker?.weapon) this.weaponProc(killer, attacker, mid, m, sc, dmg);
     const vamp = attacker ? perkCount(attacker.perks, "vampire") : 0;
     if (attacker && vamp && attacker.alive && attacker.cursed <= 0) attacker.hp = Math.min(attacker.maxHp, attacker.hp + 2 * vamp);
-    const resist = isBoss(m.kind) ? 0.08 : m.kind === "brute" ? 0.35 : 1;
+    const resist = isBoss(m.kind) ? 0.08 : m.kind === "brute" ? 0.35 : m.kind === "scout" ? INVASION.knockResist : 1;
     sc.kbx += kx * knock * resist;
     sc.kby += ky * knock * resist;
     // Les petits monstres sont interrompus, l'ogre seulement par un coup final
@@ -1524,7 +1563,17 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (!sc.aggro && target && td < def.aggro && lineOfSight(g, m.x, m.y, target.x, target.y)) sc.aggro = true;
 
       let vx = 0, vy = 0;
-      if (s.possessed && s.possessId === mid && !isBoss(m.kind)) [vx, vy] = this.pilotMinion(m, sc, def, dt, speed, heroes);
+      if (m.kind === "scout") {
+        // Pillard : file vers la porte, sans se battre ; la barricade le ralentit
+        if (Math.hypot(m.x - s.exitX, m.y - s.exitY) < INVASION.escapeR) { this.escape(mid, m); continue; }
+        const slow = Math.hypot(m.x - s.exitX, m.y - s.exitY) < INVASION.barricadeR ? 1 - (1 - INVASION.barricadeSlow) * s.barricade : 1;
+        if (s.possessed && s.possessId === mid) [vx, vy] = this.pilotMinion(m, sc, def, dt, speed * slow, heroes);
+        else {
+          const dir = this.flowDir(m.x, m.y, this.exitFlow) ?? Math.atan2(s.exitY - m.y, s.exitX - m.x);
+          const sp = speed * slow;   // un coup ne l'arrête pas : seuls le recul, le gel et la barricade le freinent
+          m.dir = dir; vx = Math.cos(dir) * sp; vy = Math.sin(dir) * sp;
+        }
+      } else if (s.possessed && s.possessId === mid && !isBoss(m.kind)) [vx, vy] = this.pilotMinion(m, sc, def, dt, speed, heroes);
       else if (isBoss(m.kind)) [vx, vy] = this.bossAI(m, sc, def, dt, heroes, target, td);
       else if (target && sc.aggro && sc.stun <= 0) {
         const ang = Math.atan2(target.y - m.y, target.x - m.x);
@@ -1582,6 +1631,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           let pb = moveCircle(g, b.x, b.y, ux * push, uy * push, rb); b.x = pb.x; b.y = pb.y;
         }
       }
+      if (a.kind === "scout") continue;   // les pillards se faufilent entre les jambes des héros
       for (const [, h] of heroes) {
         const dx = a.x - h.x, dy = a.y - h.y;
         const d = Math.hypot(dx, dy) || 0.01;
@@ -2244,7 +2294,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const P = this.pin;
     if (P.age > POSSESS.idle) return [0, 0];
     m.dir = P.r;
-    if (P.a && sc.atkCd <= 0) {
+    if (P.a && sc.atkCd <= 0 && m.kind !== "scout") {
       m.st = MST.WINDUP; m.stT = def.windup * POSSESS.windup; sc.lock = P.r;
       if (m.kind === "necro") this.broadcast("fx", { t: "cast", x: m.x, y: m.y });
       return [0, 0];
@@ -2272,6 +2322,54 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       : m.kind === "spider" ? (enraged ? SPIDER.enragedSpeed : def.speed) : def.speed * (enraged ? 1.25 : 1);
     const sp = base * POSSESS.speed * (m.frozen > 0 ? 0.6 : 1);
     return [(P.mx / L) * sp, (P.my / L) * sp];
+  }
+
+  /** Invasion : recharge des meutes, pillards qui sortent du terrier, réparation de la barricade. */
+  updateInvasion(dt: number) {
+    const s = this.state;
+    s.cdWave = Math.max(0, s.cdWave - dt);
+    if (this.burrows.length) {
+      for (const b of this.burrows) b.t -= dt;
+      const out = this.burrows.filter((b) => b.t <= 0);
+      this.burrows = this.burrows.filter((b) => b.t > 0);
+      for (const b of out) {
+        if (s.monsters.size >= GAME.maxMonsters) continue;
+        let x = b.x + (Math.random() - 0.5) * 14, y = b.y + (Math.random() - 0.5) * 14;
+        if (this.grid!.circleHitsWall(x, y, MONSTERS.scout.radius)) { x = b.x; y = b.y; }
+        const id = this.spawnMonster("scout", x, y, true);
+        const sc = this.ms.get(id), mo = s.monsters.get(id);
+        if (sc) sc.stun = 0;
+        // les pillards suivent la progression des héros : un garde qui monte de niveau ne doit pas tout arrêter seul
+        let lv = 0, n = 0;
+        s.players.forEach((p) => { if (p.role === "hero") { lv += p.level; n++; } });
+        if (mo && n) mo.hp = mo.maxHp = Math.round(mo.maxHp * (1 + INVASION.hpPerLevel * (lv / n - 1)));
+      }
+    }
+    // Barricade : un héros à côté la répare, tant qu'aucun pillard n'est là
+    if (s.barricade < 1) {
+      let busy = false;
+      s.monsters.forEach((m) => { if (m.kind === "scout" && Math.hypot(m.x - s.exitX, m.y - s.exitY) < 6 * TILE) busy = true; });
+      let n = 0;
+      if (!busy) s.players.forEach((p) => { if (p.role === "hero" && p.alive && Math.hypot(p.x - s.exitX, p.y - s.exitY) < INVASION.repairR) n++; });
+      if (n) {
+        const before = s.barricade;
+        s.barricade = Math.min(1, s.barricade + (dt / INVASION.repairTime) * (1 + 0.5 * (n - 1)));
+        if (before < 1 && s.barricade >= 1) this.broadcast("fx", { t: "barricade", x: s.exitX, y: s.exitY, v: 1 });
+      }
+    }
+  }
+
+  /** Un pillard passe la porte : la jauge d'invasion monte, la barricade s'use. */
+  escape(mid: string, m: Monster) {
+    const s = this.state;
+    s.monsters.delete(mid);
+    this.ms.delete(mid);
+    if (mid === s.possessId) this.release();
+    s.invasion = Math.min(255, s.invasion + 1);
+    s.barricade = Math.max(0, s.barricade - INVASION.barricadeWear);
+    this.dmXp(INVASION.dmXp);
+    this.broadcast("fx", { t: "escape", x: m.x, y: m.y, n: s.invasion, of: s.invasionMax });
+    if (s.invasion >= s.invasionMax) this.endGame("dm", "invasion");
   }
 
   updateHeart(dt: number) {

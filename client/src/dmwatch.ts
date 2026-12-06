@@ -72,6 +72,11 @@ export function installDmWatch(scene: GameScene) {
         break;
       }
       case "gates": log("Les grilles du cœur se lèvent", "#ff3048", at); break;
+      case "escape":
+        log(`Un pillard s'échappe ! (${m.n}/${m.of})`, "#ff783c", at);
+        if (m.of - m.n === 3) announce("L'invasion approche !", `Plus que ${NUM[3]} pillards et le monde extérieur est à toi`, "good", at);
+        break;
+      case "barricade": log("Les héros ont réparé la barricade", "#e8b65a", at); break;
       case "item":
         if (m.k === "potion") break;
         log(`${heroName(m.id)} ouvre un coffre${m.n ? ` : <b>${esc(m.n)}</b>` : ""}`, heroColor(m.id), at);

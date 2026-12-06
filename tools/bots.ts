@@ -1,9 +1,12 @@
 // Test de bout en bout sans navigateur : 4 héros-bots (une classe chacun) contre un MJ-bot.
-// Usage : npx tsx tools/bots.ts [url] [nombre de héros] [boss|lich|spider] [equipes] [incarne]
+// Usage : npx tsx tools/bots.ts [url] [nombre de héros] [boss|lich|spider] [equipes] [incarne] [solo] [invasion]
+//  « solo » : les héros sont les héros-bots du serveur (mode solo du Maître) au lieu de clients.
+//  « invasion » : le MJ-bot lâche des meutes de pillards vers la porte dès qu'il le peut.
+//  CDD_SPEED=k (serveur et script) : partie k fois plus rapide.
 //  « equipes » (serveur lancé avec CDD_TEST=1) : chaque héros reçoit d'office une arme rare,
 //  une relique et un grimoire, pour mesurer l'équilibrage d'une équipe qui a pillé le donjon.
 import { Client } from "../client/node_modules/@colyseus/sdk/build/index.mjs";
-import { BOSS_ORDERS, CLASS_IDS, GAME, INPUT_DT, TILE, isBoss } from "../shared/constants";
+import { BOSS_ORDERS, CLASS_IDS, GAME, INPUT_DT, INVASION, TILE, isBoss, packSize } from "../shared/constants";
 import { Grid, bfs } from "../shared/dungeon";
 
 const url = process.argv[2] ?? "http://localhost:2567";
@@ -14,24 +17,31 @@ const geared = flags.includes("equipes");
 const possess = flags.includes("incarne");   // le MJ-bot pilote lui-même son boss
 const explore = flags.includes("explore");   // les héros-bots explorent et ouvrent les coffres avant d'aller au cœur
 const smartDm = flags.includes("malin");     // le MJ-bot défend le chemin du cœur
+const solo = flags.includes("solo");           // héros-bots du serveur
+const invasion = flags.includes("invasion");   // le MJ-bot lâche des pillards
 const biomeArg = flags.find((f) => f.startsWith("lieu="))?.slice(5);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const SPEED = Math.max(1, Number(process.env.CDD_SPEED) || 1);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms / SPEED));
+const every = (fn: () => void, ms: number) => setInterval(fn, ms / SPEED);
 const log = (...a: unknown[]) => console.log(`[${new Date().toISOString().slice(14, 19)}]`, ...a);
 
 const client = new Client(url);
-const dm: any = await client.create("dungeon", { name: "MJ-bot" });
+const dm: any = await client.create("dungeon", solo ? { name: "MJ-bot", solo: nHeroes } : { name: "MJ-bot" });
 const heroes: any[] = [];
-for (let i = 0; i < nHeroes; i++) heroes.push(await client.joinById(dm.roomId, { name: `Bot-${CLASS_IDS[i % 4]}` }));
+if (!solo) for (let i = 0; i < nHeroes; i++) heroes.push(await client.joinById(dm.roomId, { name: `Bot-${CLASS_IDS[i % 4]}` }));
 const fx: Record<string, number> = {};
-heroes[0].onMessage("fx", (m: any) => { fx[m.t] = (fx[m.t] ?? 0) + 1; if (m.t === "end") log("fx", m); });
+const countFx = (m: any) => { fx[m.t] = (fx[m.t] ?? 0) + 1; if (m.t === "end") log("fx", m); };
+if (heroes[0]) heroes[0].onMessage("fx", countFx);
 heroes.slice(1).forEach((h) => h.onMessage("fx", () => {}));
 let dmErrors = 0;
-dm.onMessage("fx", () => {});
+dm.onMessage("fx", solo ? countFx : () => {});
+dm.onMessage("renown", () => {});
 let mimicsSet = 0;
 dm.onMessage("mimics", (ids: string[]) => { mimicsSet = Math.max(mimicsSet, ids.length); });
-dm.onMessage("err", () => { dmErrors++; });
+const errKinds: Record<string, number> = {};
+dm.onMessage("err", (m: any) => { dmErrors++; errKinds[m?.m] = (errKinds[m?.m] ?? 0) + 1; });
 
-dm.send("role", { role: "dm" });
+if (!solo) dm.send("role", { role: "dm" });
 heroes.forEach((h, i) => { h.send("role", { role: "hero" }); h.send("cls", { cls: CLASS_IDS[i % 4] }); });
 await sleep(300);
 dm.send("boss", { k: bossKind });
@@ -109,7 +119,7 @@ if (geared) {
   dm.send("test", { give: "thunder" }); dm.send("test", { give: "aegis" }); dm.send("test", { tome: "meteor" });
 }
 let orders = 0, bossWokeAt = -1, bossDiedAt = -1;
-const orderLoop = setInterval(() => {
+const orderLoop = every(() => {
   if (s.phase !== "run") return;
   const boss: any = [...s.monsters.values()].find((m: any) => isBoss(m.kind));
   if (!boss || boss.st !== 0) return;
@@ -127,9 +137,29 @@ const orderLoop = setInterval(() => {
   }
 }, 400);
 
+// Invasion : une meute dès que la recharge et la mana le permettent, lâchée loin des héros
+let waves = 0;
+const exitDist = bfs(grid, [{ tx: Math.floor(s.exitX / TILE), ty: Math.floor(s.exitY / TILE) }]);
+const waveLoop = every(() => {
+  if (!invasion || s.phase !== "run" || s.cdWave > 0) return;
+  const alive = [...s.players.values()].filter((p: any) => p.role === "hero" && p.alive);
+  const cost = INVASION.costPer * packSize(nHeroes);
+  if (s.mana < cost || openGridNow()) return;
+  for (let k = 0; k < 60; k++) {
+    const i = Math.floor(Math.random() * exitDist.length);
+    const d = exitDist[i];
+    if (d < INVASION.minPath + 2 || d > INVASION.minPath + 20) continue;
+    const x = (i % grid.w + 0.5) * TILE, y = (Math.floor(i / grid.w) + 0.5) * TILE;
+    if (alive.some((p: any) => Math.hypot(p.x - x, p.y - y) < GAME.spawnMinDist + 30)) continue;
+    dm.send("dm", { a: "wave", x, y }); waves++;
+    return;
+  }
+}, 1000);
+const openGridNow = () => !s.tiles.includes("4");
+
 // Talents du Maître : le MJ-bot en choisit un au hasard à chaque niveau
 const talents: string[] = [];
-const talentLoop = setInterval(() => {
+const talentLoop = every(() => {
   if (s.phase === "run" && s.dmPicks > 0 && s.dmChoices.length) {
     const id = s.dmChoices[Math.floor(Math.random() * s.dmChoices.length)];
     if (!talents.includes(`${id}@${s.dmLevel}`)) { talents.push(`${id}@${s.dmLevel}`); dm.send("dmpick", { id }); }
@@ -137,7 +167,7 @@ const talentLoop = setInterval(() => {
 }, 700);
 // Incarnation : le MJ-bot fonce sur le héros le plus proche et frappe à portée
 let possessT = 0;
-const pilotLoop = setInterval(() => {
+const pilotLoop = every(() => {
   if (!possess || s.phase !== "run") return;
   const boss: any = [...s.monsters.values()].find((m: any) => isBoss(m.kind));
   if (!boss) return;
@@ -152,8 +182,10 @@ const pilotLoop = setInterval(() => {
 }, 1000 / 30);
 
 let mimicsAsked = false;
-const dmLoop = setInterval(() => {
+const dmLoop = every(() => {
   if (s.phase !== "run") return;
+  // invasion : le MJ-bot met de côté la mana de la prochaine meute
+  if (invasion && !openGridNow() && s.cdWave < 12 && s.mana < INVASION.costPer * packSize(nHeroes) + 25) return;
   const alive = [...s.players.values()].filter((p: any) => p.role === "hero" && p.alive);
   const me: any = alive[Math.floor(Math.random() * alive.length)];
   if (!me) return;
@@ -222,22 +254,44 @@ const seqs = heroes.map(() => 0);
 const skillsUsed: Record<string, number> = {};
 const t0 = Date.now();
 let tick = 0;
-while (s.phase === "run" && Date.now() - t0 < 260_000) {
-  heroes.forEach((room, i) => {
+// Défense de la porte (comme les héros-bots du serveur) : quand une meute court vers la sortie,
+// ou que la recharge des meutes touche à sa fin, les deux héros les plus proches de la porte y vont.
+const guards = new Set<string>();
+const exitAt = (p: any) => { const v = exitDist[Math.floor(p.y / TILE) * grid.w + Math.floor(p.x / TILE)]; return v < 0 ? 1e9 : v; };
+let guardTicks = 0, runLeft = 0, gatesAt = -1;
+while (s.phase === "run" && (Date.now() - t0) * SPEED < 260_000) {
+  runLeft = s.timer;
+  if (gatesAt < 0 && openGridNow()) gatesAt = Math.round(GAME.runTime - s.timer);
+  const scoutsN = [...s.monsters.values()].filter((m: any) => m.kind === "scout").length;
+  {
+    const team = heroes.map((r) => [r.sessionId, s.players.get(r.sessionId)] as [string, any]).filter(([, p]) => p?.alive);
+    for (const id of [...guards]) if (!team.some(([i]) => i === id)) guards.delete(id);
+    const soon = s.cdWave > 0 && s.cdWave < 6 && !openGridNow();
+    const want = scoutsN > 0 || soon ? (team.length >= 3 ? 2 : 1) : s.barricade < 1 ? Math.min(1, guards.size) : 0;
+    if (guards.size > want) [...guards].slice(want).forEach((id) => guards.delete(id));
+    team.sort((a, b) => exitAt(a[1]) - exitAt(b[1]));
+    for (const [id] of team) { if (guards.size >= want) break; guards.add(id); }
+    if (guards.size) guardTicks++;
+  }
+  if (!solo) heroes.forEach((room, i) => {
     const me = s.players.get(room.sessionId);
     // amélioration : les bots prennent la 1re proposée (souvent celle de leur classe)
     if (me?.picks > 0 && me.choices.length && tick % 20 === i) { room.send("pick", { id: me.choices[0] }); }
-    if (!me?.alive) { room.send("in", { s: ++seqs[i], mx: 0, my: 0, d: 0, a: 0, k: 0, r: 0 }); return; }
+    if (!me?.alive) { for (let n = 0; n < SPEED; n++) room.send("in", { s: ++seqs[i], mx: 0, my: 0, d: 0, a: 0, k: 0, r: 0 }); return; }
     const ranged = me.cls === "ranger" || me.cls === "mage";
+    const guard = guards.has(room.sessionId);
     let target: any = null, td = ranged ? 260 : 90;
-    s.monsters.forEach((m: any) => { const d = Math.hypot(m.x - me.x, m.y - me.y); if (d < td) { td = d; target = m; } });
+    const scoutR = guard ? (ranged ? 300 : 150) : (ranged ? 260 : 110);
+    s.monsters.forEach((m: any) => { if (m.kind !== "scout") return; const d = Math.hypot(m.x - me.x, m.y - me.y); if (d < scoutR && (!target || d < td)) { td = d; target = m; } });
+    if (!target) s.monsters.forEach((m: any) => { const d = Math.hypot(m.x - me.x, m.y - me.y); if (d < td) { td = d; target = m; } });
     const dh = Math.hypot(s.heart.x - me.x, s.heart.y - me.y);
-    if (!target && dh < (ranged ? 200 : 80)) target = s.heart;
+    if (!target && !guard && dh < (ranged ? 200 : 80)) target = s.heart;
     let mx = 0, my = 0;
     const tx = Math.floor(me.x / TILE), ty = Math.floor(me.y / TILE);
     refreshGrid();
-    const field = exploreField();
-    const goal = field === heartDist ? dh > (ranged ? 150 : 50) : !atLever(me);
+    const field = guard ? exitDist : exploreField();
+    const atDoor = guard && Math.hypot(s.exitX - me.x, s.exitY - me.y) < (scoutsN ? 2.2 * TILE : 1.2 * TILE);
+    const goal = guard ? !atDoor : field === heartDist ? dh > (ranged ? 150 : 50) : !atLever(me);
     if (goal) {
       let best = field[ty * grid.w + tx], bx = tx, by = ty;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -248,7 +302,11 @@ while (s.phase === "run" && Date.now() - t0 < 260_000) {
       mx = (bx + 0.5) * TILE - me.x; my = (by + 0.5) * TILE - me.y;
       const l = Math.hypot(mx, my) || 1; mx /= l; my /= l;
     }
-    const aim = target ? Math.atan2(target.y - me.y, target.x - me.x) : Math.atan2(my, mx);
+    let aim = target ? Math.atan2(target.y - me.y, target.x - me.x) : Math.atan2(my, mx);
+    if (target?.kind === "scout" && ranged) {   // les tireurs visent devant le pillard
+      const lead = (td / (me.cls === "ranger" ? 560 : 380)) * 132;
+      aim = Math.atan2(target.y + Math.sin(target.dir) * lead - me.y, target.x + Math.cos(target.dir) * lead - me.x);
+    }
     if (target && target !== s.heart) { mx *= ranged ? 0 : 0.3; my *= ranged ? 0 : 0.3; }
     // compétence : quand des monstres sont proches (prêtre : quand l'équipe est blessée)
     let k = 0;
@@ -259,32 +317,36 @@ while (s.phase === "run" && Date.now() - t0 < 260_000) {
       if (k) skillsUsed[me.cls] = (skillsUsed[me.cls] ?? 0) + 1;
     }
     const q = me.tomeN > 0 && target && target !== s.heart && tick % 30 === i ? 1 : 0;
-    room.send("in", { s: ++seqs[i], mx, my, d: Math.random() < 0.01 ? 1 : 0, a: target ? 1 : 0, k, q, r: aim });
+    // partie accélérée : une entrée par pas de simulation, comme un vrai client
+    for (let n = 0; n < SPEED; n++) room.send("in", { s: ++seqs[i], mx, my, d: !n && Math.random() < 0.01 ? 1 : 0, a: target ? 1 : 0, k: n ? 0 : k, q: n ? 0 : q, r: aim });
   });
-  await sleep(INPUT_DT * 1000);
+  await sleep(solo ? 250 : INPUT_DT * 1000);
   const bossNow = [...s.monsters.values()].some((m: any) => isBoss(m.kind));
   if (bossNow && bossWokeAt < 0) bossWokeAt = s.timer;
   if (!bossNow && bossWokeAt >= 0 && bossDiedAt < 0) bossDiedAt = s.timer;
-  if (++tick % 300 === 0) {
+  if (++tick % (solo ? 60 : 300) === 0) {
     const hs = [...s.players.values()].filter((p: any) => p.role === "hero")
       .map((p: any) => `${p.cls} niv${p.level} ${Math.round(p.hp)}/${p.maxHp}PV ${p.kills}k${p.alive ? "" : " KO"}`).join(" | ");
     const boss: any = [...s.monsters.values()].find((m: any) => isBoss(m.kind));
     log(`t=${Math.round(s.timer)}s MJniv${s.dmLevel} cœur=${Math.round(s.heart.hp)} mana=${Math.round(s.mana)}${boss ? ` ${boss.kind.toUpperCase()}=${Math.round(boss.hp)}/${boss.maxHp}` : ""} monstres=${s.monsters.size} gelés=${[...s.monsters.values()].filter((m: any) => m.frozen > 0).length} proj=${s.projectiles.size} || ${hs}`);
   }
 }
-clearInterval(dmLoop); clearInterval(orderLoop); clearInterval(talentLoop); clearInterval(pilotLoop);
+const tLeft = Math.round(runLeft);
+clearInterval(dmLoop); clearInterval(orderLoop); clearInterval(waveLoop); clearInterval(talentLoop); clearInterval(pilotLoop);
 log(`MAÎTRE niveau ${s.dmLevel} (${Math.round(s.dmXp)}/${s.dmXpNext} XP) · talents : ${[...s.dmTalents.entries()].map(([k, n]: any) => `${k}×${n}`).join(" ")}${possess ? " · boss incarné" : ""}`);
 log(`BOSS ${bossKind} : réveil à t=${Math.round(bossWokeAt)}s, mort à t=${bossDiedAt < 0 ? "—" : Math.round(bossDiedAt) + "s"}`
   + ` (${bossDiedAt < 0 ? "survit" : Math.round(bossWokeAt - bossDiedAt) + " s de combat"}) · ordres du MJ : ${orders}${geared ? " · héros équipés" : ""}`);
 log("FIN — phase", s.phase, "gagnant", s.winner, "| compétences utilisées", skillsUsed);
-log("fx reçus", fx, "| refus MJ", dmErrors);
+const levers = [...s.features.values()].filter((f: any) => f.kind === "lever");
+console.log(`RESULTAT gagnant=${s.winner || "?"} raison=${s.endWhy || "?"} heros=${nHeroes} invasion=${s.invasion}/${s.invasionMax} meutes=${waves} coeur=${Math.round(s.heart.hp)}/${s.heart.maxHp} leviers=${levers.filter((f: any) => f.v >= 2).length}/${levers.length} reste=${tLeft}s grilles=${gatesAt}s garde=${Math.round(guardTicks * (solo ? 0.25 : INPUT_DT))}s`);
+log("fx reçus", fx, "| refus MJ", dmErrors, errKinds);
 log(`coffres visés et ouverts par les héros-bots : ${chestsOpened}`);
 log(`lieu : ${s.biome} · coffres piégés par le MJ : ${mimicsSet} · mimiques réveillées : ${fx.mimic ?? 0}`);
 log("pièges restants", [...s.traps.values()].map((t: any) => t.kind).join(","));
 s.players.forEach((p: any) => {
   if (p.role === "hero") log(`améliorations ${p.cls} niv${p.level}:`, [...p.perks.entries()].map(([k, n]: any) => `${k}×${n}`).join(" "), "| en attente", p.picks);
 });
-heroes[0].send("lobby");
+(heroes[0] ?? dm).send("lobby");
 await sleep(400);
 log("après retour au salon : phase", s.phase);
 for (const h of heroes) await h.leave();

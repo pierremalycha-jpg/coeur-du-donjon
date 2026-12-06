@@ -215,3 +215,16 @@ body[data-phase="prep"] #dm-boss { display: none; }
 .for-dm #biome-desc { display: none; }
 #pause .sub { font-size: 13.5px; color: #cbbfae; }
 body:not(.desktop) .mbtn.desktop-only { display: none; }
+
+/* ── Invasion : jauge des pillards évadés, sous l'objectif ─── */
+#invasion { display: none; flex-direction: column; align-items: center; gap: 1px; margin-top: 2px; }
+body[data-phase="run"] #invasion.on, body[data-phase="end"] #invasion.on { display: flex; }
+#invasion .bar.inv { width: 230px; height: 14px; position: relative; background: rgba(20, 8, 6, .75); border: 1px solid #5a2a1c; border-radius: 3px; overflow: hidden; }
+#inv-fill { height: 100%; width: 0; background: linear-gradient(90deg, #a8401c, #ff7a30); transition: width .3s; }
+#inv-txt { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #ffe2c8; text-shadow: 0 1px 2px #000; letter-spacing: .04em; }
+#inv-next { font-size: 11px; color: #ffcfa8; text-shadow: 0 1px 2px #000; }
+#inv-next:empty { display: none; }
+#invasion.alert .bar.inv { border-color: #ff6a3a; box-shadow: 0 0 10px rgba(255, 90, 40, .7); animation: inv-pulse .6s ease-in-out infinite alternate; }
+#invasion.done { opacity: .55; }
+@keyframes inv-pulse { from { box-shadow: 0 0 4px rgba(255, 90, 40, .4); } to { box-shadow: 0 0 14px rgba(255, 90, 40, .95); } }
+body[data-phase="prep"] #palette .slot.wave { display: none; }
