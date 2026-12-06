@@ -20,6 +20,7 @@ import { installPostFx, type GlowPipeline, type ToonPipeline } from "./postfx";
 import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbience, stopMusic } from "./sfx";
 import type { FloorStyle } from "./pixelart";
 import { onSettings, settings } from "./settings";
+import { FpsMode } from "./fpsmode";
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
 export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave"; k: string; label: string; key: string; id?: string }
@@ -212,6 +213,11 @@ export class GameScene extends Phaser.Scene {
   zoomTween?: Phaser.Tweens.Tween | Phaser.Tweens.TweenChain;
   reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
+  /** Vue à la première personne du héros local (voir fpsmode.ts). */
+  fps = new FpsMode(this);
+  /** Objets éphémères à montrer aussi en vue à la première personne (position au sol, hauteur en tuiles). */
+  fpsExtras: { img: Phaser.GameObjects.Image; gx: number; gy: number; z?: () => number; size?: number }[] = [];
+
   constructor() { super("game"); }
 
   preload() {
@@ -285,6 +291,7 @@ export class GameScene extends Phaser.Scene {
     this.scale.on("resize", () => this.applyHeroZoom());
     this.fxp = installPostFx(this, this.cameras.main);
     this.applyFx();
+    this.fps.install();
     // un changement des réglages d'effets remet la réduction automatique à zéro : le joueur vient de dire ce qu'il veut voir
     let fxKey = `${settings.glow}${settings.toon}${settings.fxAuto}`;
     onSettings(() => {
@@ -646,6 +653,11 @@ export class GameScene extends Phaser.Scene {
     const aura = this.add.image(sx, sy - RISE, `hand_${pose}`).setOrigin(0.32, 0.3).setDepth(56).setTintFill(0x9a6cff).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0).setScale(2.7);
     const hand = this.add.image(sx, sy - RISE, `hand_${pose}`).setOrigin(0.32, 0.3).setDepth(57).setTintFill(0x140b20).setAlpha(0).setScale(2.5);
     const parts = [hand, aura];
+    // vue à la première personne : la main descend du plafond au-dessus de son ombre
+    const extra: { img: Phaser.GameObjects.Image; gx: number; gy: number; z: () => number; size: number } =
+      { img: hand, gx: sx, gy: sy, z: () => Math.max(0, (extra.gy - hand.y - 14) / TILE * 0.9), size: 1.3 };
+    this.fpsExtras.push(extra);
+    if (m.ox !== undefined) this.tweens.add({ targets: extra, gx: m.x, gy: m.y, duration: 380, delay: 380, ease: "Sine.easeInOut" });
     const land = () => {
       if (this.role === "hero") this.shake(140, m.g === "slap" ? 0.007 : 0.004);
       this.ring(hand.x, hand.y, 34, 0x9a6cff, 420);
@@ -799,6 +811,8 @@ export class GameScene extends Phaser.Scene {
     this.updateFog();
     this.drawOverlay();
     if (this.possessed) this.updatePossess(dt);
+    this.fpsExtras = this.fpsExtras.filter((e) => e.img.active);
+    this.fps.frame(dt);
   }
 
   /** Sons d'ambiance : battements du cœur à proximité, tic-tac des dernières secondes. */
@@ -844,14 +858,15 @@ export class GameScene extends Phaser.Scene {
 
     // 2) Échantillonnage des entrées à pas fixe + prédiction
     const k = this.keys;
-    const mx = (k.d.isDown || k.right.isDown ? 1 : 0) - (k.a.isDown || k.q.isDown || k.left.isDown ? 1 : 0);
-    const my = (k.s.isDown || k.down.isDown ? 1 : 0) - (k.w.isDown || k.z.isDown || k.up.isDown ? 1 : 0);
+    let mx = (k.d.isDown || k.right.isDown ? 1 : 0) - (k.a.isDown || k.q.isDown || k.left.isDown ? 1 : 0);
+    let my = (k.s.isDown || k.down.isDown ? 1 : 0) - (k.w.isDown || k.z.isDown || k.up.isDown ? 1 : 0);
     const ptr = this.input.activePointer;
     const wp = ptr.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
     const view = this.heroes.get(this.me);
     const hx = view ? view.rx : this.pred.x, hy = view ? view.ry : this.pred.y;
-    const aim = Math.atan2(wp.y - hy, wp.x - hx);
-    const held = ptr.leftButtonDown();
+    let aim = Math.atan2(wp.y - hy, wp.x - hx);
+    let held = ptr.leftButtonDown();
+    if (this.fps.active) ({ mx, my, aim, held } = this.fps.input(dt));
     this.localMove.x = mx; this.localMove.y = my;
     if (held || this.wantAtk || this.wantSkill) this.localAimHold = 0.35;
 
@@ -889,6 +904,7 @@ export class GameScene extends Phaser.Scene {
       if (fin) { this.localCombo = 0; this.localComboT = 0; }
     }
     this.playSwing(this.me, aim, fin);
+    this.fps.onSwing(fin, cls);
     const atk = classOf(cls).attack;
     play(atk === "arrow" ? "arrow" : atk === "fire" ? "fire" : fin ? "heavySwing" : "swing");
   }
@@ -952,7 +968,8 @@ export class GameScene extends Phaser.Scene {
       // visée (souris pour soi, angle envoyé par le serveur pour les autres)
       let aim = p.aim;
       const local = id === this.me && this.role === "hero";
-      if (local) {
+      if (local && this.fps.active) aim = this.fps.yaw;
+      else if (local) {
         const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
         aim = Math.atan2(wp.y - v.ry, wp.x - v.rx);
       }
@@ -2020,6 +2037,7 @@ export class GameScene extends Phaser.Scene {
   // ── Effets (messages "fx" du serveur) ────────────────────────
   floatText(x: number, y: number, text: string, color: string, size = 14, dur = 700) {
     if (!this.heroCanSee(x, y)) return;
+    this.fps.onFloat(x, y, text, color, size, dur);
     const t = this.add.text(x, y, text, {
       fontFamily: PIXEL_FONT, fontSize: `${size}px`, fontStyle: "bold", color, stroke: "#000", strokeThickness: 4, resolution: 2,
     }).setOrigin(0.5).setDepth(70).setScale(0.45);
@@ -2217,6 +2235,7 @@ export class GameScene extends Phaser.Scene {
 
   burst(x: number, y: number, color: number, n = 10, speed = 120) {
     if (!this.heroCanSee(x, y)) return;
+    this.fps.onFlash(x, y, color, Math.min(3 * TILE, n * 5 + speed * 0.1), 320, false);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, sp = speed * (0.4 + Math.random() * 0.8);
       const p = this.add.image(x, y, "spark").setTint(color).setDepth(30).setScale(0.6 + Math.random() * 0.7);
@@ -2237,6 +2256,7 @@ export class GameScene extends Phaser.Scene {
 
   ring(x: number, y: number, r: number, color: number, dur = 350) {
     if (!this.heroCanSee(x, y) && this.role === "hero") return;
+    this.fps.onFlash(x, y, color, r, dur, true);
     const g = this.add.graphics().setDepth(29).setPosition(x, y);
     g.lineStyle(4, color, 0.9).strokeCircle(0, 0, r);
     g.setScale(0.2);
@@ -2249,6 +2269,7 @@ export class GameScene extends Phaser.Scene {
     const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
     const perks = this.state.players.get(m.id)?.perks;
     const vol = m.id === this.me ? 1 : 0.8;
+    if (m.id === this.me) this.fps.onSkill(m.k);
     play({ warrior: "whirl", ranger: "volley", mage: "nova", priest: "holy" }[m.k as string] ?? "swing", { x, y }, vol);
     switch (m.k) {
       case "warrior": {
@@ -2327,6 +2348,7 @@ export class GameScene extends Phaser.Scene {
           this.punch(1.012 + frac * 0.09);
           play("hurtMe");
           this.onHurtMe();
+          this.fps.onHurt();
         } else play("hurt", m, 0.6);
         break;
       }

@@ -19,7 +19,7 @@ import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
 import { Hand, type HandPose } from "./hand";
 import { startMenuFx } from "./menufx";
-import { closeAll, initNav, overlayOpen } from "./nav";
+import { closeAll, initNav, openOverlay, overlayOpen } from "./nav";
 import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Settings } from "./settings";
 import { addRenown, profile, toggleStart } from "./profile";
 import { loadFonts } from "./fonts";
@@ -75,6 +75,13 @@ function errorToast(msg: string) {
   if (/mana|d'or/.test(msg)) replay($("dm-fill").parentElement!, "deny");
 }
 scene.onError = errorToast;
+// Vue à la première personne : Échap libère la souris (le navigateur garde la touche) → on ouvre la pause
+scene.fps.onLockLost = () => {
+  if (body.dataset.screen === "game" && !overlayOpen()) openOverlay("pause");
+};
+// les améliorations se choisissent au clavier (1, 2, 3) : la souris reste capturée pendant le combat
+scene.fps.isBlocked = () => overlayOpen() || body.dataset.screen !== "game"
+  || document.body.dataset.phase === "end" || document.body.dataset.phase === "lobby";
 scene.onHand = (ev) => hand.act(ev);
 
 // ── Barres avec « traînée » : la partie perdue reste visible un instant ──
@@ -142,7 +149,7 @@ window.addEventListener("keydown", (e) => {
 });
 
 // ── Réglages : volumes, secousses, éclairs, curseur ──────────
-const RANGES: [keyof Settings, string][] = [["volume", "set-volume"], ["music", "set-music"], ["sfx", "set-sfx"], ["shake", "set-shake"]];
+const RANGES: [keyof Settings, string][] = [["volume", "set-volume"], ["music", "set-music"], ["sfx", "set-sfx"], ["shake", "set-shake"], ["mouseSens", "set-sens"]];
 const CHECKS: [keyof Settings, string][] = [["flash", "set-flash"], ["hand", "set-hand"], ["glow", "set-glow"], ["toon", "set-toon"], ["fxAuto", "set-fxauto"]];
 function renderSettings() {
   for (const [k, id] of RANGES) {
@@ -151,7 +158,9 @@ function renderSettings() {
     $(`${id}-v`).textContent = k === "shake" && v === 0 ? "aucune" : `${v} %`;
   }
   for (const [k, id] of CHECKS) $<HTMLInputElement>(id).checked = settings[k] as boolean;
+  $<HTMLInputElement>("set-fps").checked = settings.heroView === "fps";
 }
+$<HTMLInputElement>("set-fps").onchange = (e) => setSetting("heroView", (e.target as HTMLInputElement).checked ? "fps" : "top");
 for (const [k, id] of RANGES) $<HTMLInputElement>(id).oninput = (e) => setSetting(k, Number((e.target as HTMLInputElement).value) / 100 as never);
 for (const [k, id] of CHECKS) $<HTMLInputElement>(id).onchange = (e) => setSetting(k, (e.target as HTMLInputElement).checked as never);
 // un petit son à chaque réglage de volume, une secousse d'essai pour les secousses

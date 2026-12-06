@@ -1,0 +1,472 @@
+// ─────────────────────────────────────────────────────────────
+//  Vue à la première personne des héros : raycasting « façon Doom ».
+//  Rendu logiciel basse résolution dans une toile posée par-dessus
+//  Phaser (gros pixels, dans l'esprit du reste du jeu). Indépendant
+//  de Phaser : la scène lui passe la caméra et les sprites à dessiner.
+//  Monde : 1 unité = 1 tuile (TILE px). Coordonnées du jeu (y vers le bas).
+// ─────────────────────────────────────────────────────────────
+import { TILE, type Biome } from "../../shared/constants";
+import { GATE, LAVA, WALL, WATER, type Grid } from "../../shared/dungeon";
+import { biomeFloor, biomeWallFace, biomeWallTop, terrainFrames, LOOKS } from "./biomes";
+import { parseHex, type PixImage } from "./pixelart";
+
+/** Texture lisible pixel par pixel (ABGR 32 bits, petit-boutiste). */
+export interface Tex { w: number; h: number; px: Uint32Array }
+
+export function texFromPix(p: PixImage): Tex {
+  return { w: p.w, h: p.h, px: new Uint32Array(p.data.buffer.slice(p.data.byteOffset, p.data.byteOffset + p.w * p.h * 4)) };
+}
+
+const canvasCache = new WeakMap<object, Tex>();
+/** Texture à partir d'une toile ou d'une image (mise en cache). */
+export function texFromCanvas(c: HTMLCanvasElement | HTMLImageElement | ImageBitmap): Tex {
+  let t = canvasCache.get(c);
+  if (t) return t;
+  const w = c.width, h = c.height;
+  const cv = document.createElement("canvas");
+  cv.width = w; cv.height = h;
+  const g = cv.getContext("2d")!;
+  g.drawImage(c as CanvasImageSource, 0, 0);
+  const d = g.getImageData(0, 0, w, h).data;
+  t = { w, h, px: new Uint32Array(d.buffer.slice(0)) };
+  canvasCache.set(c, t);
+  return t;
+}
+
+/** Un objet du monde dessiné face à la caméra. */
+export interface Sprite3D {
+  tex: Tex;
+  x: number; y: number;        // position au sol (px du jeu)
+  /** Hauteur affichée, en tuiles. Par défaut : hauteur de la texture × SPRITE_K. */
+  size?: number;
+  z?: number;                  // hauteur des pieds au-dessus du sol (tuiles)
+  flip?: boolean;              // miroir horizontal
+  alpha?: number;              // 0..1
+  flash?: number;              // 0..1 : blanchit (coup reçu)
+  tint?: number;               // 0xRRGGBB multiplicatif
+  bright?: boolean;            // lumineux : ignore l'obscurité (feu, magie)
+  fill?: number;               // 0xRRGGBB : silhouette unie (teinte pleine de Phaser)
+  wk?: number;                 // facteur de largeur (écrasement)
+  aura?: number;               // 0xRRGGBB : liseré lumineux (monstre incarné par le Maître)
+  /** Nom et barre de vie à afficher au-dessus (dessinés par l'interface). */
+  label?: { name: string; hp: number; color: number; boss?: boolean };
+  /** Retourné par render : position à l'écran (pour les étiquettes HTML). */
+  out?: { sx: number; sy: number; scale: number; visible: boolean; depth: number };
+}
+
+/** Taille d'un pixel du monde de la vue de dessus, en tuiles (un héros de 34 px fait ~0,9 tuile). */
+export const SPRITE_K = 0.9 / 34;
+
+export interface FpsCamera {
+  x: number; y: number;        // px du jeu
+  a: number;                   // angle du regard (radians, repère du jeu)
+  bob?: number;                // balancement vertical (px écran)
+  pitch?: number;              // décalage d'horizon (px écran)
+  eye?: number;                // hauteur des yeux (tuiles), 0.6 par défaut
+}
+
+/** Marque au sol : image (piège, toile) ou disque/anneau coloré (attaque annoncée, onde de choc). */
+export interface Decal {
+  x: number; y: number; r: number;   // px du jeu
+  tex?: Tex; tint?: number;
+  color?: number; ring?: boolean;
+  a: number;
+}
+
+export interface FpsFrame {
+  /** Portée de vision en tuiles (au-delà : noir). */
+  vision: number;
+  t: number;                   // temps (s) pour les animations du sol
+  /** Lumières ponctuelles du moment (feu, sorts, héros) : px du jeu. */
+  lights?: { x: number; y: number; r: number; k: number; color?: number }[];
+  decals?: Decal[];
+  /** Porte du donjon : planches de barricade restantes (0-4), alerte (pillards en route). */
+  exitPlanks?: number;
+  exitAlarm?: boolean;
+}
+
+const WALL_H = 1.5;       // hauteur des murs (tuiles)
+const PLANE = 0.8;        // demi-largeur du plan caméra (≈ 77° de champ horizontal)
+
+export class FpsView {
+  readonly canvas: HTMLCanvasElement;
+  readonly W: number; readonly H: number;
+  readonly ctx: CanvasRenderingContext2D;
+  private img: ImageData;
+  private buf: Uint32Array;
+  private depth: Float32Array;
+  private colDepth: Float32Array;
+  private proj: number;
+
+  private grid?: Grid;
+  private walls: Tex[] = [];
+  private floors: Tex[] = [];
+  private ceil?: Tex;
+  private water: Tex[] = [];
+  private lava: Tex[] = [];
+  private bars?: Tex;
+  private fog = 0xff000000;
+  /** Lumière fixe par tuile (lave, torches) : 0..1. */
+  private lightMap?: Float32Array;
+  private dynLight?: Float32Array;
+  private exitTile = -1;
+  private doors: Tex[] = [];
+  private cam = { px: 0, py: 0, dx: 1, dy: 0, plx: 0, ply: PLANE, hor: 0, eye: 0.6 };
+
+  constructor(parent: HTMLElement, W = 400, H = 225) {
+    this.W = W; this.H = H;
+    this.proj = (W / 2) / PLANE;
+    this.canvas = document.createElement("canvas");
+    this.canvas.width = W; this.canvas.height = H;
+    this.canvas.className = "fps-view";
+    parent.appendChild(this.canvas);
+    this.ctx = this.canvas.getContext("2d", { alpha: false })!;
+    this.img = this.ctx.createImageData(W, H);
+    this.buf = new Uint32Array(this.img.data.buffer);
+    this.depth = new Float32Array(W * H);
+    this.colDepth = new Float32Array(W);
+  }
+
+  destroy() { this.canvas.remove(); }
+
+  /** Nouvelle grille de collision (grilles du cœur levées) : mêmes textures. */
+  setGrid(grid: Grid) { this.grid = grid; }
+  /** Tuile de mur qui porte la porte du donjon (-1 : aucune). */
+  setExit(i: number) { this.exitTile = i; }
+
+  /** Position à l'écran d'un point du monde à une hauteur donnée (tuiles), ou null s'il est derrière. */
+  project(x: number, y: number, z = 0): { sx: number; sy: number; scale: number } | null {
+    const c = this.cam;
+    const ox = x / TILE - c.px, oy = y / TILE - c.py;
+    const inv = 1 / (c.plx * c.dy - c.dx * c.ply);
+    const lat = inv * (c.dy * ox - c.dx * oy), d = inv * (-c.ply * ox + c.plx * oy);
+    if (d < 0.2) return null;
+    return { sx: this.W / 2 * (1 + lat / d / PLANE), sy: c.hor + (c.eye - z) * this.proj / d, scale: this.proj / d };
+  }
+
+  /** Prépare les textures du lieu et la carte de lumière fixe. */
+  setLevel(grid: Grid, biome: Biome, seed: number, torches: { x: number; y: number }[] = []) {
+    this.grid = grid;
+    this.walls = [0, 1, 2, 3].map((i) => texFromPix(biomeWallFace(biome, seed + i * 17)));
+    this.floors = [0, 1, 2, 3].map((i) => texFromPix(biomeFloor(biome, seed + i * 31)));
+    this.ceil = texFromPix(biomeWallTop(biome, seed + 7));
+    this.water = terrainFrames(biome, false).map(texFromPix);
+    this.lava = terrainFrames(biome, true).map(texFromPix);
+    this.bars = makeBars();
+    this.doors = [];
+    for (let alarm = 0; alarm < 2; alarm++) for (let n = 0; n <= 4; n++) this.doors.push(makeDoor(n, !!alarm));
+    const far = parseHex(LOOKS[biome].far.bands[0]);
+    this.fog = (255 << 24) | (far[2] << 16) | (far[1] << 8) | far[0];
+    // carte de lumière : la lave éclaire autour d'elle, les torches aussi
+    const lm = new Float32Array(grid.w * grid.h);
+    const glow = (cx: number, cy: number, r: number, k: number) => {
+      const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(grid.w - 1, Math.ceil(cx + r));
+      const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(grid.h - 1, Math.ceil(cy + r));
+      for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+        const d = Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy);
+        if (d < r) lm[ty * grid.w + tx] += k * (1 - d / r);
+      }
+    };
+    for (let ty = 0; ty < grid.h; ty++) for (let tx = 0; tx < grid.w; tx++)
+      if (grid.tiles[ty * grid.w + tx] === LAVA) glow(tx + 0.5, ty + 0.5, 2.2, 0.35);
+    for (const t of torches) glow(t.x / TILE, t.y / TILE, 3.5, 0.55);
+    for (let i = 0; i < lm.length; i++) lm[i] = Math.min(1, lm[i]);
+    this.lightMap = lm;
+    this.dynLight = new Float32Array(grid.w * grid.h);
+  }
+
+  /** Dessine une image. Renseigne sprite.out pour chaque sprite. */
+  render(cam: FpsCamera, sprites: Sprite3D[], f: FpsFrame) {
+    const g = this.grid;
+    if (!g) return;
+    const { W, H, buf, depth, proj } = this;
+    const px = cam.x / TILE, py = cam.y / TILE;
+    const dx = Math.cos(cam.a), dy = Math.sin(cam.a);
+    const plx = -dy * PLANE, ply = dx * PLANE;
+    const hor = Math.round(H / 2 + (cam.pitch ?? 0) + (cam.bob ?? 0));
+    const EYE = cam.eye ?? 0.6;
+    Object.assign(this.cam, { px, py, dx, dy, plx, ply, hor, eye: EYE });
+    const vis = Math.max(1, f.vision);
+    const gw = g.w, gh = g.h, tiles = g.tiles;
+    const lm = this.lightMap!, dl = this.dynLight!;
+
+    // lumières dynamiques (par tuile, réinitialisées à chaque image)
+    dl.fill(0);
+    if (f.lights) for (const L of f.lights) {
+      const cx = L.x / TILE, cy = L.y / TILE, r = L.r / TILE;
+      const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(gw - 1, Math.ceil(cx + r));
+      const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(gh - 1, Math.ceil(cy + r));
+      for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+        const d = Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy);
+        if (d < r) dl[ty * gw + tx] += L.k * (1 - d / r);
+      }
+    }
+    const lightAt = (tx: number, ty: number) => {
+      if (tx < 0 || ty < 0 || tx >= gw || ty >= gh) return 0;
+      const i = ty * gw + tx;
+      return lm[i] + dl[i];
+    };
+    // luminosité selon la distance (lanterne du héros) + lumière locale
+    const shade = (d: number, tx: number, ty: number) => {
+      let k = 1 - d / vis;
+      k = k > 0 ? Math.pow(k, 1.3) * 1.35 : 0;
+      k += lightAt(tx, ty) * Math.max(0, 1 - d / (vis * 2.2));
+      return k > 1.25 ? 1.25 : k;
+    };
+
+    depth.fill(1e9);
+    const fog = this.fog;
+
+    // ── Sol et plafond (projection ligne par ligne) ──
+    const lx0 = dx - plx, ly0 = dy - ply, lx1 = dx + plx, ly1 = dy + ply;
+    const t = f.t;
+    const wFrame = this.water.length ? this.water[Math.floor(t * 6) % this.water.length] : undefined;
+    const lFrame = this.lava.length ? this.lava[Math.floor(t * 6) % this.lava.length] : undefined;
+    const floors = this.floors, ceil = this.ceil!;
+    // marques au sol proches (en tuiles)
+    const decs = (f.decals ?? []).filter((d) => Math.hypot(d.x / TILE - px, d.y / TILE - py) < vis + d.r / TILE)
+      .map((d) => ({ ...d, cx: d.x / TILE, cy: d.y / TILE, rr: d.r / TILE }));
+    const nDec = decs.length;
+    for (let y = 0; y < H; y++) {
+      const below = y > hor;
+      const p = below ? y - hor : hor - y;
+      if (p === 0) { for (let x = 0; x < W; x++) buf[y * W + x] = fog; continue; }
+      const rowDist = (below ? EYE : WALL_H - EYE) * proj / p;
+      if (rowDist > vis * 1.05) { for (let x = 0; x < W; x++) { buf[y * W + x] = fog; depth[y * W + x] = rowDist; } continue; }
+      const sx = rowDist * (lx1 - lx0) / W, sy = rowDist * (ly1 - ly0) / W;
+      let fx = px + rowDist * lx0, fy = py + rowDist * ly0;
+      for (let x = 0; x < W; x++, fx += sx, fy += sy) {
+        const tx = Math.floor(fx), ty = Math.floor(fy);
+        const o = y * W + x;
+        depth[o] = rowDist;
+        let tex: Tex = ceil, bright = false;
+        if (below) {
+          const tt = tx >= 0 && ty >= 0 && tx < gw && ty < gh ? tiles[ty * gw + tx] : WALL;
+          if (tt === WATER && wFrame) tex = wFrame;
+          else if (tt === LAVA && lFrame) { tex = lFrame; bright = true; }
+          else tex = floors[((tx * 7 + ty * 13) & 0x7fffffff) % floors.length];
+        }
+        const u = ((fx - tx) * tex.w) | 0, v = ((fy - ty) * tex.h) | 0;
+        const c = tex.px[v * tex.w + u];
+        let col = c;
+        if (below && nDec) col = this.decalAt(decs, fx, fy, col, t);
+        const k = bright ? 1 : shade(rowDist, tx, ty) * (below ? 1 : 0.55);
+        buf[o] = mix(col, k, fog);
+      }
+    }
+
+    // ── Murs (DDA par colonne) ; les grilles du cœur sont ajourées ──
+    const walls = this.walls, bars = this.bars!;
+    for (let x = 0; x < W; x++) {
+      const cx = 2 * x / W - 1;
+      const rx = dx + plx * cx, ry = dy + ply * cx;
+      let mapX = Math.floor(px), mapY = Math.floor(py);
+      const ddx = rx === 0 ? 1e30 : Math.abs(1 / rx), ddy = ry === 0 ? 1e30 : Math.abs(1 / ry);
+      const stepX = rx < 0 ? -1 : 1, stepY = ry < 0 ? -1 : 1;
+      let sdx = rx < 0 ? (px - mapX) * ddx : (mapX + 1 - px) * ddx;
+      let sdy = ry < 0 ? (py - mapY) * ddy : (mapY + 1 - py) * ddy;
+      let side = 0, hit = 0, dist = 0, gateDone = false;
+      for (let n = 0; n < 64; n++) {
+        if (sdx < sdy) { sdx += ddx; mapX += stepX; side = 0; } else { sdy += ddy; mapY += stepY; side = 1; }
+        const tt = mapX < 0 || mapY < 0 || mapX >= gw || mapY >= gh ? WALL : tiles[mapY * gw + mapX];
+        dist = side === 0 ? sdx - ddx : sdy - ddy;
+        if (dist > vis * 1.05) break;
+        if (tt === GATE && !gateDone) {
+          // grille : barreaux dessinés, le rayon continue derrière
+          gateDone = true;
+          this.drawColumn(x, dist, side, rx, ry, px, py, bars, true, hor, shade(dist, mapX, mapY), fog);
+          continue;
+        }
+        if (tt === WALL) { hit = 1; break; }
+      }
+      this.colDepth[x] = hit ? dist : 1e9;
+      if (!hit) continue;
+      const isDoor = mapY * gw + mapX === this.exitTile && this.doors.length > 0;
+      const tex = isDoor ? this.doors[(f.exitAlarm ? 5 : 0) + Math.max(0, Math.min(4, f.exitPlanks ?? 4))] : walls[((mapX * 3 + mapY * 5) & 0x7fffffff) % walls.length];
+      // la tuile éclairée est celle devant le mur, côté caméra
+      const lx = side === 0 ? mapX - stepX : mapX, ly = side === 1 ? mapY - stepY : mapY;
+      const k = isDoor ? Math.max(0.85, shade(dist, lx, ly)) : shade(dist, lx, ly) * (side === 1 ? 0.78 : 1);
+      this.drawColumn(x, dist, side, rx, ry, px, py, tex, false, hor, k, fog);
+    }
+
+    // ── Sprites, du plus lointain au plus proche ──
+    const inv = 1 / (plx * dy - dx * ply);
+    const list: { s: Sprite3D; d: number; lat: number }[] = [];
+    for (const s of sprites) {
+      const ox = s.x / TILE - px, oy = s.y / TILE - py;
+      const lat = inv * (dy * ox - dx * oy);
+      const d = inv * (-ply * ox + plx * oy);
+      s.out = s.out ?? { sx: 0, sy: 0, scale: 0, visible: false, depth: 0 };
+      s.out.visible = false;
+      if (d < 0.15 || d > vis * 1.05) continue;
+      list.push({ s, d, lat });
+    }
+    list.sort((a, b) => b.d - a.d);
+    for (const { s, d, lat } of list) {
+      const tex = s.tex;
+      // rien ne dépasse du plafond (les boss sont grands, mais on doit voir leur tête)
+      const size = Math.min(WALL_H * 0.92 - (s.z ?? 0), s.size ?? tex.h * SPRITE_K);
+      const wdt = size * tex.w / tex.h * (s.wk ?? 1);
+      const scx = W / 2 * (1 + lat / d / PLANE);
+      const hPx = size * proj / d, wPx = wdt * proj / d;
+      const footY = hor + (EYE - (s.z ?? 0)) * proj / d;
+      const top = footY - hPx, left = scx - wPx / 2;
+      const o = s.out!;
+      o.sx = scx; o.sy = top; o.scale = proj / d; o.depth = d;
+      const x0 = Math.max(0, Math.ceil(left)), x1 = Math.min(W - 1, Math.floor(left + wPx));
+      const y0 = Math.max(0, Math.ceil(top)), y1 = Math.min(H - 1, Math.floor(footY));
+      if (x0 > x1 || y0 > y1) continue;
+      const tx = Math.floor(s.x / TILE), ty = Math.floor(s.y / TILE);
+      const k = s.bright ? 1.1 : shade(d, tx, ty);
+      const a = s.alpha ?? 1, fl = s.flash ?? 0;
+      const tr = s.tint !== undefined ? ((s.tint >> 16) & 255) / 255 : 1;
+      const tg = s.tint !== undefined ? ((s.tint >> 8) & 255) / 255 : 1;
+      const tb = s.tint !== undefined ? (s.tint & 255) / 255 : 1;
+      for (let x = x0; x <= x1; x++) {
+        let u = Math.floor((x - left) / wPx * tex.w);
+        if (u < 0 || u >= tex.w) continue;
+        if (s.flip) u = tex.w - 1 - u;
+        let any = false;
+        for (let y = y0; y <= y1; y++) {
+          const o2 = y * W + x;
+          if (depth[o2] < d) continue;
+          const v = Math.floor((y - top) / hPx * tex.h);
+          if (v < 0 || v >= tex.h) continue;
+          const c = tex.px[v * tex.w + u];
+          const ca = c >>> 24;
+          if (ca < 128) continue;
+          let r = (c & 255) * tr, gg = ((c >> 8) & 255) * tg, b = ((c >> 16) & 255) * tb;
+          if (s.fill !== undefined) { r = (s.fill >> 16) & 255; gg = (s.fill >> 8) & 255; b = s.fill & 255; }
+          if (fl > 0) { r += (255 - r) * fl; gg += (255 - gg) * fl; b += (255 - b) * fl; }
+          const col = mix(rgb(r, gg, b), fl > 0 ? Math.max(k, fl) : k, fog);
+          buf[o2] = a >= 1 ? col : blend(buf[o2], col, a);
+          if (a >= 0.5) depth[o2] = d;
+          any = true;
+        }
+        if (any) o.visible = true;
+      }
+      if (s.aura !== undefined && o.visible) this.auraOutline(x0, x1, y0, y1, d, s.aura, f.t);
+    }
+
+    this.ctx.putImageData(this.img, 0, 0);
+  }
+
+  /** Liseré qui pulse autour d'un sprite déjà dessiné (pixels de profondeur = d). */
+  private auraOutline(x0: number, x1: number, y0: number, y1: number, d: number, color: number, t: number) {
+    const { W, buf, depth } = this;
+    const k = 0.6 + 0.4 * Math.sin(t * 8);
+    const col = rgb(((color >> 16) & 255) * k + 60 * (1 - k), ((color >> 8) & 255) * k, (color & 255) * k + 40);
+    const on = (x: number, y: number) => depth[y * W + x] === d;
+    for (let y = Math.max(1, y0 - 1); y <= Math.min(this.H - 2, y1 + 1); y++)
+      for (let x = Math.max(1, x0 - 1); x <= Math.min(W - 2, x1 + 1); x++) {
+        if (on(x, y)) continue;
+        if (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) { buf[y * W + x] = col; }
+      }
+  }
+
+  /** Couleur du sol sous une marque (piège, toile, cercle d'attaque). */
+  private decalAt(decs: (Decal & { cx: number; cy: number; rr: number })[], fx: number, fy: number, col: number, t: number) {
+    for (const d of decs) {
+      const ox = fx - d.cx, oy = fy - d.cy;
+      if (ox > d.rr || ox < -d.rr || oy > d.rr || oy < -d.rr) continue;
+      if (d.tex) {
+        const u = ((ox / d.rr * 0.5 + 0.5) * d.tex.w) | 0, v = ((oy / d.rr * 0.5 + 0.5) * d.tex.h) | 0;
+        if (u < 0 || v < 0 || u >= d.tex.w || v >= d.tex.h) continue;
+        let c = d.tex.px[v * d.tex.w + u];
+        if ((c >>> 24) < 100) continue;
+        if (d.tint !== undefined && d.tint !== 0xffffff) c = mulTint(c, d.tint);
+        col = blend(col, c, d.a);
+        continue;
+      }
+      const r = Math.hypot(ox, oy);
+      if (r > d.rr) continue;
+      const cc = d.color ?? 0xff3030;
+      const c = rgb((cc >> 16) & 255, (cc >> 8) & 255, cc & 255);
+      if (d.ring) { if (d.rr - r < 0.14) col = blend(col, c, d.a); }
+      else col = blend(col, c, d.rr - r < 0.1 ? Math.min(1, d.a + 0.35) : d.a * (0.7 + 0.3 * Math.sin(t * 12)));
+    }
+    return col;
+  }
+
+  /** Une colonne de mur (ou de grille ajourée) à la distance donnée. */
+  private drawColumn(x: number, dist: number, side: number, rx: number, ry: number, px: number, py: number,
+    tex: Tex, cut: boolean, hor: number, k: number, fog: number) {
+    const { W, H, buf, depth, proj } = this;
+    let wallX = side === 0 ? py + dist * ry : px + dist * rx;
+    wallX -= Math.floor(wallX);
+    let u = Math.floor(wallX * tex.w);
+    if ((side === 0 && rx > 0) || (side === 1 && ry < 0)) u = tex.w - 1 - u;
+    const top = hor - (WALL_H - this.cam.eye) * proj / dist, bot = hor + this.cam.eye * proj / dist;
+    const span = bot - top;
+    const y0 = Math.max(0, Math.ceil(top)), y1 = Math.min(H - 1, Math.floor(bot));
+    // les murs sont des briques de TILE px de haut : on répète la texture sur WALL_H
+    const reps = WALL_H;
+    for (let y = y0; y <= y1; y++) {
+      const o = y * W + x;
+      if (depth[o] < dist) continue;
+      const v = Math.floor(((y - top) / span * reps % 1) * tex.h);
+      const c = tex.px[v * tex.w + u];
+      if (cut && (c >>> 24) < 128) continue;
+      buf[o] = mix(c, k, fog);
+      depth[o] = dist;
+    }
+  }
+}
+
+// ── Petites aides couleur (ABGR) ──
+function rgb(r: number, g: number, b: number) {
+  return (255 << 24) | ((b > 255 ? 255 : b) << 16) | ((g > 255 ? 255 : g) << 8) | (r > 255 ? 255 : r);
+}
+/** Assombrit une couleur vers le brouillard selon k (0 = brouillard, 1 = couleur, >1 = éclairci). */
+function mix(c: number, k: number, fog: number) {
+  const r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
+  const fr = fog & 255, fg = (fog >> 8) & 255, fb = (fog >> 16) & 255;
+  if (k >= 1) {
+    const e = k - 1;
+    return rgb(r + (255 - r) * e * 0.3 + r * e * 0.5, g + (255 - g) * e * 0.2 + g * e * 0.4, b + b * e * 0.2);
+  }
+  return rgb(fr + (r - fr) * k, fg + (g - fg) * k, fb + (b - fb) * k);
+}
+function mulTint(c: number, tint: number) {
+  return rgb(((c & 255) * ((tint >> 16) & 255)) >> 8, (((c >> 8) & 255) * ((tint >> 8) & 255)) >> 8, (((c >> 16) & 255) * (tint & 255)) >> 8);
+}
+function blend(dst: number, src: number, a: number) {
+  const r = (dst & 255) * (1 - a) + (src & 255) * a;
+  const g = ((dst >> 8) & 255) * (1 - a) + ((src >> 8) & 255) * a;
+  const b = ((dst >> 16) & 255) * (1 - a) + ((src >> 16) & 255) * a;
+  return rgb(r | 0, g | 0, b | 0);
+}
+
+/** Barreaux de fer des grilles du cœur (transparents entre les barreaux). */
+function makeBars(): Tex {
+  const w = 32, h = 32, px = new Uint32Array(w * h);
+  const iron = rgb(70, 66, 74), hi = rgb(120, 114, 126), dark = rgb(34, 30, 38);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const bx = x % 8;
+    let c = 0;
+    if (bx === 3 || bx === 4) c = bx === 3 ? hi : iron;
+    else if (bx === 5) c = dark;
+    if (y === 4 || y === 5 || y === 26 || y === 27) c = y % 2 ? iron : hi;
+    px[y * w + x] = c;
+  }
+  return { w, h, px };
+}
+
+/** Porte du donjon : embrasure où entre le jour, planches de la barricade (0-4), lueur rouge en cas d'alerte. */
+function makeDoor(planks: number, alarm: boolean): Tex {
+  const w = 32, h = 32, px = new Uint32Array(w * h);
+  const stone = rgb(90, 80, 74), stoneD = rgb(52, 44, 40);
+  const day = alarm ? rgb(255, 150, 110) : rgb(255, 244, 208), dayHi = alarm ? rgb(255, 200, 170) : rgb(255, 252, 236);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const inArch = x >= 6 && x <= 25 && (y >= 8 || Math.hypot(x - 15.5, y - 8) < 10);
+    const edge = !inArch && x >= 4 && x <= 27 && (y >= 6 || Math.hypot(x - 15.5, y - 8) < 12);
+    px[y * w + x] = inArch ? (x > 10 && x < 15 ? dayHi : day) : edge ? stoneD : ((x + y * 3) % 7 === 0 ? stoneD : stone);
+  }
+  for (let i = 0; i < planks; i++) {
+    const y0 = 9 + i * 6;
+    for (let y = y0; y < y0 + 4; y++) for (let x = 3; x < 29; x++)
+      px[y * w + x] = y === y0 + 3 ? rgb(90, 58, 30) : (i % 2 ? rgb(138, 90, 48) : rgb(154, 104, 56));
+    px[(y0 + 1) * w + 6] = px[(y0 + 1) * w + 25] = rgb(192, 192, 200);
+  }
+  return { w, h, px };
+}

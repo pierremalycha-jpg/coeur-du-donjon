@@ -210,9 +210,17 @@ export function installMinimap(scene: GameScene) {
       const col = p.role === "ally" ? "#80f0a0" : hex(HERO_COLORS[p.color % 4]);
       if (role === "dm" && p.alive) { ctx.beginPath(); ctx.arc(P(x), P(y), (10 + 6 * blink) * K, 0, Math.PI * 2); ctx.strokeStyle = col; ctx.globalAlpha = 0.5 * (1 - blink) + 0.2; ctx.lineWidth = 2 * K; ctx.stroke(); ctx.globalAlpha = 1; }
       const me = id === scene.me;
+      // vue à la première personne : cône du regard
+      if (me && scene.fps.active && p.alive) {
+        const a = scene.fps.yaw, R = 6 * TILE;
+        ctx.beginPath(); ctx.moveTo(P(x), P(y));
+        ctx.arc(P(x), P(y), P(R), a - 0.67, a + 0.67); ctx.closePath();
+        ctx.fillStyle = "rgba(255, 240, 200, .22)"; ctx.fill();
+      }
       dot(x, y, me ? 7 : 6, p.alive ? col : "#555", me ? "#fff" : "#000");
     });
     // champ de la caméra
+    if (scene.fps.active) return;
     const wv = scene.cameras.main.worldView;
     ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,.75)";
     ctx.strokeRect(P(wv.x), P(wv.y), P(wv.width), P(wv.height));
