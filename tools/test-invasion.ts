@@ -64,7 +64,8 @@ async function settle(s: any, maxS = 40) {
   check(`meute terminée : ${fx.escape ?? 0} évadés, jauge ${s.invasion}/${s.invasionMax}, barricade ${Math.round(s.barricade * 100)} %`, s.invasion === (fx.escape ?? 0));
   dm.send("test", { gates: true, cdWave: 0, mana: 500 }); await sleep(200);
   dm.send("dm", { a: "wave", x: far.x, y: far.y }); await sleep(300);
-  check(`plus d'invasion une fois la chambre du cœur ouverte (« ${errs.at(-1)} »)`, /plus d'invasion/.test(errs.at(-1) ?? ""));
+  const grunts = [...s.monsters.values()].filter((m: any) => m.kind === "grunt").length;
+  check(`chambre du cœur ouverte : la meute devient une horde de squelettes (${grunts})`, grunts >= 1 && scouts(s) === 0);
   // fin par invasion : la jauge est presque pleine et les héros sont loin
   dm.send("test", { invasion: s.invasionMax - 1, tp: { x: s.heart.x, y: s.heart.y + 60 }, wave: { x: spot(14).x, y: spot(14).y, n: 2 } });
   for (let t = 0; t < 120 && s.phase === "run"; t++) await sleep(250);

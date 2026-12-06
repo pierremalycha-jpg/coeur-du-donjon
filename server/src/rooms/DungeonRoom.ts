@@ -8,7 +8,7 @@ import {
   ARROW, CLASSES, GAME, HERO, HERO_PROJ, ITEMS, MAP_H, MAP_W, MONSTERS, MST, PATCH_RATE_MS, SERVER_TICK_MS, SKILLS, TILE, TRAPS, TST,
   PERKS, atkCdFor, auraRadius, classOf, heroDamage, heroMaxHp, holyRadius, manaRegenAt, meleeReach, novaRadius,
   perkCount, skillCdFor, splashRadius, whirlRadius, xpForLevel, SPELLS, spawnMinDistNow, NECRO, FLAMES, BOSS, BATK, LICH, SPIDER, ROOMS, DM_MONSTERS, isBoss,
-  HAND, MIMIC, TERRAIN, INVASION, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, lairCap, isLairKind, packSize, invasionMax, isBiome, DM_PROG, dmXpForLevel, TALENTS, TALENT_IDS, DM_T, ELITE, POSSESS, dmRankOf, dmStartValid, renownFor,
+  HAND, MIMIC, TERRAIN, INVASION, ASSAULT, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, lairCap, isLairKind, packSize, invasionMax, isBiome, DM_PROG, dmXpForLevel, TALENTS, TALENT_IDS, DM_T, ELITE, POSSESS, dmRankOf, dmStartValid, renownFor,
   DEFAULT_MINUTES, isDuration, paceOf, hourglassCut, invasionCd, invasionFirst, heartPace,
   ALLY, TOME, TOME_IDS, TOMES, WEAPON, RELIC, LOOT, COMMON_ITEMS, WEAPON_ITEMS, RELIC_ITEMS, BOSS_ORDERS, BOSS_ORDER_RANGE, effMult,
   type ItemKind, type MonsterKind, type Role, type TomeKind,
@@ -90,7 +90,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   exitFlow = new Int32Array(MAP_W * MAP_H);
   lairFlow = new Int32Array(MAP_W * MAP_H);   // distances vers le repaire le plus proche (retour des rejetons)
   lairFlowT = 0;
-  burrows: { x: number; y: number; t: number }[] = [];
+  burrows: { x: number; y: number; t: number; rush?: boolean }[] = [];
   escaped = 0;
 
   onCreate(options?: any) {
@@ -513,6 +513,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (m.a === "order") return this.bossOrder(m.k, m.x, m.y, err);
     if (m.a === "slap") return this.slap(m.id, err);
     if (m.a === "wave" && s.phase !== "run") return err("Les pillards attendent l'ouverture des portes.");
+    const assault = this.gatesOpen && s.phase === "run";
     // Mimique : on vise un coffre, et c'est sa position qui compte pour toutes les vérifications
     if (m.a === "mimic") {
       const pk = typeof m.id === "string" ? s.pickups.get(m.id) : undefined;
@@ -529,7 +530,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (!isPrep) {
       let tooClose = false;
       s.players.forEach((h) => {
-        const minDist = m.a === "trap" || m.a === "move" || m.a === "mimic" ? GAME.trapMinDist : spawnMinDistNow(s.dark, h.relics.includes("lantern")) * DM_T.spawnDist(s.dmTalents);
+        const minDist = m.a === "trap" || m.a === "move" || m.a === "mimic" ? GAME.trapMinDist
+          : assault && (m.a === "lair" || m.a === "wave") ? ASSAULT.placeDist
+          : spawnMinDistNow(s.dark, h.relics.includes("lantern")) * DM_T.spawnDist(s.dmTalents);
         if ((h.role === "hero" || h.role === "ally") && h.alive && Math.hypot(h.x - m.x, h.y - m.y) < minDist) tooClose = true;
       });
       if (tooClose) return err("Trop près des héros : ils te verraient !");
@@ -577,8 +580,19 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.handFx(x, y, "place");
     } else if (m.a === "wave") {
       // Invasion : une meute de pillards sort d'un terrier et court vers la porte du donjon
-      if (this.gatesOpen) return err("La chambre du cœur est ouverte : plus d'invasion.");
       if (s.cdWave > 0) return err(`Prochaine meute dans ${Math.ceil(s.cdWave)} s.`);
+      if (assault) {
+        // Assaut final : plus d'invasion, la meute devient une horde qui charge les héros
+        const n = packSize(this.countRole("hero"));
+        if (s.monsters.size + n > GAME.maxMonsters) return err("Trop de monstres en jeu.");
+        if (!this.pay(this.dmCost(INVASION.costPer * n), false)) return err("Pas assez de mana.");
+        s.cdWave = invasionCd(s.runTime);
+        const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE;
+        for (let i = 0; i < n; i++) this.burrows.push({ x, y, t: i * INVASION.stagger, rush: true });
+        this.broadcast("fx", { t: "wave", x, y, n, r: 1 });
+        this.handFx(x, y, "cast");
+        return;
+      }
       const d = this.exitFlow[ty * this.grid.w + tx];
       if (d < 0) return err("Aucun chemin d'ici vers la sortie.");
       if (d < INVASION.minPath) return err("Trop près de la sortie : lâche-les plus loin.");
@@ -675,7 +689,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       sc.brood = (sc.brood ?? 0) - dt;
       if (sc.brood > 0) return;
       const def = LAIR_KINDS[m.sub];
-      sc.brood = def.every * LAIR.every[tier];
+      sc.brood = def.every * LAIR.every[tier] * (this.gatesOpen ? ASSAULT.every : 1);
       let alive = kids.get(id) ?? 0;
       const cap = lairCap(m.sub, tier);
       let made = 0;
@@ -1680,7 +1694,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const heroes: [string, Player][] = [];
     s.players.forEach((p, id) => { if ((p.role === "hero" || p.role === "ally") && p.alive) heroes.push([id, p]); });
     const list = [...s.monsters.entries()];
-    const huntR = LAIR.hunt[lairTier(s.dmLevel)];
+    const huntR = this.gatesOpen ? 999 : LAIR.hunt[lairTier(s.dmLevel)];   // assaut final : toute la horde converge
     const entr = this.dungeon?.rooms[this.dungeon.entrance];
     const refuge = new Set<Player>();
     if (entr) for (const [, h] of heroes) if (tileInRect(Math.floor(h.x / TILE), Math.floor(h.y / TILE), entr)) refuge.add(h);
@@ -2516,9 +2530,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.burrows = this.burrows.filter((b) => b.t > 0);
       for (const b of out) {
         if (s.monsters.size >= GAME.maxMonsters) continue;
+        const kind = b.rush ? ASSAULT.rushKind : "scout";
         let x = b.x + (Math.random() - 0.5) * 14, y = b.y + (Math.random() - 0.5) * 14;
-        if (this.grid!.circleHitsWall(x, y, MONSTERS.scout.radius)) { x = b.x; y = b.y; }
-        const id = this.spawnMonster("scout", x, y, true);
+        if (this.grid!.circleHitsWall(x, y, MONSTERS[kind].radius)) { x = b.x; y = b.y; }
+        const id = this.spawnMonster(kind, x, y, true);
+        if (b.rush) { const rs = this.ms.get(id); if (rs) rs.lair = "horde"; }   // XP et butin réduits comme les rejetons
         this.stats.dm.born++;
         const sc = this.ms.get(id), mo = s.monsters.get(id);
         if (sc) sc.stun = 0;

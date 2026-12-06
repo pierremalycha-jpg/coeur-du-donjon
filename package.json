@@ -21,6 +21,7 @@
     "test:solo": "tsx tools/test-solo.ts",
     "test:invasion": "tsx tools/test-invasion.ts",
     "test:repaires": "tsx tools/test-repaires.ts",
+    "test:assaut": "tsx tools/test-assaut.ts",
     "test:stats": "tsx tools/test-stats.ts"
   },
   "devDependencies": {

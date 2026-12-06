@@ -557,6 +557,14 @@ export const LAIR = {
   kidPotion: 0.05,                   // … et lâche rarement une potion
 };
 export const LAIR_ROMAN = ["I", "II", "III", "IV"];
+// ── Assaut final : les grilles du cœur sont levées ──────────────
+// Retour de Pierre (06/12) : une fois les héros au cœur, le Maître n'avait plus rien à faire
+// (invasion coupée, rejetons qui restent chez eux, impossible de poser quoi que ce soit près des héros).
+export const ASSAULT = {
+  every: 0.8,           // × intervalle de production des repaires
+  placeDist: 4.5 * TILE, // distance minimale aux héros pour poser un repaire ou lâcher une horde (7,5 tuiles sinon)
+  rushKind: "grunt" as const, // V : la meute devient une horde de squelettes qui charge les héros
+};
 /** Rang des repaires (0–3) selon le niveau du Maître. */
 export const lairTier = (dmLevel: number) => { let t = 0; LAIR.tierAt.forEach((l, i) => { if (dmLevel >= l) t = i; }); return t; };
 export const isLairKind = (k: unknown): k is keyof typeof LAIR_KINDS => typeof k === "string" && Object.hasOwn(LAIR_KINDS, k);
