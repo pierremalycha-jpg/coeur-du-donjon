@@ -6,6 +6,7 @@
   <title>Cœur du Donjon</title>
   <link rel="stylesheet" href="/src/style.css" />
   <link rel="stylesheet" href="/src/ui-skin.css" />
+  <link rel="stylesheet" href="/src/menus.css" />
 </head>
 <body data-screen="boot" data-phase="lobby" data-role="none">
   <div id="game"></div>
@@ -31,78 +32,77 @@
 
   <!-- ── Menu principal ─────────────────────────────── -->
   <section id="menu" class="panel-screen">
-    <div class="card">
-      <img class="logo" src="/ui/ic-heart.png" alt="" />
-      <h1>Cœur <span>du</span> Donjon</h1>
-      <p class="tagline">Les héros foncent vers le cœur. Le Maître du Donjon leur barre la route.</p>
-      <label>Ton nom
-        <input id="name" maxlength="16" placeholder="Aventurier" autocomplete="off" />
-      </label>
-      <div class="menu-list main">
-        <button id="btn-create" class="primary">Héberger une partie</button>
-        <button id="btn-show-join">Rejoindre une partie</button>
-        <button id="btn-menu-settings">Réglages</button>
-        <button id="btn-quit" class="desktop-only">Quitter</button>
+    <div class="menu-main">
+      <div class="brand">
+        <img class="logo" src="/ui/ic-heart.png" alt="" />
+        <h1>Cœur <span>du</span> Donjon</h1>
       </div>
-      <div class="menu-list joinbox">
-        <label>Lien d'invitation ou code
-          <input id="code" placeholder="Colle ici le lien envoyé par l'hôte" autocomplete="off" />
-        </label>
-        <div class="row">
-          <button id="btn-join-back">Retour</button>
-          <button id="btn-join" class="primary">Rejoindre</button>
-        </div>
+      <nav class="menu-nav main" aria-label="Menu principal">
+        <button id="btn-create" class="mbtn">Héberger une partie</button>
+        <button id="btn-show-join" class="mbtn">Rejoindre une partie</button>
+        <button id="btn-menu-howto" class="mbtn">Comment jouer</button>
+        <button id="btn-menu-settings" class="mbtn">Options</button>
+        <button id="btn-quit" class="mbtn desktop-only">Quitter</button>
+      </nav>
+      <div class="menu-nav joinbox">
+        <h2>Rejoindre une partie</h2>
+        <input id="code" placeholder="Lien d'invitation ou code" autocomplete="off" aria-label="Lien d'invitation ou code" />
+        <button id="btn-join" class="primary">Rejoindre</button>
+        <button id="btn-join-back" class="mbtn back">Retour</button>
       </div>
       <p id="menu-msg" class="msg"></p>
-      <p class="credit">Un jeu <b>La Brochette production</b></p>
+    </div>
+    <div class="menu-foot">
+      <label class="who"><span>Joueur</span><input id="name" maxlength="16" autocomplete="off" aria-label="Ton nom" /></label>
+      <p class="credit">La Brochette production</p>
     </div>
   </section>
 
   <!-- ── Salon ──────────────────────────────────────── -->
   <section id="lobby" class="panel-screen">
-    <div class="card wide">
-      <h2>Salon</h2>
-      <div class="room-code">Code : <b id="room-code"></b> <button id="btn-copy" class="small">Copier le lien d'invitation</button></div>
+    <div class="card wide lobby">
+      <header class="lobby-head">
+        <h2>Salon</h2>
+        <div class="room-code">Code <b id="room-code"></b> <button id="btn-copy" class="small">Copier l'invitation</button></div>
+      </header>
       <div id="invite"></div>
       <div class="teams">
-        <div class="team">
-          <h3>Héros <small>(1 à 4)</small></h3>
+        <div class="team heroes">
+          <h3>Héros <small>1 à 4</small></h3>
           <ul id="list-heroes"></ul>
           <button id="btn-hero">Jouer un héros</button>
         </div>
         <div class="team dm">
-          <h3>Maître du Donjon <small>(1)</small></h3>
+          <h3>Maître du Donjon</h3>
           <ul id="list-dm"></ul>
           <button id="btn-dm">Devenir le Maître</button>
-          <h3 class="boss-h">Boss du cœur <small>(choisi par le Maître)</small></h3>
-          <div id="boss-pick" class="boss-pick"></div>
-          <p id="boss-desc" class="boss-desc"></p>
-          <h3 class="boss-h">Lieu <small>(choisi par le Maître)</small></h3>
-          <div id="biome-pick" class="biome-pick"></div>
-          <p id="biome-desc" class="boss-desc"></p>
-          <div id="dm-meta">
-            <h3 class="boss-h">Renommée</h3>
-            <div id="meta-title"></div>
-            <div class="bar xp"><div id="meta-fill"></div></div>
-            <p id="meta-txt" class="boss-desc"></p>
-            <div id="meta-start"></div>
-            <p id="meta-help" class="boss-desc"></p>
-          </div>
-        </div>
-        <div class="team classes">
-          <h3>Ta classe <small>(si tu joues un héros)</small></h3>
-          <div id="class-pick"></div>
-          <p id="class-desc"></p>
         </div>
       </div>
       <ul id="list-none" class="undecided"></ul>
-      <button id="btn-start" class="primary">Lancer la partie</button>
-      <div class="help">
-        <div><b>Héros</b> — ZQSD / WASD : se déplacer · Clic gauche (maintenu) : attaquer · Clic droit ou E : compétence · F : sort de grimoire · Espace / Maj : esquive (invulnérable)</div>
-        <div><b>Maître</b> — 1-4 : monstres · 5-7 : pièges · 8, 9, 0 : sorts · R, T, Y : ordres au boss réveillé · Clic gauche : poser · Clic droit : annuler · Main vide : clic sur un piège pour le déplacer, sur un monstre pour le gifler · E : incarner le boss · ZQSD / flèches / clic molette : caméra · Molette : zoom</div>
-        <div>But : détruire le cœur du donjon avant la fin du temps. Le Maître ne peut rien faire apparaître dans le champ de vision des héros.</div>
-        <div>Salles spéciales : <b>fontaine</b> (soigne, se vide), <b>autel maudit</b> (pacte : +25 % dégâts mais maudit), <b>trésor</b> (3 coffres dorés : armes rares et reliques), <b>bibliothèque</b> (grimoire : sort à 3 charges), <b>forge</b> (arme +1), <b>prison</b> (libère un chevalier allié).</div>
+      <div class="role-panel for-hero">
+        <h3>Ta classe</h3>
+        <div id="class-pick"></div>
+        <p id="class-desc"></p>
+        <p id="dm-choice" class="dm-choice"></p>
       </div>
+      <div class="role-panel for-dm">
+        <div class="pick-row"><h3>Boss</h3><div id="boss-pick" class="boss-pick"></div></div>
+        <div class="pick-row"><h3>Lieu</h3><div id="biome-pick" class="biome-pick"></div></div>
+        <p id="boss-desc" class="boss-desc"></p>
+        <p id="biome-desc" class="boss-desc"></p>
+        <details id="dm-meta">
+          <summary><span>Renommée</span> <span id="meta-title"></span></summary>
+          <div class="bar xp"><div id="meta-fill"></div></div>
+          <p id="meta-txt" class="boss-desc"></p>
+          <div id="meta-start"></div>
+          <p id="meta-help" class="boss-desc"></p>
+        </details>
+      </div>
+      <p class="role-panel for-none pick-side">Choisis ton camp : héros ou Maître du Donjon.</p>
+      <footer class="lobby-foot">
+        <button id="btn-lobby-howto">Comment jouer</button>
+        <button id="btn-start" class="primary">Lancer la partie</button>
+      </footer>
     </div>
   </section>
 
@@ -112,6 +112,7 @@
       <div id="timer">0:00</div>
       <div class="bar heart"><div id="heart-fill"></div><span id="heart-txt">Cœur</span></div>
       <div class="bar boss" id="boss-bar"><div id="boss-fill"></div><span id="boss-txt">Boss</span></div>
+      <div id="objective"></div>
     </div>
     <ul id="team"></ul>
     <div id="banner"></div>
@@ -125,15 +126,15 @@
       <div id="hh-gear"></div>
       <div id="hh-perks"></div>
       <div class="hero-cds">
-        <span class="cd skill"><b id="hh-skill-name"></b> <small>[clic droit / E]</small><i><u id="hh-skill"></u></i></span>
-        <span class="cd dash">Esquive <small>[Espace]</small><i><u id="hh-dash"></u></i></span>
+        <span class="cd skill"><kbd>E</kbd><b id="hh-skill-name"></b><i><u id="hh-skill"></u></i></span>
+        <span class="cd dash"><kbd>Espace</kbd><b>Esquive</b><i><u id="hh-dash"></u></i></span>
       </div>
     </div>
 
     <div id="perk-pick">
       <h3>Amélioration ! <small id="perk-left"></small></h3>
       <div id="perk-cards"></div>
-      <p class="perk-help" id="perk-help">Clique ou appuie sur 1, 2, 3</p>
+      <p class="perk-help" id="perk-help"></p>
     </div>
 
     <div id="dm-hud">
@@ -169,25 +170,86 @@
   <div id="vignette"></div>
   <div id="vig-possess"></div>
   <div id="cine"><i></i><i></i></div>
-  <button id="btn-mute" class="small"></button>
-  <button id="btn-settings" class="small">Réglages</button>
-  <div id="settings">
+  <button id="btn-pause" class="small icon" title="Menu (Échap)" aria-label="Menu"><i></i><i></i><i></i></button>
+
+  <!-- ── Menu de pause (Échap en jeu) ─────────────────── -->
+  <div id="pause" class="overlay">
     <div class="card">
-      <h2>Réglages</h2>
+      <h2>Pause</h2>
+      <p class="sub">La partie continue pendant ce temps.</p>
+      <nav class="menu-nav">
+        <button id="pause-resume" class="mbtn">Reprendre</button>
+        <button id="pause-howto" class="mbtn">Comment jouer</button>
+        <button id="pause-settings" class="mbtn">Options</button>
+        <button id="pause-leave" class="mbtn danger">Quitter la partie</button>
+      </nav>
+    </div>
+  </div>
+
+  <!-- ── Options ─────────────────────────────────────── -->
+  <div id="settings" class="overlay deep">
+    <div class="card">
+      <header class="deep-head"><h2>Options</h2><button id="set-close" class="small back">Retour</button></header>
+      <h3 class="set-h">Son</h3>
+      <label class="set check"><input type="checkbox" id="set-mute" /> Couper le son <kbd>M</kbd></label>
       <label class="set"><span>Volume général <output id="set-volume-v"></output></span><input type="range" id="set-volume" min="0" max="100" step="5" /></label>
       <label class="set"><span>Musique <output id="set-music-v"></output></span><input type="range" id="set-music" min="0" max="100" step="5" /></label>
       <label class="set"><span>Effets sonores <output id="set-sfx-v"></output></span><input type="range" id="set-sfx" min="0" max="100" step="5" /></label>
+      <h3 class="set-h">Image</h3>
       <label class="set"><span>Secousses de l'écran <output id="set-shake-v"></output></span><input type="range" id="set-shake" min="0" max="150" step="10" /></label>
       <label class="set check"><input type="checkbox" id="set-flash" /> Éclairs plein écran</label>
-      <label class="set check"><input type="checkbox" id="set-hand" /> Gantelet du Maître à la place du curseur</label>
-      <label class="set check"><input type="checkbox" id="set-glow" /> Lueurs (flammes, lave, cristaux et sorts rayonnent)</label>
-      <label class="set check"><input type="checkbox" id="set-toon" /> Rendu cel shading (aplats de lumière, contours encrés)</label>
-      <label class="set check"><input type="checkbox" id="set-fxauto" /> Alléger ces effets tout seul si le jeu rame</label>
-      <p class="set-note">Réglages gardés dans ce navigateur. M coupe ou remet le son.</p>
-      <div class="row">
-        <button id="set-reset">Valeurs par défaut</button>
-        <button id="set-close" class="primary">Fermer</button>
+      <label class="set check"><input type="checkbox" id="set-glow" /> Lueurs des flammes et des sorts</label>
+      <label class="set check"><input type="checkbox" id="set-toon" /> Style BD (contours encrés)</label>
+      <label class="set check"><input type="checkbox" id="set-fxauto" /> Alléger les effets si le jeu rame</label>
+      <label class="set check"><input type="checkbox" id="set-hand" /> Gantelet du Maître comme curseur</label>
+      <div class="row"><button id="set-reset" class="small">Valeurs par défaut</button></div>
+    </div>
+  </div>
+
+  <!-- ── Comment jouer ───────────────────────────────── -->
+  <div id="howto" class="overlay deep">
+    <div class="card">
+      <header class="deep-head"><h2>Comment jouer</h2><button id="howto-close" class="small back">Retour</button></header>
+      <div class="tabs" role="tablist">
+        <button id="tab-hero" class="tab on" role="tab">Héros</button>
+        <button id="tab-dm" class="tab" role="tab">Maître du Donjon</button>
       </div>
+      <div class="howto-page" id="howto-hero">
+        <p class="goal">Détruisez le <b>Cœur du donjon</b> avant la fin du temps.</p>
+        <ol class="steps">
+          <li><b>Explorez</b> le dédale et battez les monstres pour monter de niveau.</li>
+          <li>Actionnez les <b>3 leviers</b> (lueurs dorées) : ils ouvrent la chambre du cœur.</li>
+          <li><b>Brisez le cœur</b>. S'il se réveille, abattez d'abord son boss.</li>
+        </ol>
+        <dl class="keys">
+          <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Se déplacer</dd>
+          <dt><kbd>Clic gauche</kbd></dt><dd>Attaquer (maintenir)</dd>
+          <dt><kbd>Clic droit</kbd> <kbd>E</kbd></dt><dd>Compétence</dd>
+          <dt><kbd>Espace</kbd></dt><dd>Esquive (invulnérable)</dd>
+          <dt><kbd>F</kbd></dt><dd>Sort de grimoire</dd>
+          <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>Choisir une amélioration</dd>
+          <dt><kbd>Tab</kbd></dt><dd>Grande carte</dd>
+        </dl>
+      </div>
+      <div class="howto-page" id="howto-dm" hidden>
+        <p class="goal">Protège le <b>Cœur</b> jusqu'à la fin du temps.</p>
+        <ol class="steps">
+          <li><b>Préparation</b> : pose monstres et pièges avec ton or, puis ouvre le donjon.</li>
+          <li><b>En partie</b>, dépense ta mana : monstres hors de vue des héros, et sorts.</li>
+          <li>Quand ton <b>boss</b> se réveille, donne-lui des ordres ou incarne-le.</li>
+        </ol>
+        <dl class="keys">
+          <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Monstres</dd>
+          <dt><kbd>5</kbd>–<kbd>7</kbd> <kbd>C</kbd></dt><dd>Pièges · C : mimique</dd>
+          <dt><kbd>8</kbd><kbd>9</kbd><kbd>0</kbd></dt><dd>Sorts</dd>
+          <dt><kbd>Clic gauche</kbd></dt><dd>Poser · main vide : déplacer un piège, gifler un monstre</dd>
+          <dt><kbd>Clic droit</kbd></dt><dd>Annuler</dd>
+          <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> <kbd>Molette</kbd></dt><dd>Caméra et zoom</dd>
+          <dt><kbd>R</kbd><kbd>T</kbd><kbd>Y</kbd> <kbd>E</kbd></dt><dd>Ordres au boss · l'incarner</dd>
+          <dt><kbd>Tab</kbd></dt><dd>Grande carte (clic : y aller)</dd>
+        </dl>
+      </div>
+      <p class="howto-foot"><kbd>Échap</kbd> menu · <kbd>M</kbd> couper le son</p>
     </div>
   </div>
   <div id="toast"></div>

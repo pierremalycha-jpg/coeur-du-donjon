@@ -1,6 +1,7 @@
 // ─────────────────────────────────────────────────────────────
 //  Habillage « jeu vidéo » : écran de démarrage, intro du studio,
-//  menu principal (héberger / rejoindre / réglages / quitter),
+//  menu principal (héberger / rejoindre / quitter ; Options et
+//  Comment jouer sont dans nav.ts),
 //  liens d'invitation (réseau local et Internet dans l'appli
 //  Windows) et choix de la musique selon l'écran.
 // ─────────────────────────────────────────────────────────────
@@ -54,15 +55,13 @@ export function boot() {
 // ── Menu principal ───────────────────────────────────────────
 function showJoin(on: boolean) {
   $("menu").classList.toggle("join", on);
-  if (on) window.setTimeout(() => ($("name") as HTMLInputElement).value ? $("code").focus() : $("name").focus(), 50);
+  window.setTimeout(() => (on ? $("code") : $("btn-show-join")).focus(), 50);
 }
 $("btn-show-join").onclick = () => { play("open"); showJoin(true); };
 $("btn-join-back").onclick = () => { play("back"); showJoin(false); $("menu-msg").textContent = ""; };
-$("btn-menu-settings").onclick = () => $("btn-settings").click();
 $("btn-quit").onclick = () => desktop?.quit();
 window.addEventListener("keydown", (e) => {
   if (e.key === "F11" && desktop) { e.preventDefault(); desktop.toggleFullscreen(); }
-  if (e.key === "Escape" && body.dataset.screen === "menu" && $("menu").classList.contains("join")) showJoin(false);
 });
 
 /**

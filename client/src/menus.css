@@ -1,0 +1,217 @@
+/* ─────────────────────────────────────────────────────────────
+   Refonte des menus : menu principal plein écran, boutons animés,
+   descente « sous terre » vers Options et Comment jouer, menu de
+   pause, salon adapté au rôle, HUD sans aides de touches.
+   (chargé après style.css et ui-skin.css : il les surcharge)
+   ───────────────────────────────────────────────────────────── */
+
+kbd {
+  display: inline-block; min-width: 1.7em; padding: 1px 6px 2px; margin: 0 1px; text-align: center;
+  font: 600 12px/1.3 var(--font); color: #f3e6cf; white-space: nowrap;
+  background: linear-gradient(#3a3040, #251d2b); border: 1px solid #5a4a5e; border-bottom-width: 3px; border-radius: 4px;
+  box-shadow: 0 1px 0 #000;
+}
+
+/* ── Boutons de menu (texte, façon jeu vidéo) ───────────────── */
+button.mbtn {
+  position: relative; isolation: isolate; display: block; width: 100%;
+  border: none; border-image: none; background: none; border-radius: 0;
+  padding: 9px 56px; font: 400 25px/1.1 var(--font); letter-spacing: .05em; color: #c9bca9;
+  text-shadow: 0 2px 0 #000, 0 0 10px rgba(0, 0, 0, .8); cursor: pointer; outline: none;
+  transition: color .15s, letter-spacing .25s cubic-bezier(.2, .9, .3, 1.2), transform .12s, text-shadow .2s;
+}
+/* barre de sélection : bandeau rouge sombre filé d'or, qui s'ouvre depuis le centre */
+button.mbtn::before {
+  content: ""; position: absolute; inset: 3px 0; z-index: -1; transform: scaleX(0); opacity: 0;
+  background:
+    linear-gradient(90deg, transparent, rgba(232, 182, 90, .85) 25%, rgba(232, 182, 90, .85) 75%, transparent) top / 100% 1px no-repeat,
+    linear-gradient(90deg, transparent, rgba(232, 182, 90, .85) 25%, rgba(232, 182, 90, .85) 75%, transparent) bottom / 100% 1px no-repeat,
+    linear-gradient(90deg, transparent, rgba(150, 24, 30, .62) 22%, rgba(150, 24, 30, .62) 78%, transparent);
+  transition: transform .25s cubic-bezier(.2, .9, .3, 1.1), opacity .2s;
+}
+/* petits cœurs de part et d'autre du bouton choisi */
+button.mbtn::after {
+  content: ""; position: absolute; top: 50%; left: 14px; right: 14px; height: 18px; margin-top: -9px; z-index: -1;
+  background: url(/ui/ic-heart.png) left center / 18px 18px no-repeat, url(/ui/ic-heart.png) right center / 18px 18px no-repeat;
+  image-rendering: pixelated; opacity: 0; transform: scaleX(1.25);
+  transition: opacity .2s, transform .3s cubic-bezier(.2, .9, .3, 1.3);
+  filter: drop-shadow(0 0 6px rgba(255, 60, 80, .8));
+}
+button.mbtn:hover:not(:disabled), button.mbtn:focus {
+  color: #ffe3a0; letter-spacing: .11em; transform: none; filter: none;
+  text-shadow: 0 2px 0 #000, 0 0 14px rgba(255, 140, 60, .9), 0 0 2px rgba(255, 230, 170, .8);
+}
+button.mbtn:hover:not(:disabled)::before, button.mbtn:focus::before { transform: scaleX(1); opacity: 1; }
+button.mbtn:hover:not(:disabled)::after, button.mbtn:focus::after { opacity: 1; transform: none; animation: mbtn-beat 1.6s ease-in-out .3s infinite; }
+button.mbtn:active:not(:disabled) { transform: scale(.95); color: #fff; transition-duration: .05s; }
+button.mbtn:active:not(:disabled)::before { background-color: rgba(255, 120, 60, .25); }
+button.mbtn.back { font-size: 19px; color: #9a8f86; }
+button.mbtn.danger:hover, button.mbtn.danger:focus { color: #ffb0a0; }
+button.mbtn.armed { color: #ff7a6a !important; animation: deny-shake .3s linear; }
+@keyframes mbtn-beat { 0%, 100% { transform: scale(1); } 8% { transform: scale(1.12); } 18% { transform: scale(1); } }
+
+/* ── Menu principal : plein écran ──────────────────────────── */
+#menu { padding: 0; overflow: hidden; align-items: center; justify-content: center;
+  transform: translateY(calc(var(--cam, 0) * -160vh)); will-change: transform; }
+.menu-main { display: flex; flex-direction: column; align-items: center; gap: 4.5vh; margin-top: -4vh; }
+.brand { text-align: center; animation: brand-in .9s cubic-bezier(.2, .9, .3, 1.1) both; }
+.brand .logo { height: clamp(64px, 12vh, 104px); margin: 0 auto 4px; animation: logo-beat 1.6s ease-in-out 1s infinite; }
+.brand h1 { font-size: clamp(56px, 11vh, 112px); line-height: .9; letter-spacing: .02em;
+  background: linear-gradient(#ffe7a0, #e8b65a 55%, #a35f22); -webkit-background-clip: text; background-clip: text; color: transparent;
+  text-shadow: none; filter: drop-shadow(0 4px 0 #2a1206) drop-shadow(0 0 24px rgba(255, 120, 50, .45)); }
+.brand h1 span { font-size: .5em; color: transparent; }
+@keyframes brand-in { from { opacity: 0; transform: translateY(-24px) scale(1.06); filter: blur(3px); } }
+.menu-nav { display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: min(440px, 90vw); }
+.menu-nav.main > .mbtn { animation: mbtn-in .5s cubic-bezier(.2, .9, .3, 1.1) both; }
+.menu-nav.main > .mbtn:nth-child(1) { animation-delay: .25s; }
+.menu-nav.main > .mbtn:nth-child(2) { animation-delay: .32s; }
+.menu-nav.main > .mbtn:nth-child(3) { animation-delay: .39s; }
+.menu-nav.main > .mbtn:nth-child(4) { animation-delay: .46s; }
+.menu-nav.main > .mbtn:nth-child(5) { animation-delay: .53s; }
+.menu-nav.main > .mbtn:nth-child(6) { animation-delay: .60s; }
+@keyframes mbtn-in { from { opacity: 0; transform: translateY(14px); } }
+body.desktop .menu-nav .mbtn.desktop-only { display: block; }
+#menu .msg { min-height: 1.3em; text-align: center; }
+
+#menu .joinbox { display: none; gap: 10px; }
+#menu.join .main { display: none; }
+#menu.join .joinbox { display: flex; animation: rise-in .3s ease-out both; }
+#menu .joinbox h2 { text-align: center; font-size: 40px; margin-bottom: 4px; }
+#menu .joinbox input { font-size: 17px; padding: 12px 14px; text-align: center; background: rgba(10, 8, 14, .85); }
+#menu .joinbox .mbtn { animation: none; }
+
+.menu-foot { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: flex-end;
+  padding: 0 22px 16px; pointer-events: none; animation: rise-in .6s ease-out .7s both; }
+.menu-foot > * { pointer-events: auto; }
+.who { flex-direction: row; align-items: center; gap: 10px; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: #7d7268; }
+.who input { width: 190px; padding: 4px 2px; font-size: 16px; letter-spacing: 0; text-transform: none; color: var(--gold);
+  background: none; border: none; border-bottom: 1px dashed #5a4a5e; border-radius: 0; }
+.who input:focus { box-shadow: none; border-bottom: 1px solid var(--gold); }
+#menu .credit { margin: 0; font-size: 12px; letter-spacing: .2em; text-transform: uppercase; color: #5f5660; }
+
+/* ── Fenêtres : pause, options, comment jouer ──────────────── */
+.overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 20;
+  background: rgba(4, 2, 6, .66); pointer-events: auto; }
+.overlay.show { display: flex; animation: ov-in .2s ease-out; }
+@keyframes ov-in { from { background: rgba(4, 2, 6, 0); } }
+.overlay .card { animation: card-in .3s cubic-bezier(.2, .9, .3, 1.15) both; max-height: 94vh; overflow-y: auto; }
+/* depuis le menu principal : le panneau est « sous terre » et arrive avec la caméra */
+.overlay.descend { background: none; animation: none; transform: translateY(calc((1 - var(--cam, 0)) * 160vh)); will-change: transform; }
+.overlay.descend .card { animation: none; }
+body.deep #menu .mbtn:focus::before { opacity: 0; }
+
+#pause .card { width: min(380px, 92vw); align-items: stretch; gap: 6px; padding-bottom: 18px; }
+#pause h2 { text-align: center; font-size: 44px; }
+#pause .sub { margin: 0 0 6px; text-align: center; font-size: 12px; color: var(--muted); }
+#pause .menu-nav { width: auto; }
+#pause .mbtn { font-size: 21px; padding: 7px 40px; }
+
+.deep-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.deep-head h2 { font-size: 38px; }
+.deep-head .back::before { content: "‹ "; }
+
+#settings .card { width: min(440px, 92vw); gap: 10px; }
+.set-h { margin: 6px 0 0; font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: var(--gold); font-weight: 400;
+  border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.set.check kbd { margin-left: auto; }
+#settings .row { justify-content: flex-end; }
+
+#howto .card { width: min(640px, 94vw); gap: 12px; }
+.tabs { display: flex; gap: 6px; }
+button.tab { flex: 1; font-size: 16px; color: var(--muted); }
+button.tab.on { color: #ffe3a0; filter: brightness(1.3) drop-shadow(0 0 6px rgba(240, 190, 90, .7)); }
+.howto-page { display: flex; flex-direction: column; gap: 12px; animation: rise-in .25s ease-out both; }
+.howto-page .goal { margin: 0; text-align: center; font-size: 18px; }
+.howto-page .goal b { color: var(--gold); }
+.steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: flex; flex-direction: column; gap: 8px; }
+.steps li { counter-increment: st; display: flex; gap: 10px; align-items: baseline; font-size: 15px; line-height: 1.35; }
+.steps li::before { content: counter(st); flex: none; width: 24px; height: 24px; line-height: 23px; text-align: center; border-radius: 50%;
+  font-size: 13px; color: #1a0e08; background: radial-gradient(#ffe7a0, #c9862f); box-shadow: 0 0 8px rgba(255, 170, 60, .5); }
+.steps b { color: #ffe3a0; font-weight: 600; }
+.howto-page .tip { margin: 0; font-size: 13px; color: var(--muted); }
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 7px 14px; margin: 0; padding: 12px 14px; align-items: center;
+  background: rgba(0, 0, 0, .3); border: 1px solid var(--line); border-radius: 6px; }
+.keys dt { text-align: right; white-space: nowrap; color: var(--muted); }
+.keys dd { margin: 0; font-size: 14px; }
+.howto-foot { margin: 0; text-align: center; font-size: 12px; color: var(--muted); }
+
+/* ── Bouton de menu en jeu (remplace « Réglages » et « Son ») ── */
+#btn-pause { position: fixed; top: 10px; right: 10px; z-index: 6; width: 44px; height: 40px; padding: 0;
+  display: none; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: .8; }
+#btn-pause i { display: block; width: 16px; height: 2px; background: #e8dcc8; box-shadow: 0 1px 0 #000; }
+#btn-pause:hover { opacity: 1; }
+body[data-screen="game"] #btn-pause { display: flex; }
+
+/* ── Salon : un seul écran, adapté au rôle ─────────────────── */
+#lobby .card.lobby { width: min(720px, 94vw); gap: 12px; }
+.lobby-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.lobby-head h2 { font-size: 40px; }
+.lobby .teams { gap: 10px; }
+.lobby .team { padding: 10px; gap: 6px; }
+.lobby .team h3 { margin: 0; font-size: 16px; }
+.lobby .team ul { min-height: 0; }
+.lobby .team ul:empty::before { content: "Personne pour l'instant"; color: #6a6070; font-size: 13px; font-style: italic; padding: 2px 8px; }
+body[data-role="hero"] #btn-hero, body[data-role="dm"] #btn-dm { display: none; }
+.undecided:empty { display: none; }
+.role-panel { display: none; }
+body[data-role="hero"] .role-panel.for-hero, body[data-role="dm"] .role-panel.for-dm { display: flex; flex-direction: column; gap: 8px; animation: rise-in .25s ease-out both; }
+body[data-role="none"] .role-panel.for-none { display: block; }
+.role-panel h3 { margin: 0; font-size: 15px; }
+.pick-side { margin: 0; text-align: center; color: var(--gold); animation: blink 1.6s ease-in-out infinite; }
+#class-desc { min-height: 2.8em; }
+.dm-choice { margin: 0; font-size: 13px; color: #e2c4ff; }
+.dm-choice:empty { display: none; }
+.pick-row { display: grid; grid-template-columns: 56px 1fr; align-items: center; gap: 8px; }
+.pick-row .boss-pick .bcard { flex-direction: row; justify-content: center; gap: 6px; }
+.pick-row .boss-pick .bcard canvas { width: 28px; height: 28px; }
+.for-dm .boss-desc { margin: 0; min-height: 0; }
+.boss-h { display: none; }
+#dm-meta { display: none; border-top: 1px solid var(--line); padding-top: 6px; }
+#dm-meta.show { display: block; }
+#dm-meta summary { cursor: pointer; font-size: 14px; color: var(--text); list-style: none; display: flex; gap: 8px; align-items: baseline; }
+#dm-meta summary::-webkit-details-marker { display: none; }
+#dm-meta summary::before { content: "▸"; color: var(--gold); transition: transform .2s; }
+#dm-meta[open] summary::before { transform: rotate(90deg); }
+#dm-meta summary #meta-title { margin: 0; font-size: 13px; }
+#dm-meta[open] > :not(summary) { animation: rise-in .2s ease-out both; }
+.lobby-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-top: 4px; border-top: 1px solid var(--line); }
+.lobby-foot #btn-start { min-width: 220px; font-size: 17px; }
+
+/* ── HUD : plus d'aides de touches, objectif visible ───────── */
+#hero-hud .hero-stats { display: none; }
+.cd { gap: 6px; }
+.cd kbd { font-size: 10.5px; padding: 0 5px 1px; }
+#dm-hint:empty { display: none; }
+#dm-hint { color: #e2c4ff; }
+.perk-help:empty { display: none; }
+#objective { font-size: 14px; letter-spacing: .06em; color: #ffe3a0; text-shadow: 0 1px 2px #000, 0 0 8px rgba(0, 0, 0, .9);
+  padding: 2px 14px; background: linear-gradient(90deg, transparent, rgba(0, 0, 0, .6) 20%, rgba(0, 0, 0, .6) 80%, transparent); }
+#objective:empty { display: none; }
+#objective.pop { animation: obj-pop .5s cubic-bezier(.2, 1.4, .4, 1); }
+@keyframes obj-pop { from { transform: scale(1.35); color: #fff; } }
+.howto-page[hidden] { display: none; }
+/* en préparation, les sorts ne servent pas encore : on ne les montre pas */
+body[data-phase="prep"] #palette .slot.spell { display: none; }
+
+/* ── Second passage, d'après les notes ─────────────────────── */
+.steps li { display: block; position: relative; padding-left: 34px; }
+.steps li::before { position: absolute; left: 0; top: -1px; }
+#menu .joinbox h2 { font-size: 34px; }
+#menu .joinbox #btn-join { font-size: 18px; margin-top: 4px; }
+#btn-dm[hidden] { display: none; }
+.who::after { content: "✎"; color: #7d7268; font-size: 14px; margin-left: -26px; pointer-events: none; }
+#pause-leave.armed { white-space: nowrap; }
+/* HUD du Maître compact : icône, coût et touche (le nom est dans l'infobulle) */
+#palette .slot > span:not(.cost) { display: none; }
+#palette { gap: 5px; }
+#palette .slot { padding: 2px 0; }
+#palette .slot canvas { width: 30px; height: 30px; }
+#dm-hud { width: auto; max-width: 98vw; gap: 6px; }
+#palette .slot { min-width: 58px; }
+body[data-phase="prep"] #dm-boss { display: none; }
+#palette .slot { min-width: 66px; }
+#palette .slot .cost { font-size: 10.5px; max-width: none; overflow: visible; }
+#palette .slot.grp { margin-left: 10px; }
+.for-dm #biome-desc { display: none; }
+#pause .sub { font-size: 13.5px; color: #cbbfae; }
+body:not(.desktop) .mbtn.desktop-only { display: none; }

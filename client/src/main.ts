@@ -14,6 +14,7 @@ import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
 import { Hand, type HandPose } from "./hand";
 import { startMenuFx } from "./menufx";
+import { closeAll, initNav, overlayOpen } from "./nav";
 import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Settings } from "./settings";
 import { addRenown, profile, toggleStart } from "./profile";
 import { loadFonts } from "./fonts";
@@ -37,6 +38,8 @@ new Phaser.Game({
 });
 
 let room: Room<any, any> | null = null;
+/** Vrai quand le joueur quitte la partie de lui-même (menu de pause). */
+let leaving = false;
 
 // ── Toast ────────────────────────────────────────────────────
 let toastTimer = 0;
@@ -105,18 +108,17 @@ scene.onHurtMe = () => {
 $("vignette").addEventListener("animationend", (e) => { if (e.animationName === "vig-hit") $("vignette").classList.remove("hit"); });
 
 // ── Son : bouton et touche M ─────────────────────────────────
-const muteBtn = $<HTMLButtonElement>("btn-mute");
-const renderMute = (m: boolean) => { muteBtn.textContent = m ? "Son : coupé [M]" : "Son : activé [M]"; muteBtn.classList.toggle("off", m); };
+const muteBox = $<HTMLInputElement>("set-mute");
+const renderMute = (m: boolean) => { muteBox.checked = m; };
 renderMute(isMuted());
 onMuteChange(renderMute);
-muteBtn.onclick = () => { toggleMute(); muteBtn.blur(); };
+muteBox.onchange = () => { if (muteBox.checked !== isMuted()) toggleMute(); };
 window.addEventListener("keydown", (e) => {
   if ((e.target as HTMLElement)?.tagName === "INPUT") return;
   if (e.key === "m" || e.key === "M") toggleMute();
 });
 
 // ── Réglages : volumes, secousses, éclairs, curseur ──────────
-const setBox = $("settings");
 const RANGES: [keyof Settings, string][] = [["volume", "set-volume"], ["music", "set-music"], ["sfx", "set-sfx"], ["shake", "set-shake"]];
 const CHECKS: [keyof Settings, string][] = [["flash", "set-flash"], ["hand", "set-hand"], ["glow", "set-glow"], ["toon", "set-toon"], ["fxAuto", "set-fxauto"]];
 function renderSettings() {
@@ -135,23 +137,26 @@ $("set-shake").onchange = () => scene.shake(220, 0.012);
 onSettings(renderSettings);
 scene.onFxReduced = (lvl) => toast(lvl === 1 ? "Lueurs coupées pour garder le jeu fluide (voir Réglages)." : "Effets d'image coupés pour garder le jeu fluide (voir Réglages).", false);
 renderSettings();
-const toggleSettings = (on = !setBox.classList.contains("show")) => setBox.classList.toggle("show", on);
-$("btn-settings").onclick = () => { toggleSettings(); $("btn-settings").blur(); };
-$("set-close").onclick = () => toggleSettings(false);
 $("set-reset").onclick = () => resetSettings();
-setBox.onclick = (e) => { if (e.target === setBox) toggleSettings(false); };
-window.addEventListener("keydown", (e) => { if (e.key === "Escape") toggleSettings(false); });
 void DEFAULTS;
 
 // ── Menu ─────────────────────────────────────────────────────
 const nameInput = $<HTMLInputElement>("name");
-nameInput.value = localStorage.getItem("cdd-name") ?? "";
+/** Nom proposé d'office : on peut jouer sans rien taper. */
+function randomName() {
+  const A = ["Brann", "Ysolde", "Gaspard", "Mira", "Odon", "Lune", "Taillefer", "Rosalie", "Bastien", "Elfride"];
+  const B = ["le Brave", "la Rusée", "le Téméraire", "l'Intrépide", "le Fourbe", "la Vive"];
+  return `${A[Math.floor(Math.random() * A.length)]} ${B[Math.floor(Math.random() * B.length)]}`.slice(0, 16);
+}
+nameInput.value = localStorage.getItem("cdd-name") || randomName();
+nameInput.onchange = () => localStorage.setItem("cdd-name", nameInput.value.trim());
 const codeInput = $<HTMLInputElement>("code");
 const params = new URLSearchParams(location.search);
 if (params.get("code")) codeInput.value = params.get("code")!;
 if (params.get("name")) nameInput.value = params.get("name")!;
 
 async function connect(mode: "create" | "join") {
+  if (!nameInput.value.trim()) nameInput.value = randomName();
   const name = nameInput.value.trim();
   localStorage.setItem("cdd-name", name);
   $("menu-msg").textContent = "Connexion…";
@@ -202,11 +207,14 @@ function onJoined(r: Room<any, any>) {
   r.onReconnect(() => { $("banner").classList.remove("show"); toast("Reconnecté !"); });
   r.onLeave(() => {
     room = null;
+    closeAll();
     scene.detach();
     body.dataset.screen = "menu";
     body.dataset.phase = "lobby";
     body.dataset.role = "none";
-    $("menu-msg").textContent = "Déconnecté de la partie.";
+    $("menu-msg").textContent = leaving ? "" : "Déconnecté de la partie.";
+    leaving = false;
+    history.replaceState(null, "", location.pathname);
   });
 }
 
@@ -302,8 +310,7 @@ function renderClassPick(me: any) {
   }
   classCards.forEach((c) => c.el.classList.toggle("sel", c.cls === me.cls));
   const d = classOf(me.cls);
-  $("class-desc").innerHTML = `<b>${d.name}</b> — ${d.desc} PV ${d.hp}, vitesse ${d.speed}.<br>`
-    + `Compétence <b>${d.skill.name}</b> : ${d.skill.desc} (recharge ${d.skill.cd} s).`;
+  $("class-desc").innerHTML = `<b>${d.name}</b> — ${d.desc}<br>Compétence <b>${d.skill.name}</b> : ${d.skill.desc}`;
 }
 
 function playerLi(p: any, id: string) {
@@ -345,10 +352,14 @@ function renderLobby(s: any) {
   renderBiomePick(s, me);
   renderMeta(me);
   $<HTMLButtonElement>("btn-dm").disabled = nd > 0 && me?.role !== "dm";
+  $("btn-dm").hidden = nd > 0;
+  $("btn-hero").textContent = me?.role === "dm" ? "Passer héros" : "Jouer un héros";
   $<HTMLButtonElement>("btn-hero").disabled = nh >= GAME.maxHeroes && me?.role !== "hero";
   const canStart = nh > 0 || [...s.players.values()].some((p: any) => p.role === "none");
   $<HTMLButtonElement>("btn-start").disabled = !canStart;
-  $("btn-start").textContent = nd === 0 ? "Lancer (sans Maître : test solo)" : "Lancer la partie";
+  $("btn-start").textContent = nd === 0 ? "Lancer sans Maître" : "Lancer la partie";
+  const bk = (isBoss(s.bossKind) ? s.bossKind : "boss") as BossKind;
+  $("dm-choice").textContent = nd === 0 ? "" : `Le Maître a choisi : ${MONSTERS[bk].name} · ${isBiome(s.biomePick) ? BIOMES[s.biomePick as Biome].name : "lieu surprise"}`;
 }
 
 // ── Choix du boss (par le Maître, au salon ou pendant la préparation) ──
@@ -398,10 +409,15 @@ const slots = TOOLS.map((t) => {
   if (t.a === "mimic") el.title = `Piège un coffre fermé : il mord le héros qui l'ouvre (${MIMIC.bite} dégâts, l'esquive passe au travers) puis se bat. Vaincue, la mimique rend le butin. ${MIMIC.max} à la fois ; elles tressaillent de temps en temps.`;
   el.append(paletteIcon(t.k));
   const name = document.createElement("span"); name.textContent = t.label;
+  if (!el.title) el.title = t.label; else el.title = `${t.label} — ${el.title}`;
   const cost = document.createElement("span"); cost.className = "cost";
   const key = document.createElement("b"); key.textContent = `[${t.key}]`;
   el.append(name, cost, key);
   el.onclick = () => scene.setTool(scene.tool === t ? null : t);
+  // un petit espace entre monstres, pièges et sorts
+  const prev = TOOLS[TOOLS.indexOf(t) - 1];
+  const grp = (x: typeof t) => x.a === "spell" ? "spell" : x.a === "spawn" ? "spawn" : "trap";
+  if (prev && grp(prev) !== grp(t)) el.classList.add("grp");
   palette.append(el);
   return { t, el, cost };
 });
@@ -429,7 +445,7 @@ scene.onPossess = (on) => {
   if (on) cineTimer = window.setTimeout(() => body.classList.remove("cine"), 1500);
   possessBtn.classList.toggle("on", on);
   possessBtn.querySelector("span")!.textContent = on ? "Relâcher" : "Incarner";
-  if (on) banner("Tu incarnes ton boss !<small>ZQSD : bouger · clic : frapper · R, T, Y : ordres vers la souris · E : relâcher</small>", 3200, "talents/possess");
+  if (on) banner("Tu incarnes ton boss !<small>E pour le relâcher</small>", 2400, "talents/possess");
 };
 scene.onToolChange = (tool) => [...slots, ...orderSlots].forEach((s) => s.el.classList.toggle("sel", s.t === tool));
 
@@ -560,7 +576,7 @@ function renderTalents(s: any, me: any) {
   pp.classList.toggle("show", choices.length > 0);
   pp.querySelector("h3")!.firstChild!.textContent = "Talent du Maître ! ";
   $("perk-left").textContent = s.dmPicks > 1 ? `(${s.dmPicks} à choisir)` : "";
-  $("perk-help").textContent = "Clique sur un talent (la partie continue)";
+  $("perk-help").textContent = "";
   const box = $("perk-cards");
   box.replaceChildren();
   choices.forEach((id) => {
@@ -616,6 +632,19 @@ function teamRow(id: string, seen: Set<string>, cls: string, text: string, color
   if (r.fill && hp >= 0) setBar(r.fill, hp, true);
 }
 
+// Objectif du moment, sous la barre du cœur : leviers, puis le cœur (ou son boss)
+function renderObjective(s: any, boss: boolean, role?: string) {
+  let n = 0, of = 0;
+  s.features?.forEach((f: any) => { if (f.kind === "lever") { of++; if (f.v >= 2) n++; } });
+  const hero = role !== "dm";
+  const txt = s.phase !== "run" ? ""
+    : of && n < of ? `Leviers ${n} / ${of}`
+    : boss ? (hero ? "Abattez le boss" : "Ton boss défend le cœur")
+    : hero ? "Détruisez le cœur" : "La chambre du cœur est ouverte";
+  const el = $("objective");
+  if (el.textContent !== txt) { el.textContent = txt; if (txt) replay(el, "pop"); }
+}
+
 let lastPhase = "";
 function updateHud() {
   if (!room) return;
@@ -634,12 +663,12 @@ function updateHud() {
 
   if (s.phase !== lastPhase) {
     if (s.phase === "prep") {
-      const lieu = isBiome(s.biome) ? `${BIOMES[s.biome as Biome].name} — ${BIOMES[s.biome as Biome].desc}` : "";
-      if (me?.role === "dm") banner(`Prépare ton donjon !<small>Pose pièges et gardiens avec ton or, puis ouvre les portes<br>Les héros doivent actionner ${ROOMS.lever.count} leviers pour ouvrir la chambre du cœur<br>${lieu}</small>`, 5000);
+      const lieu = isBiome(s.biome) ? BIOMES[s.biome as Biome].name : "";
+      if (me?.role === "dm") banner(`Prépare ton donjon !<small>Pose pièges et gardiens, puis ouvre les portes</small>`, 3500);
       else {
         let who = "";
         s.players.forEach((p: any) => { if (p.role === "dm") who = `${p.name}, ${DM_RANKS[p.dmRank]?.title ?? "Maître"}`; });
-        banner(`Le Maître du Donjon prépare ses pièges…<small>${who ? `${who}<br>` : ""}Actionnez les ${ROOMS.lever.count} leviers (lueurs dorées) pour ouvrir la chambre du cœur<br>${lieu}</small>`, 0);
+        banner(`Le Maître prépare ses pièges…<small>${who || lieu}</small>`, 0);
       }
       lastRenown = null; renderRenown();
     }
@@ -667,6 +696,7 @@ function updateHud() {
   $("heart-txt").textContent = boss
     ? `Cœur protégé par ${boss.kind === "boss" ? "le Gardien" : boss.kind === "lich" ? "la Liche" : "la Reine"} — ${Math.ceil(s.heart.hp)} / ${s.heart.maxHp}`
     : `Cœur du donjon — ${Math.ceil(s.heart.hp)} / ${s.heart.maxHp}`;
+  renderObjective(s, !!boss, me?.role);
   const bb = $("boss-bar");
   bb.classList.toggle("show", !!boss);
   if (boss) {
@@ -693,7 +723,7 @@ function updateHud() {
   for (const [id, r] of teamRows) if (!seen.has(id)) { r.li.remove(); teamRows.delete(id); }
 
   if (me?.role === "dm") renderTalents(s, me);
-  else { if (talKey) { talKey = ""; $("perk-pick").classList.remove("dm", "show"); $("perk-pick").querySelector("h3")!.firstChild!.textContent = "Amélioration ! "; $("perk-help").textContent = "Clique ou appuie sur 1, 2, 3"; perkKey = ""; } renderPerks(me?.role === "hero" ? me : null); }
+  else { if (talKey) { talKey = ""; $("perk-pick").classList.remove("dm", "show"); $("perk-pick").querySelector("h3")!.firstChild!.textContent = "Amélioration ! "; perkKey = ""; } renderPerks(me?.role === "hero" ? me : null); }
   if (me?.role === "hero") {
     $("hh-name").textContent = me.name;
     $("hh-level").textContent = `${classOf(me.cls).name} · niveau ${me.level}`;
@@ -751,15 +781,8 @@ function updateHud() {
       }
     }
     if (s.phase === "run") renderDmProg(s);
-    $("dm-hint").textContent = s.possessed
-      ? "Tu ES le boss : ZQSD pour bouger, clic pour frapper, R/T/Y vers la souris. E ou Échap pour relâcher."
-      : boss
-      ? "Ton boss se bat : ordres R, T, Y — ou incarne-le avec E pour le piloter toi-même !"
-      : prep
-      ? "Préparation : place gardiens et pièges partout (sauf l'entrée). Main vide : clic sur un piège pour le déplacer."
-      : s.dark > 0
-        ? `Ténèbres actives (${Math.ceil(s.dark)} s) : tu peux faire surgir des monstres bien plus près !`
-        : "Monstres hors de la vue des héros (zones rouges), sorts partout. Main vide : déplace un piège, gifle un monstre pour le presser.";
+    $("dm-hint").textContent = s.possessed ? "Boss incarné · E pour relâcher"
+      : s.dark > 0 ? `Ténèbres : ${Math.ceil(s.dark)} s` : "";
   }
   if (s.phase === "run" && $("banner").textContent?.startsWith("Le Maître du Donjon prépare")) $("banner").classList.remove("show");
 }
@@ -831,7 +854,7 @@ function handFrame() {
   requestAnimationFrame(handFrame);
   const s = room?.state;
   const on = settings.hand && !!s && body.dataset.screen === "game" && body.dataset.role === "dm" && (s.phase === "prep" || s.phase === "run") && !scene.possessed
-    && !setBox.classList.contains("show");
+    && !overlayOpen();
   let pose: HandPose = "open", held = "", ready = false;
   if (on) {
     const t = scene.tool;
@@ -856,6 +879,12 @@ setInterval(applyHandHue, 2000);
 
 // ── Démarrage : intro du studio puis menu ; lien « auto » = on rejoint tout de suite ──
 setToast((m) => toast(m));
+initNav({
+  escapeBusy: () => body.dataset.role === "dm" && (!!scene.tool || scene.possessed),
+  setGameKeys: (on) => { const k = scene.input?.keyboard; if (k) { k.enabled = on; if (!on) k.resetKeys(); } },
+  leave: () => { if (room) { leaving = true; void room.leave(true); } },
+  role: () => body.dataset.role ?? "none",
+});
 void loadFonts();
 boot();
 if (params.get("auto") && params.get("code")) void connect("join");
