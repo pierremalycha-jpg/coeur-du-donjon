@@ -65,6 +65,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   healAcc = new Map<string, number>();  // soins de fontaine pas encore affichés
   bossWoken = false;
   shieldFx = 0;
+  stats = newStats();       // statistiques de la partie (envoyées à tous à la fin)
   uid = 1;
 
   hs = new Map<string, HeroScratch>();
@@ -342,6 +343,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.dmLevel = 1; s.dmXp = 0; s.dmXpNext = dmXpForLevel(1);
     s.dmTalents.clear(); s.dmChoices.clear(); s.dmPicks = 0; s.possessed = false; s.possessId = "";
     s.dmKos = 0; s.dmRenown = 0;
+    this.stats = newStats();
     // Talents de départ du Maître (débloqués par sa renommée, choisis au salon)
     s.players.forEach((p) => {
       if (p.role !== "dm") return;
@@ -414,6 +416,31 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.clients.find((c) => c.sessionId === id)?.send("renown", { v: s.dmRenown, lvl: s.dmLevel, kos: s.dmKos, won: winner === "dm" });
     });
     this.broadcast("fx", { t: "end", w: winner });
+    this.broadcast("stats", this.endStats());
+  }
+
+  /** Fiche de statistiques de fin de partie, calculée pour tous (héros et Maître). */
+  endStats() {
+    const s = this.state, st = this.stats;
+    const heroes: any[] = [];
+    s.players.forEach((p, id) => {
+      if (p.role !== "hero") return;
+      const h = heroStat(st, id);
+      heroes.push({ id, name: p.name, cls: p.cls, lvl: p.level, bot: p.bot, kills: p.kills, ...h, dmg: Math.round(h.dmg), heart: Math.round(h.heart), heal: Math.round(h.heal) });
+    });
+    let dm: any = null;
+    s.players.forEach((p) => {
+      if (p.role !== "dm") return;
+      dm = { name: p.name, lvl: s.dmLevel, kos: s.dmKos, dmg: Math.round(st.dm.dmg), born: st.dm.born, lairs: st.dm.lairs, traps: st.dm.traps,
+        gold: Math.round(st.dm.gold), mana: Math.round(st.dm.mana), lost: st.dm.lost, escaped: s.invasion, escapedMax: s.invasionMax };
+    });
+    let levers = 0, leversOf = 0;
+    s.features.forEach((f) => { if (f.kind === "lever") { leversOf++; if (f.v >= 2) levers++; } });
+    return {
+      time: Math.round(this.elapsed), biome: s.biome, winner: s.winner, why: s.endWhy,
+      heart: s.heart.maxHp ? Math.max(0, Math.round((100 * s.heart.hp) / s.heart.maxHp)) : 0,
+      levers, leversOf, heroes, dm,
+    };
   }
 
   toLobby() {
@@ -505,6 +532,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       let x = m.x, y = m.y;
       if (this.grid.circleHitsWall(x, y, def.radius)) { x = (tx + 0.5) * TILE; y = (ty + 0.5) * TILE; }
       const mid = this.spawnMonster(kind, x, y, !isPrep);
+      this.stats.dm.born++;
       // Talent « Élites » : monstre plus coriace et plus dangereux
       if (Math.random() < DM_T.elite(s.dmTalents)) {
         const mo = s.monsters.get(mid)!;
@@ -527,6 +555,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       t.kind = kind; t.x = x; t.y = y; t.st = TST.IDLE;
       if (kind === "flames") t.dir = flameDir(this.grid, tx, ty);
       s.traps.set(id, t);
+      this.stats.dm.traps++;
       // les murs de flammes démarrent décalés pour ne pas tous cracher en même temps
       this.ts.set(id, { t: kind === "flames" ? Math.random() * def.cooldown : 0, hit: new Set(), tick: 0 });
       this.broadcast("fx", { t: "trap", x, y });
@@ -598,6 +627,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (!this.pay(this.dmCost(isPrep ? def.prepCost : def.cost), isPrep)) return err(isPrep ? "Pas assez d'or." : "Pas assez de mana.");
     const cx = (tx + 0.5) * TILE, cy = (ty + 0.5) * TILE;
     const id = this.spawnMonster("lair", cx, cy, false);
+    this.stats.dm.lairs++;
     const mo = s.monsters.get(id)!;
     mo.sub = k;
     mo.hp = mo.maxHp = this.lairHp(tier);
@@ -642,6 +672,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           if (!this.grid!.circleHitsWall(nx, ny, MONSTERS[m.sub].radius)) { x = nx; y = ny; break; }
         }
         const mid = this.spawnMonster(m.sub, x, y, false, true);
+        this.stats.dm.born++;
         const ksc = this.ms.get(mid)!;
         ksc.lair = id; ksc.stun = 0.5;
         const mo = s.monsters.get(mid)!;
@@ -811,9 +842,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   pay(cost: number, prep: boolean) {
     const s = this.state;
-    if (prep) { if (s.gold < cost) return false; s.gold -= cost; return true; }
+    if (prep) { if (s.gold < cost) return false; s.gold -= cost; this.stats.dm.gold += cost; return true; }
     if (s.mana < cost) return false;
     s.mana -= cost;
+    this.stats.dm.mana += cost;
     return true;
   }
 
@@ -973,10 +1005,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const a = Math.atan2(m.y - p.y, m.x - p.x);
       this.damageMonster(mid, m, dmg, Math.cos(a), Math.sin(a), knock, id, finisher);
     }
-    if (inArc(s.heart.x, s.heart.y, GAME.heartRadius)) this.damageHeart(dmg, finisher);
+    if (inArc(s.heart.x, s.heart.y, GAME.heartRadius)) this.damageHeart(dmg, finisher, id);
   }
 
-  damageHeart(dmg: number, crit: boolean) {
+  damageHeart(dmg: number, crit: boolean, by = "") {
     const s = this.state;
     if (s.heart.hp <= 0 || s.phase !== "run") return;
     // Grilles baissées : rien n'atteint le cœur (sorts lancés à travers les barreaux compris)
@@ -987,6 +1019,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       return;
     }
     this.dmXp(Math.min(dmg, s.heart.hp) * DM_PROG.xpHeart);
+    if (s.players.get(by)?.role === "hero") heroStat(this.stats, by).heart += Math.min(dmg, s.heart.hp);
     s.heart.hp = Math.max(0, s.heart.hp - dmg);
     this.broadcast("fx", { t: "hit", x: s.heart.x, y: s.heart.y - 20, v: Math.round(dmg), c: crit ? 1 : 0, h: 1 });
     if (s.heart.hp <= 0) this.endGame("heroes");
@@ -1336,7 +1369,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           const a = Math.atan2(m.y - p.y, m.x - p.x);
           this.damageMonster(mid, m, dmg, Math.cos(a), Math.sin(a), SKILLS.whirlwindKnock, id, true);
         }
-        if (Math.hypot(s.heart.x - p.x, s.heart.y - p.y) < R + GAME.heartRadius) this.damageHeart(dmg, true);
+        if (Math.hypot(s.heart.x - p.x, s.heart.y - p.y) < R + GAME.heartRadius) this.damageHeart(dmg, true, id);
         break;
       }
       case "ranger": {
@@ -1378,6 +1411,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           if (h.cursed > 0) { h.cursed = 0; this.broadcast("fx", { t: "cleanse", id: hid, x: h.x, y: h.y }); }
           const healed = Math.min(h.maxHp - h.hp, heal);
           h.hp += healed;
+          if (hid !== id) heroStat(this.stats, id).heal += healed;
           h.invuln = Math.max(h.invuln, SKILLS.holyInvuln);
           this.broadcast("fx", { t: "heal", id: hid, x: h.x, y: h.y - 18, v: Math.round(healed) });
         });
@@ -1392,9 +1426,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const sc = this.ms.get(mid);
     if (!sc) return;
     const def = MONSTERS[m.kind as MonsterKind];
+    const attacker = killer ? this.state.players.get(killer) : undefined;
+    if (attacker?.role === "hero" && this.state.phase === "run") heroStat(this.stats, killer).dmg += Math.max(0, Math.min(dmg, m.hp));
     m.hp -= dmg;
     sc.aggro = true;
-    const attacker = killer ? this.state.players.get(killer) : undefined;
     if (proc && attacker?.weapon) this.weaponProc(killer, attacker, mid, m, sc, dmg);
     const vamp = attacker ? perkCount(attacker.perks, "vampire") : 0;
     if (attacker && vamp && attacker.alive && attacker.cursed <= 0) attacker.hp = Math.min(attacker.maxHp, attacker.hp + 2 * vamp);
@@ -1419,6 +1454,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (m.kind === "grunt") this.corpses.push({ x: m.x, y: m.y, t: NECRO.corpseLife });
     const killerP = this.state.players.get(killer);
     if (m.kind === "lair") this.broadcast("fx", { t: "lairdown", x: m.x, y: m.y, k: m.sub });
+    if (this.state.phase === "run") this.stats.dm.lost += m.kind === "lair" || isBoss(m.kind) ? 0 : 1;
+    if (killerP?.role === "hero" && m.kind === "lair") heroStat(this.stats, killer).lairs++;
     if (killerP) {
       killerP.kills++;
       this.state.players.forEach((p, id) => {
@@ -1557,7 +1594,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
     dmg *= 1 - 0.15 * perkCount(p.perks, "bulwark");
     if (p.cursed > 0) dmg *= SPELLS.curse.mult;
-    if (p.role === "hero") this.dmXp(Math.min(dmg, p.hp) * DM_PROG.xpDmg);
+    if (p.role === "hero") { this.dmXp(Math.min(dmg, p.hp) * DM_PROG.xpDmg); this.stats.dm.dmg += Math.max(0, Math.min(dmg, p.hp)); }
     p.hp -= dmg;
     p.invuln = HERO.hurtInvuln;
     p.kbx += kx * knock;
@@ -1581,6 +1618,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         s.mana = Math.min(s.manaMax, s.mana + v);
         this.dmXp(DM_PROG.xpKo);
         s.dmKos++;
+        heroStat(this.stats, id).downs++;
         this.broadcast("fx", { t: "soul", x: p.x, y: p.y, v });
       }
     }
@@ -1856,7 +1894,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           }
         }
         if (!impact && Math.hypot(s.heart.x - pr.x, s.heart.y - pr.y) < GAME.heartRadius + r) {
-          if (pr.kind === "h_arrow") this.damageHeart(sc.dmg, false);
+          if (pr.kind === "h_arrow") this.damageHeart(sc.dmg, false, sc.owner);
           impact = true;
         }
         if (impact && pr.kind === "fire") this.explodeFire(pr.x - ux * 6, pr.y - uy * 6, sc.dmg, sc.knock, sc.owner);
@@ -1944,6 +1982,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         f.v = n ? Math.min(1, f.v + (dt / L.activate) * (1 + 0.5 * (n - 1))) : Math.max(0, f.v - dt * 0.3);
         if (f.v >= 1) {
           f.v = 2;
+          s.players.forEach((p, id) => { if (p.role === "hero" && p.alive && Math.hypot(p.x - f.x, p.y - f.y) < L.radius) heroStat(this.stats, id).levers++; });
           let done = 0, total = 0;
           s.features.forEach((o) => { if (o.kind === "lever") { total++; if (o.v >= 2) done++; } });
           this.broadcast("fx", { t: "lever", x: f.x, y: f.y, n: done, of: total });
@@ -1999,7 +2038,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.damageMonster(mid, m, dmg, Math.cos(a), Math.sin(a), knock, owner, false);
       if (chill && s.monsters.has(mid)) m.frozen = Math.max(m.frozen, 1.5);
     }
-    if (Math.hypot(s.heart.x - x, s.heart.y - y) < R + GAME.heartRadius) this.damageHeart(dmg, false);
+    if (Math.hypot(s.heart.x - x, s.heart.y - y) < R + GAME.heartRadius) this.damageHeart(dmg, false, owner);
   }
 
   updateTraps(dt: number) {
@@ -2112,6 +2151,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         } else {
           const item = this.chestItems.get(pid) ?? "potion";
           this.applyItem(h, item);
+          heroStat(this.stats, hid).chests++;
           this.chestItems.delete(pid);
           this.broadcast("fx", { t: "item", id: hid, k: item, x: pk.x, y: pk.y, n: ITEMS[item].name, d: ITEMS[item].desc });
         }
@@ -2464,6 +2504,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         let x = b.x + (Math.random() - 0.5) * 14, y = b.y + (Math.random() - 0.5) * 14;
         if (this.grid!.circleHitsWall(x, y, MONSTERS.scout.radius)) { x = b.x; y = b.y; }
         const id = this.spawnMonster("scout", x, y, true);
+        this.stats.dm.born++;
         const sc = this.ms.get(id), mo = s.monsters.get(id);
         if (sc) sc.stun = 0;
         // les pillards suivent la progression des héros : un garde qui monte de niveau ne doit pas tout arrêter seul
@@ -2515,4 +2556,15 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.damageHero(id, p, GAME.heartPulseDmg, Math.cos(a), Math.sin(a), GAME.heartPulseKnock);
     }
   }
+}
+
+// ── Statistiques de fin de partie ────────────────────────────
+type HeroStat = { dmg: number; heart: number; downs: number; heal: number; lairs: number; levers: number; chests: number };
+function newStats() {
+  return { heroes: new Map<string, HeroStat>(), dm: { dmg: 0, born: 0, lairs: 0, traps: 0, gold: 0, mana: 0, lost: 0 } };
+}
+function heroStat(st: ReturnType<typeof newStats>, id: string): HeroStat {
+  let h = st.heroes.get(id);
+  if (!h) st.heroes.set(id, h = { dmg: 0, heart: 0, downs: 0, heal: 0, lairs: 0, levers: 0, chests: 0 });
+  return h;
 }
