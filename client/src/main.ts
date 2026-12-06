@@ -477,6 +477,14 @@ function onFx(m: any) {
     if (meRole === "dm") banner("Le prisonnier s'est évadé !<small>Un chevalier combat désormais aux côtés des héros</small>", 2400, "items/prison");
     else banner("Chevalier libéré !<small>Il vous suit et attaque les monstres proches</small>", 2400, "items/prison");
   }
+  if (m.t === "lever") {
+    if (m.n < m.of && meRole === "dm") toast(`Un levier a été actionné (${m.n}/${m.of}).`);
+    else if (m.n < m.of) banner(`Levier actionné : ${m.n}/${m.of}<small>Trouvez les autres pour ouvrir la chambre du cœur</small>`, 2200);
+  }
+  if (m.t === "gates") {
+    if (meRole === "dm") banner("Les grilles se lèvent !<small>Les héros peuvent atteindre le cœur : défends-le</small>", 2800);
+    else banner("La chambre du cœur est ouverte !<small>Les trois leviers sont actionnés : à l'assaut du cœur</small>", 2800);
+  }
   if (m.t === "dmlvl") {
     if (meRole === "dm") banner(`Maître niveau ${m.l} !<small>Choisis un talent dans le panneau de droite</small>`, 2000, "talents/throne");
     else toast(`Le Maître du Donjon gagne en puissance (niveau ${m.l}).`);
@@ -619,11 +627,11 @@ function updateHud() {
   if (s.phase !== lastPhase) {
     if (s.phase === "prep") {
       const lieu = isBiome(s.biome) ? `${BIOMES[s.biome as Biome].name} — ${BIOMES[s.biome as Biome].desc}` : "";
-      if (me?.role === "dm") banner(`Prépare ton donjon !<small>Pose pièges et gardiens avec ton or, puis ouvre les portes<br>${lieu}</small>`, 5000);
+      if (me?.role === "dm") banner(`Prépare ton donjon !<small>Pose pièges et gardiens avec ton or, puis ouvre les portes<br>Les héros doivent actionner ${ROOMS.lever.count} leviers pour ouvrir la chambre du cœur<br>${lieu}</small>`, 5000);
       else {
         let who = "";
         s.players.forEach((p: any) => { if (p.role === "dm") who = `${p.name}, ${DM_RANKS[p.dmRank]?.title ?? "Maître"}`; });
-        banner(`Le Maître du Donjon prépare ses pièges…<small>${who ? `${who}<br>` : ""}${lieu}</small>`, 0);
+        banner(`Le Maître du Donjon prépare ses pièges…<small>${who ? `${who}<br>` : ""}Actionnez les ${ROOMS.lever.count} leviers (lueurs dorées) pour ouvrir la chambre du cœur<br>${lieu}</small>`, 0);
       }
       lastRenown = null; renderRenown();
     }

@@ -4,8 +4,8 @@
 // ─────────────────────────────────────────────────────────────
 
 export const TILE = 32;
-export const MAP_W = 72;
-export const MAP_H = 52;
+export const MAP_W = 128;   // carte 3,3 fois plus vaste qu'au début (72 × 52)
+export const MAP_H = 96;
 
 /** Pas fixe de simulation des entrées héros (client et serveur). */
 export const INPUT_DT = 1 / 60;
@@ -16,8 +16,8 @@ export const PATCH_RATE_MS = 1000 / 30;
 
 export const GAME = {
   maxHeroes: 4,
-  prepTime: 35,           // s — phase de préparation du Maître du Donjon
-  runTime: 180,           // s — temps imparti aux héros
+  prepTime: 45,           // s — phase de préparation du Maître du Donjon
+  runTime: 240,           // s — temps imparti aux héros
   endTime: 12,            // s — écran de fin avant retour au salon
   heartHp: 8500,             // PV du cœur pour 1 héros
   heartHpPerExtraHero: 0.8,  // +80 % par héros supplémentaire
@@ -33,16 +33,16 @@ export const GAME = {
   panicRegen: 1.4,        // régénération ×1,4 quand le cœur est sous 50 %
   manaRegenStart: 4,      // mana/s en début de partie
   manaRegenEnd: 6.5,      // mana/s en fin de partie (le MJ monte en puissance)
-  prepGold: 280,
+  prepGold: 350,
   heroVision: 7 * TILE,
   spawnMinDist: 7.5 * TILE, // le MJ ne peut pas faire apparaître dans la vision des héros
   trapMinDist: 4 * TILE,
-  maxMonsters: 35,
+  maxMonsters: 50,
   potionDropChance: 0.2,
 };
 
 /** Salles spéciales placées par la génération du donjon. */
-export type FeatureKind = "fountain" | "altar" | "treasure" | "library" | "forge" | "prison";
+export type FeatureKind = "fountain" | "altar" | "treasure" | "library" | "forge" | "prison" | "lever";
 export const ROOMS = {
   // Fontaine de soin : soigne les héros proches, puis se tarit (se remplit lentement)
   fountain: { radius: 1.7 * TILE, heal: 14, capacity: 260, refill: 2.5 },
@@ -56,6 +56,8 @@ export const ROOMS = {
   forge: { radius: 1.2 * TILE, activate: 1.5 },
   // Prison : rester 2,5 s près de la cage libère un chevalier qui combat aux côtés des héros
   prison: { radius: 1.5 * TILE, activate: 2.5, guards: ["grunt", "archer", "grunt"] as const },
+  // Leviers : la chambre du cœur reste fermée par des grilles tant que les héros ne les ont pas tous actionnés
+  lever: { radius: 1.3 * TILE, activate: 1.5, count: 3 },
 };
 
 /** Chevalier libéré de la prison (allié contrôlé par le serveur). */
@@ -90,8 +92,8 @@ export const HERO = {
   comboMult: 1.7,
   comboKnock: 520,
   respawn: 6,
-  xpBase: 110,
-  xpPerLevel: 65,
+  xpBase: 170,
+  xpPerLevel: 100,
   shareXp: 0.5,             // part d'XP donnée aux autres héros
 };
 

@@ -40,8 +40,18 @@ dm.send("start");
 await sleep(500);
 const s = dm.state;
 log("phase", s.phase, "| cœur", s.heart.maxHp, "PV | classes", [...s.players.values()].filter((p: any) => p.role === "hero").map((p: any) => `${p.cls}:${p.maxHp}PV/${p.speed}`).join(", "));
-const grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
-const heartDist = bfs(grid, [{ tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) }]);
+let grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
+const heartTile = { tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) };
+// carte grilles levées : sert au MJ-bot pour savoir par où les héros arriveront au cœur
+const openGrid = Grid.fromString(s.mapW, s.mapH, s.tiles.replace(/4/g, "1"));
+const heartDistOpen = bfs(openGrid, [heartTile]);
+let heartDist = bfs(grid, [heartTile]);
+let tilesSeen = s.tiles;
+const refreshGrid = () => {
+  if (s.tiles === tilesSeen) return;
+  tilesSeen = s.tiles; grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
+  heartDist = bfs(grid, [heartTile]); wpId = "";
+};
 
 const er = { x: s.entranceRoom[0], y: s.entranceRoom[1], w: s.entranceRoom[2], h: s.entranceRoom[3] };
 const inEntrance = (tx: number, ty: number) => tx >= er.x - 2 && ty >= er.y - 2 && tx < er.x + er.w + 2 && ty < er.y + er.h + 2;
@@ -49,9 +59,9 @@ const inEntrance = (tx: number, ty: number) => tx >= er.x - 2 && ty >= er.y - 2 
 const pathToHeart: { tx: number; ty: number }[] = [];
 {
   let tx = Math.floor(s.entranceX / TILE), ty = Math.floor(s.entranceY / TILE);
-  for (let n = 0; n < 2000 && heartDist[ty * grid.w + tx] > 0; n++) {
-    let best = heartDist[ty * grid.w + tx], bx = tx, by = ty;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const v = heartDist[(ty + dy) * grid.w + tx + dx]; if (v >= 0 && v < best) { best = v; bx = tx + dx; by = ty + dy; } }
+  for (let n = 0; n < 4000 && heartDistOpen[ty * grid.w + tx] > 0; n++) {
+    let best = heartDistOpen[ty * grid.w + tx], bx = tx, by = ty;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const v = heartDistOpen[(ty + dy) * grid.w + tx + dx]; if (v >= 0 && v < best) { best = v; bx = tx + dx; by = ty + dy; } }
     if (bx === tx && by === ty) break;
     tx = bx; ty = by; pathToHeart.push({ tx, ty });
   }
@@ -59,7 +69,7 @@ const pathToHeart: { tx: number; ty: number }[] = [];
 const dmPlace = async (a: "trap" | "spawn", k: string, tx: number, ty: number) => { dm.send("dm", { a, k, x: (tx + 0.5) * TILE, y: (ty + 0.5) * TILE }); await sleep(25); };
 if (smartDm) {
   // MJ-bot « malin » : gardiens solides près du cœur, pièges et monstres en relais sur le chemin
-  const P = pathToHeart.filter((t) => !inEntrance(t.tx, t.ty) && grid.tileAt(t.tx, t.ty) === 1);
+  const P = pathToHeart.filter((t) => !inEntrance(t.tx, t.ty) && openGrid.tileAt(t.tx, t.ty) === 1 && grid.tileAt(t.tx, t.ty) === 1);
   const n = P.length;
   const plan: [("trap" | "spawn"), string, number][] = [
     ["spawn", "brute", 0.92], ["spawn", "archer", 0.88], ["spawn", "necro", 0.85], ["spawn", "grunt", 0.9],
@@ -72,6 +82,14 @@ if (smartDm) {
     const jx = a === "spawn" ? Math.round(Math.random() * 2 - 1) : 0, jy = a === "spawn" ? Math.round(Math.random() * 2 - 1) : 0;
     const tx = grid.isFloor(t.tx + jx, t.ty + jy) ? t.tx + jx : t.tx, ty = grid.isFloor(t.tx + jx, t.ty + jy) ? t.ty + jy : t.ty;
     await dmPlace(a, k, tx, ty);
+  }
+  // chaque levier a sa garde : un ogre ou un archer et des pointes
+  let li = 0;
+  for (const f of s.features.values() as any) {
+    if (f.kind !== "lever") continue;
+    const tx = Math.floor(f.x / TILE), ty = Math.floor(f.y / TILE);
+    await dmPlace("spawn", li++ % 2 ? "archer" : "brute", tx + 2, ty + 1);
+    await dmPlace("trap", "spikes", tx - 1, ty + 1);
   }
   // reste de l'or : squelettes autour du cœur
   for (let i = 0; i < 20 && s.gold >= 20; i++) { const t = P[Math.max(0, n - 1 - Math.floor(Math.random() * 12))]; if (t) await dmPlace("spawn", "grunt", t.tx, t.ty); }
@@ -152,13 +170,13 @@ const dmLoop = setInterval(() => {
   if (s.cdDark <= 0 && s.mana >= 75) { dm.send("dm", { a: "spell", k: "dark", x: me.x, y: me.y }); return; }
   if (smartDm) {
     // on vise le héros le plus avancé et on fait surgir un monstre entre lui et le cœur
-    const lead: any = alive.reduce((b: any, p: any) => { const d = heartDist[Math.floor(p.y / TILE) * grid.w + Math.floor(p.x / TILE)]; return !b || d < b.d ? { p, d } : b; }, null);
+    const lead: any = alive.reduce((b: any, p: any) => { const d = heartDistOpen[Math.floor(p.y / TILE) * grid.w + Math.floor(p.x / TILE)]; return !b || d < b.d ? { p, d } : b; }, null);
     const hd = lead.d;
     for (let k = 0; k < 40; k++) {
       const a = Math.random() * Math.PI * 2, d = GAME.spawnMinDist + 20 + Math.random() * 100;
       const x = lead.p.x + Math.cos(a) * d, y = lead.p.y + Math.sin(a) * d;
       if (!grid.isFloorAt(x, y)) continue;
-      const v = heartDist[Math.floor(y / TILE) * grid.w + Math.floor(x / TILE)];
+      const v = heartDistOpen[Math.floor(y / TILE) * grid.w + Math.floor(x / TILE)];
       if (v < 0 || v >= hd) continue;
       const kinds = s.mana > 80 ? ["brute", "necro", "archer"] : ["grunt", "archer", "grunt"];
       dm.send("dm", { a: "spawn", k: kinds[Math.floor(Math.random() * kinds.length)], x, y });
@@ -177,22 +195,29 @@ const dmLoop = setInterval(() => {
 
 // Exploration : l'équipe va de coffre en coffre (le plus proche du groupe), puis au cœur
 // après exploreTime secondes de partie ou quand il n'y a plus de coffre.
+// Leviers : sans eux, la chambre du cœur reste fermée. Les héros-bots explorateurs ouvrent aussi les coffres
+// proches jusqu'à exploreTime secondes de partie.
 const exploreTime = 100;
-let wpId = "", wpField: Int32Array = heartDist, chestsOpened = 0;
-const exploreField = (): Int32Array => {
-  if (GAME.runTime - s.timer > exploreTime) return heartDist;
-  if (wpId && s.pickups.has(wpId)) return wpField;
-  if (wpId) chestsOpened++;
+let wpId = "", wpField: Int32Array = heartDist, chestsOpened = 0, wpLever: any = null;
+const wpDone = () => wpLever ? wpLever.v >= 2 : !s.pickups.has(wpId);
+const leverField = (withChests: boolean): Int32Array => {
+  if (wpId && !wpDone()) return wpField;
+  if (wpId && !wpLever) chestsOpened++;
+  wpId = ""; wpLever = null;
   const alive = [...s.players.values()].filter((p: any) => p.role === "hero" && p.alive);
   if (!alive.length) return heartDist;
   const cx = alive.reduce((a: number, p: any) => a + p.x, 0) / alive.length, cy = alive.reduce((a: number, p: any) => a + p.y, 0) / alive.length;
   let best: any = null, bd = Infinity;
-  s.pickups.forEach((p: any, id: string) => { if (p.kind === "potion") return; const d = Math.hypot(p.x - cx, p.y - cy); if (d < bd) { bd = d; best = { id, p }; } });
-  if (!best) { wpId = ""; return heartDist; }
-  wpId = best.id;
+  if (withChests) s.pickups.forEach((p: any, id: string) => { if (p.kind === "potion") return; const d = Math.hypot(p.x - cx, p.y - cy); if (d < bd) { bd = d; best = { id, p }; } });
+  // un levier compte comme plus proche qu'un coffre (c'est l'objectif)
+  s.features.forEach((f: any, id: string) => { if (f.kind !== "lever" || f.v >= 2) return; const d = Math.hypot(f.x - cx, f.y - cy) * 0.7; if (d < bd) { bd = d; best = { id, p: f, lever: true }; } });
+  if (!best) return heartDist;
+  wpId = best.id; wpLever = best.lever ? best.p : null;
   wpField = bfs(grid, [{ tx: Math.floor(best.p.x / TILE), ty: Math.floor(best.p.y / TILE) }]);
   return wpField;
 };
+const exploreField = (): Int32Array => leverField(explore && GAME.runTime - s.timer < exploreTime);
+const atLever = (me: any) => !!wpLever && Math.hypot(wpLever.x - me.x, wpLever.y - me.y) < 24;
 const seqs = heroes.map(() => 0);
 const skillsUsed: Record<string, number> = {};
 const t0 = Date.now();
@@ -210,8 +235,9 @@ while (s.phase === "run" && Date.now() - t0 < 260_000) {
     if (!target && dh < (ranged ? 200 : 80)) target = s.heart;
     let mx = 0, my = 0;
     const tx = Math.floor(me.x / TILE), ty = Math.floor(me.y / TILE);
-    const field = explore ? exploreField() : heartDist;
-    const goal = field === heartDist ? dh > (ranged ? 150 : 50) : true;
+    refreshGrid();
+    const field = exploreField();
+    const goal = field === heartDist ? dh > (ranged ? 150 : 50) : !atLever(me);
     if (goal) {
       let best = field[ty * grid.w + tx], bx = tx, by = ty;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {

@@ -20,10 +20,11 @@ do {
   dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" });
   await sleep(300); dm.send("start"); await sleep(500);
   feats = [...dm.state.features.values()];
-} while (feats.length < 6 && ++tries < 6);
+} while (feats.length < 6 + ROOMS.lever.count && ++tries < 6);
 const s = dm.state;
-const kinds = feats.map((f) => f.kind).sort().join(", ");
+const kinds = feats.filter((f) => f.kind !== "lever").map((f) => f.kind).sort().join(", ");
 check(`le donjon contient les six salles spéciales (${kinds}, ${tries + 1} carte(s) générée(s))`, kinds === "altar, forge, fountain, library, prison, treasure");
+check(`et ${ROOMS.lever.count} leviers`, feats.filter((f) => f.kind === "lever").length === ROOMS.lever.count);
 const F = feats.find((f) => f.kind === "fountain"), A = feats.find((f) => f.kind === "altar"), T = feats.find((f) => f.kind === "treasure");
 const inRect = (x: number, y: number, f: any) => x >= f.rx * 32 && x < (f.rx + f.rw) * 32 && y >= f.ry * 32 && y < (f.ry + f.rh) * 32;
 const chests = [...s.pickups.values()].filter((p: any) => p.kind === "chest_gold" && inRect(p.x, p.y, T));

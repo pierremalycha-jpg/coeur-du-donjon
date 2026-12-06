@@ -361,6 +361,30 @@ rougeoyantes dans la fournaise), ses accessoires (ossements et toiles, grilles
 et tuyaux qui gouttent, champignons et stalagmites, fissures rougeoyantes),
 son fond en parallaxe, ses poussières et son étalonnage de couleurs.
 
+## Le dédale et les leviers
+
+Le donjon fait **128 × 96 cases** (3,3 fois la carte d'origine) et compte
+une quarantaine de salles. C'est un dédale : couloirs sinueux, culs-de-sac
+qui finissent en alcôve, très peu de boucles. Il faut en moyenne 160 cases
+de marche pour aller de l'entrée au cœur, contre 74 avant.
+
+La **chambre du cœur** est entourée de **grilles** (herses aux pointes rouges).
+Tant qu'elles sont baissées, rien ne passe et rien n'atteint le cœur, même
+un sort lancé à travers les barreaux. Pour les lever, les héros doivent
+actionner les **3 leviers**, placés dans des salles éloignées du cœur et
+les unes des autres :
+
+- rester **1,5 s** à côté d'un levier l'actionne (plus vite à plusieurs) ; la
+  progression retombe si on s'éloigne ;
+- un levier pas encore actionné brille d'une **lueur dorée visible à travers
+  le brouillard** : on sait dans quelle direction chercher, pas le chemin ;
+- chaque levier est annoncé (« Levier 2/3 ») ; au troisième, les grilles se
+  lèvent dans les deux camps.
+
+Le Maître a donc tout intérêt à **garder les leviers** dès la préparation.
+Tournée complète entrée → 3 leviers → cœur : environ 340 cases, soit une
+minute de marche sans combat. Valeurs : `ROOMS.lever` dans `shared/constants.ts`.
+
 ## Salles spéciales
 
 Chaque donjon généré contient (si la carte a assez de grandes salles) :
@@ -526,9 +550,11 @@ défaut » les remet d'origine. Code : `client/src/settings.ts`.
 ## Déroulement d'une partie
 
 1. **Salon** : chacun choisit son camp.
-2. **Préparation (35 s)** : le Maître dépense son **or** pour poser des gardiens
+2. **Préparation (45 s)** : le Maître dépense son **or** pour poser des gardiens
    et des pièges n'importe où, sauf dans la salle d'entrée. Les héros attendent.
 3. **Exploration (4 min)** : les héros avancent dans le noir (vision limitée).
+   La **chambre du cœur est fermée par des grilles** : il faut d'abord trouver
+   et actionner les **3 leviers** cachés dans le dédale (voir plus bas).
    Le Maître dépense sa **mana**, qui se recharge de plus en plus vite, pour
    faire surgir des monstres, **jamais dans le champ de vision des héros**.
    Le cœur se défend avec une onde de choc qu'on peut esquiver. À mi-vie, le
