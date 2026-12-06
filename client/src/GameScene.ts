@@ -9,6 +9,7 @@ import {
   holyRadius, meleeReach, novaRadius, whirlRadius, SPELLS, spawnMinDistNow, FLAMES, type MonsterKind, type SpellKind, type TrapKind,
   ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, isBiome, type Biome, type TomeKind,
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
+  CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
 } from "../../shared/constants";
 import { FLOOR, GATE, Grid, LAVA, WATER, bfs, flameDir, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
@@ -23,18 +24,22 @@ import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
-export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave"; k: string; label: string; key: string; id?: string }
+export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave" | "champ" | "throw"; k: string; label: string; key: string; id?: string }
 export const TOOLS: Tool[] = [
   { a: "lair", k: "grunt", label: "Ossuaire", key: "1" },
   { a: "lair", k: "archer", label: "Nid d'archers", key: "2" },
   { a: "lair", k: "brute", label: "Antre d'ogre", key: "3" },
   { a: "lair", k: "necro", label: "Crypte nécromantique", key: "4" },
+  // Champion : une seule case ; B (ou un clic sur la case déjà choisie) passe au champion suivant
+  { a: "champ", k: "warlord", label: "Champion", key: "b" },
   { a: "trap", k: "spikes", label: TRAPS.spikes.name, key: "5" },
   { a: "trap", k: "flames", label: TRAPS.flames.name, key: "6" },
   { a: "trap", k: "pit", label: TRAPS.pit.name, key: "7" },
   { a: "spell", k: "dark", label: SPELLS.dark.name, key: "8" },
   { a: "spell", k: "curse", label: SPELLS.curse.name, key: "9" },
   { a: "spell", k: "rocks", label: SPELLS.rocks.name, key: "0" },
+  { a: "spell", k: "freeze", label: SPELLS.freeze.name, key: "g" },
+  { a: "spell", k: "gust", label: SPELLS.gust.name, key: "f" },
   { a: "mimic", k: "mimic", label: "Mimique", key: "c" },
   { a: "wave", k: "scout", label: "Meute de pillards", key: "v" },
 ];
@@ -57,6 +62,8 @@ export function bossOf(s: any): any {
   s?.monsters?.forEach((m: any) => { if (isBoss(m.kind)) b = m; });
   return b;
 }
+/** Champions du Maître en jeu. */
+export const champCount = (s: any) => { let n = 0; s?.monsters?.forEach((m: any) => { if (isChamp(m.kind)) n++; }); return n; };
 /** Monstre incarné par le Maître (ou null). */
 export function possessedOf(s: any): any {
   return s?.possessed && s.possessId ? s.monsters?.get(s.possessId) ?? null : null;
@@ -68,12 +75,14 @@ const isTeam = (p: any) => p.role === "hero" || p.role === "ally";
 
 /** Recharge restante d'un sort (lue dans l'état synchronisé). */
 export function spellCd(s: any, k: string): number {
-  return k === "dark" ? s.cdDark : k === "curse" ? s.cdCurse : s.cdRocks;
+  return k === "dark" ? s.cdDark : k === "curse" ? s.cdCurse : k === "freeze" ? s.cdFreeze : k === "gust" ? s.cdGust : s.cdRocks;
 }
 export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any, nHeroes = 4) {
   if (t.a === "spell") return SPELLS[t.k as SpellKind].cost;
   if (t.a === "wave") return Math.round(INVASION.costPer * packSize(nHeroes) * DM_T.cost(tal));
   if (t.a === "move") return prep ? 0 : HAND.moveCost;
+  if (t.a === "champ") return Math.round((prep ? CHAMP.prepCost : CHAMP.cost) * DM_T.cost(tal));
+  if (t.a === "throw") return CRATE.cost;
   if (t.a === "mimic") return Math.round((prep ? MIMIC.prepCost : MIMIC.cost) * DM_T.cost(tal));
   if (t.a === "order") return Math.round(BOSS_ORDERS[(isBoss(bossKind) ? bossKind : "boss")][Number(t.k)].cost * DM_T.orderCost(tal));
   const def = t.a === "lair" ? LAIR_KINDS[t.k as keyof typeof LAIR_KINDS] : TRAPS[t.k as TrapKind];
@@ -183,7 +192,7 @@ export class GameScene extends Phaser.Scene {
   roomProg = new Map<string, number>();   // progression locale (estimée) sur grimoire / enclume
 
   // Prédiction du héros local
-  pred: HeroMotion = { x: 0, y: 0, dashT: 0, dashCd: 0, dashDx: 0, dashDy: 0, kbx: 0, kby: 0, speed: CLASSES.warrior.speed, slow: 0 };
+  pred: HeroMotion = { x: 0, y: 0, dashT: 0, dashCd: 0, dashDx: 0, dashDy: 0, kbx: 0, kby: 0, speed: CLASSES.warrior.speed, slow: 0, frozen: 0 };
   pending: HeroInput[] = [];
   seq = 0;
   acc = 0;
@@ -205,7 +214,11 @@ export class GameScene extends Phaser.Scene {
   binAcc = 0;
   onPossess: (on: boolean) => void = () => {};
   // Main du Maître : ce qu'elle survole (piège à saisir, monstre à gifler) et ce qu'elle tient
-  hover: { t: "trap" | "mon"; id: string; x: number; y: number; r: number } | null = null;
+  hover: { t: "trap" | "mon" | "prop"; id: string; x: number; y: number; r: number } | null = null;
+  /** Caisses et tonneaux du décor (ombre au sol + caisse, soulevée ou en vol). */
+  props = new Map<string, { img: Phaser.GameObjects.Image; shadow: Phaser.GameObjects.Ellipse; z: number; rx: number; ry: number }>();
+  /** Champions : nom au-dessus de la tête. */
+  champLabels = new Map<string, Phaser.GameObjects.Text>();
   onHand: (ev: "place" | "grab" | "slap" | "cancel") => void = () => {};
   ghost?: Phaser.GameObjects.Image;
   // Caméra : secousses (la plus forte l'emporte) et zooms animés
@@ -338,6 +351,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   setTool(t: Tool | null) {
+    // la main lâche la caisse qu'elle tenait sans la lancer
+    if (this.tool?.a === "throw" && t !== this.tool && this.room && this.state?.props?.get(this.tool.id)?.st === 1) this.room.send("dm", { a: "drop", id: this.tool.id, x: 0, y: 0 });
     this.tool = t;
     this.onToolChange(t);
   }
@@ -352,6 +367,12 @@ export class GameScene extends Phaser.Scene {
       this.tool = prev;
       if (err) { this.onError(err); return; }
       this.room!.send("dm", { a: "order", k: "2", x: b.x, y: b.y });
+      return;
+    }
+    // Champion : la case déjà choisie passe au champion suivant au lieu de se refermer
+    if (t.a === "champ" && this.tool === t) {
+      t.k = CHAMP_IDS[(CHAMP_IDS.indexOf(t.k as ChampKind) + 1) % CHAMP_IDS.length];
+      this.setTool(t);
       return;
     }
     this.setTool(this.tool === t ? null : t);
@@ -743,6 +764,10 @@ export class GameScene extends Phaser.Scene {
     this.hover = null;
     for (const v of this.heroes.values()) v.c.destroy();
     for (const v of this.monsters.values()) { v.img.destroy(); v.bar.destroy(); v.tele.destroy(); }
+    for (const v of this.props.values()) { v.img.destroy(); v.shadow.destroy(); }
+    this.props.clear();
+    for (const l of this.champLabels.values()) l.destroy();
+    this.champLabels.clear();
     for (const m of [this.traps, this.projs, this.pickups, this.zones]) for (const v of m.values()) v.destroy();
     for (const f of this.feats.values()) { f.img.destroy(); f.glow.destroy(); f.g.destroy(); f.label?.destroy(); f.deco.forEach((d) => d.destroy()); }
     this.heroes.clear(); this.monsters.clear(); this.traps.clear(); this.projs.clear(); this.pickups.clear(); this.zones.clear(); this.feats.clear();
@@ -814,6 +839,7 @@ export class GameScene extends Phaser.Scene {
     this.syncHeroes(dt);
     this.syncMonsters(dt);
     this.syncSimple(dt);
+    this.syncProps(dt);
     this.syncFeatures(dt);
     this.drawExit();
     this.updateHeart(dt);
@@ -892,8 +918,9 @@ export class GameScene extends Phaser.Scene {
       this.wantAtk = false;
       this.wantSkill = false;
       if (this.canMove(meP)) {
+        const ice = this.pred.frozen > 0;
         stepHero(this.pred, inp, this.grid!);
-        if (attack && this.localAtkCd <= 0) this.localSwing(aim, meP);
+        if (attack && this.localAtkCd <= 0 && !ice) this.localSwing(aim, meP);
       }
       this.pending.push(inp);
       this.room!.send("in", inp);
@@ -1130,6 +1157,7 @@ export class GameScene extends Phaser.Scene {
         if (p.hp < v.lastHp) v.flashUntil = this.time.now + 80;
         const cursed = p.cursed > 0;
         if (this.time.now < v.flashUntil) v.body.setTintFill(0xffffff);
+        else if (p.frozen > 0) v.body.setTint(0x9fdcff);
         else if (cursed) v.body.setTint(Math.floor(this.time.now / 160) % 2 ? 0xc080ff : 0xe0c0ff);
         else if (ally) v.body.setTint(0xb8e8c0);
         else v.body.clearTint();
@@ -1138,6 +1166,14 @@ export class GameScene extends Phaser.Scene {
       }
       v.lastHp = p.hp;
       v.bar.clear();
+      if (p.alive && p.frozen > 0) {
+        // bloc de glace autour du héros figé, qui fond (se vide) jusqu'au dégel
+        const k = Math.min(1, p.frozen / SPELLS.freeze.dur);
+        v.bar.fillStyle(0xbfe8ff, 0.28).fillRoundedRect(-14, -20, 28, 34, 5);
+        v.bar.lineStyle(2, 0xe8f8ff, 0.9).strokeRoundedRect(-14, -20, 28, 34, 5);
+        v.bar.lineStyle(2, 0xffffff, 0.7).lineBetween(-9, -15, -4, -8);
+        v.bar.fillStyle(0x9fdcff, 0.9).fillRect(-14, 17, 28 * k, 3);
+      }
       if (p.alive && p.cursed > 0) {
         const a = this.time.now / 300;
         v.bar.lineStyle(2, 0xb060ff, 0.8);
@@ -1184,6 +1220,7 @@ export class GameScene extends Phaser.Scene {
   // ── Monstres ─────────────────────────────────────────────────
   /** Durée totale de l'incantation en cours (selon l'attaque choisie par un boss). */
   windupOf(m: any, def: any): number {
+    if (isChamp(m.kind)) return m.atk === BATK.QUAKE ? CHAMP.quake.windup : m.atk === BATK.CHARGE ? CHAMP.charge.windup : m.atk === BATK.RAISE ? 1.0 : def.windup;
     if (m.kind === "boss") return m.atk === BATK.NOVA ? BOSS.nova.windup : m.atk === BATK.CHARGE ? BOSS.charge.windup : def.windup;
     if (m.kind === "lich") return m.atk === BATK.BLINK ? LICH.blink.windup : def.windup;
     if (m.kind === "spider") return m.atk === BATK.LEAP ? SPIDER.leap.windup : m.atk === BATK.WEB ? SPIDER.web.windup : def.windup;
@@ -1283,7 +1320,10 @@ export class GameScene extends Phaser.Scene {
       const grow = Math.min(1, (this.time.now - v.born) / 260);   // apparition
       const sq = v.squash * v.squash;
       const stretch = m.st === MST.WINDUP ? 0.06 * prog : 0;      // se ramasse avant de frapper
-      const es = m.elite ? 1.22 : 1;
+      const champ = isChamp(m.kind);
+      const es = champ ? CHAMP_INFO[m.kind as ChampKind].scale : m.elite ? 1.22 : 1;
+      // la couronne ajoute 9 px en haut de la texture : le corps garde son centre
+      if (champ && v.img.originY === 0.5) v.img.setOrigin(0.5, (9 + (v.img.height - 9) / 2) / v.img.height);
       v.img.setScale(es * grow * (1 + 0.28 * sq + stretch), es * grow * (1 - 0.2 * sq - stretch));
       const enraged = boss && m.hp < m.maxHp * 0.5;
       if (this.time.now < v.flashUntil) v.img.setTintFill(0xffffff);
@@ -1299,7 +1339,18 @@ export class GameScene extends Phaser.Scene {
       v.img.setVisible(visible); v.bar.setVisible(visible); v.tele.setVisible(visible || (boss && m.st === MST.WINDUP));
 
       v.bar.clear();
-      if (m.hp < m.maxHp && !boss) {
+      if (champ) {
+        // champion : barre de vie toujours affichée et nom (lisible aussi pour les héros)
+        const info = CHAMP_INFO[m.kind as ChampKind], w = 56, by = v.ry - def.radius * info.scale - 16;
+        v.bar.fillStyle(0x000000, 0.75).fillRect(v.rx - w / 2 - 1, by - 1, w + 2, 6);
+        v.bar.fillStyle(0xe04848, 1).fillRect(v.rx - w / 2, by, w * Math.max(0, m.hp / m.maxHp), 4);
+        let lb = this.champLabels.get(id);
+        if (!lb) {
+          lb = this.add.text(0, 0, MONSTERS[m.kind as MonsterKind].name, { fontFamily: PIXEL_FONT, fontSize: "13px", fontStyle: "bold", color: "#" + info.tint.toString(16).padStart(6, "0"), stroke: "#000", strokeThickness: 4, resolution: 2 }).setOrigin(0.5, 1).setDepth(16);
+          this.champLabels.set(id, lb);
+        }
+        lb.setPosition(v.rx, by - 2).setVisible(visible);
+      } else if (m.hp < m.maxHp && !boss) {
         const w = def.radius * 2;
         v.bar.fillStyle(0x000000, 0.7).fillRect(v.rx - w / 2, v.ry - def.radius - 8, w, 3);
         v.bar.fillStyle(0xe04848, 1).fillRect(v.rx - w / 2, v.ry - def.radius - 8, w * Math.max(0, m.hp / m.maxHp), 3);
@@ -1315,6 +1366,8 @@ export class GameScene extends Phaser.Scene {
       if (m.st === MST.WINDUP) {
         if (boss) {
           this.bossTelegraph(v.tele, v.rx, v.ry, m, def, prog);
+        } else if (champ) {
+          this.champTelegraph(v.tele, v.rx, v.ry, m, def, prog);
         } else if (m.kind === "necro") {
           // incantation : cercle violet qui se referme — frappe-le pour l'interrompre !
           const a = this.time.now / 200;
@@ -1340,6 +1393,12 @@ export class GameScene extends Phaser.Scene {
         const pu = 0.5 + 0.5 * Math.sin(this.time.now / 180);
         v.tele.lineStyle(3, 0xff5ad0, 0.45 + 0.35 * pu).strokeEllipse(v.rx, v.ry + def.radius * 0.6, def.radius * 3.2, def.radius * 1.3);
         v.tele.fillStyle(0xb040ff, 0.12 + 0.1 * pu).fillEllipse(v.rx, v.ry + def.radius * 0.6, def.radius * 3.2, def.radius * 1.3);
+      }
+      if (champ && visible) {
+        // cercle de commandement sous ses pieds, à sa couleur
+        const col = CHAMP_INFO[m.kind as ChampKind].tint, pu = 0.5 + 0.5 * Math.sin(this.time.now / 260);
+        v.tele.lineStyle(2, col, 0.45 + 0.3 * pu).strokeEllipse(v.rx, v.ry + def.radius * 0.8, def.radius * 3.4, def.radius * 1.3);
+        if (m.st === MST.CHARGE && Math.random() < 0.9) this.burst(v.rx - Math.cos(m.dir) * 16, v.ry - Math.sin(m.dir) * 16 + 8, 0x6a5a7a, 2, 60);
       }
       if (m.elite && visible) {
         v.tele.lineStyle(2, 0xffd060, 0.55).strokeEllipse(v.rx, v.ry + def.radius * 0.7, def.radius * 2.6, def.radius);
@@ -1378,6 +1437,7 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({ targets: img, alpha: 0, delay: big ? 900 : 380, duration: big ? 1200 : 500, onComplete: () => img.destroy() });
       } else v.img.destroy();
       v.bar.destroy(); v.tele.destroy(); this.monsters.delete(id);
+      this.champLabels.get(id)?.destroy(); this.champLabels.delete(id);
     }
   }
 
@@ -1786,6 +1846,23 @@ export class GameScene extends Phaser.Scene {
 
     if (this.tool?.a === "order" && !bossOf(s)) this.setTool(null);
     if (this.tool?.a === "move" && !s.traps.has(this.tool.id)) this.setTool(null);   // le piège tenu a disparu
+    if (this.tool?.a === "throw") {
+      // caisse dans la main : portée du lancer, arc de la trajectoire et zone d'impact
+      const pr = s.props?.get(this.tool.id);
+      if (!pr) { this.setTool(null); return; }
+      const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+      const why = this.placementError(wp.x, wp.y), col = why ? 0xff4040 : 0x50ff80;
+      const B = pr.kind === "barrel" ? CRATE.barrel : CRATE.crate;
+      g.lineStyle(1.5, 0xc9a0ff, 0.4).strokeCircle(pr.x, pr.y, CRATE.range);
+      const d = Math.hypot(wp.x - pr.x, wp.y - pr.y), n = Math.max(4, Math.floor(d / 16));
+      for (let i = 1; i < n; i++) {
+        const t = i / n, h = Math.sin(t * Math.PI) * Math.min(90, 30 + d * 0.25);
+        g.fillStyle(col, 0.7).fillCircle(pr.x + (wp.x - pr.x) * t, pr.y + (wp.y - pr.y) * t - h, 2.2);
+      }
+      g.lineStyle(2, col, 0.9).strokeCircle(wp.x, wp.y, B.radius);
+      g.fillStyle(col, 0.18).fillCircle(wp.x, wp.y, B.radius);
+      return;
+    }
     if (!this.tool) { this.updateHover(g); return; }
     const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
     const why = this.placementError(wp.x, wp.y);
@@ -1819,8 +1896,24 @@ export class GameScene extends Phaser.Scene {
       if (c) { g.lineStyle(2, col, 0.9).strokeCircle(c.x, c.y, 22); g.fillStyle(col, 0.18).fillCircle(c.x, c.y, 22); this.showGhost("mon_mimic", c.x, c.y - 4, !!why); }
       return;
     }
-    if (this.tool.a === "spell") {
-      if (this.tool.k === "rocks") { r = SPELLS.rocks.radius; g.lineStyle(2, col, 0.9).strokeCircle(x, y, r); }
+    if (this.tool.a === "champ") {
+      // champion : son rayon de garde (il se réveille quand un héros y entre à vue)
+      x = (Math.floor(x / TILE) + 0.5) * TILE; y = (Math.floor(y / TILE) + 0.5) * TILE;
+      const k = this.tool.k as ChampKind, info = CHAMP_INFO[k];
+      g.lineStyle(1.5, info.tint, 0.5).strokeCircle(x, y, MONSTERS[k].aggro);
+      g.fillStyle(info.tint, 0.05).fillCircle(x, y, MONSTERS[k].aggro);
+      r = MONSTERS[k].radius + 6; g.lineStyle(2, col, 0.9).strokeCircle(x, y, r);
+      this.showGhost(`mon_${k}`, x, y - 8, !!why);
+      if (this.ghost) this.ghost.setScale(info.scale);
+    } else if (this.tool.a === "spell") {
+      if (this.tool.k === "rocks" || this.tool.k === "freeze" || this.tool.k === "gust") {
+        r = SPELLS[this.tool.k].radius;
+        g.lineStyle(2, why ? col : this.tool.k === "freeze" ? 0x9fdcff : this.tool.k === "gust" ? 0xe0e8f0 : col, 0.9).strokeCircle(x, y, r);
+        if (this.tool.k === "gust" && !why) for (let i = 0; i < 8; i++) {
+          const a = i * Math.PI / 4;
+          g.lineStyle(2, 0xe0e8f0, 0.6).lineBetween(x + Math.cos(a) * r * 0.7, y + Math.sin(a) * r * 0.7, x + Math.cos(a) * r * 1.25, y + Math.sin(a) * r * 1.25);
+        }
+      }
       else if (this.tool.k === "curse") {
         const h = this.curseTarget(x, y);
         if (h) { x = h.x; y = h.y; }
@@ -1875,7 +1968,7 @@ export class GameScene extends Phaser.Scene {
   showGhost(key: string, x: number, y: number, bad: boolean, angle = 0) {
     if (!this.ghost) this.ghost = this.add.image(x, y, key).setDepth(58);
     const bob = Math.sin(this.time.now / 160) * 1.5;
-    this.ghost.setTexture(key).setPosition(x, y - 3 + bob).setAngle(angle).setVisible(true)
+    this.ghost.setTexture(key).setPosition(x, y - 3 + bob).setAngle(angle).setVisible(true).setScale(1)
       .setAlpha(bad ? 0.4 : 0.7).setTint(bad ? 0xff7070 : 0xffffff);
   }
 
@@ -1891,6 +1984,12 @@ export class GameScene extends Phaser.Scene {
       const r = MONSTERS[m.kind as MonsterKind].radius + 10, d = Math.hypot(v.rx - wp.x, v.ry - wp.y);
       if (d < r && d < best.d) { best.d = d; best.h = { t: "mon", id, x: v.rx, y: v.ry, r }; }
     });
+    // caisses et tonneaux au sol : la main peut les saisir (une fois les portes ouvertes)
+    if (s.phase === "run") s.props?.forEach((pr: any, id: string) => {
+      if (pr.st !== 0) return;
+      const d = Math.hypot(pr.x - wp.x, pr.y - wp.y);
+      if (d < 16 && d < best.d) { best.d = d; best.h = { t: "prop", id, x: pr.x, y: pr.y, r: 16 }; }
+    });
     if (!best.h) s.traps.forEach((t: any, id: string) => {
       const d = Math.max(Math.abs(t.x - wp.x), Math.abs(t.y - wp.y));
       if (d < HAND.grabRadius && d < best.d) { best.d = d; best.h = { t: "trap", id, x: t.x, y: t.y, r: 16 }; }
@@ -1898,8 +1997,8 @@ export class GameScene extends Phaser.Scene {
     const h = this.hover = best.h;
     if (!h) return;
     const pu = 0.5 + 0.5 * Math.sin(this.time.now / 140);
-    if (h.t === "trap") {
-      // coins de saisie autour du piège
+    if (h.t === "trap" || h.t === "prop") {
+      // coins de saisie autour du piège (ou de la caisse)
       const a = 15 + pu * 2.5, c = 7;
       g.lineStyle(2, 0xe0b0ff, 0.95);
       for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
@@ -1922,6 +2021,15 @@ export class GameScene extends Phaser.Scene {
       if (!t) return false;
       if (t.st === TST.ARMING || t.st === TST.ACTIVE) { this.onError("Ce piège est en train de se déclencher."); return true; }
       this.setTool({ a: "move", k: t.kind, label: TRAPS[t.kind as TrapKind].name, key: "", id: h.id });
+      this.onHand("grab");
+      play("grab");
+      return true;
+    }
+    if (h.t === "prop") {
+      const pr = s.props?.get(h.id);
+      if (!pr || pr.st !== 0) return false;
+      this.room.send("dm", { a: "lift", id: h.id, x: pr.x, y: pr.y });
+      this.setTool({ a: "throw", k: pr.kind, label: pr.kind === "barrel" ? "Tonneau" : "Caisse", key: "", id: h.id });
       this.onHand("grab");
       play("grab");
       return true;
@@ -1953,7 +2061,7 @@ export class GameScene extends Phaser.Scene {
     if (s.phase !== "run") return "Les sorts ne servent qu'une fois les portes ouvertes.";
     if (spellCd(s, t.k) > 0) return `${t.label} : encore ${Math.ceil(spellCd(s, t.k))} s.`;
     if (t.k === "curse" && !this.curseTarget(x, y)) return "Vise un héros.";
-    if (t.k === "rocks") {
+    if (t.k === "rocks" || t.k === "freeze" || t.k === "gust") {
       const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
       if (!this.grid!.isFloor(tx, ty)) return "Il faut viser le sol du donjon.";
       if (this.entrance && tileInRect(tx, ty, this.entrance, 1)) return "Interdit dans la salle d'entrée.";
@@ -1986,6 +2094,23 @@ export class GameScene extends Phaser.Scene {
     if (!g || !this.tool) return "—";
     if (this.tool.a === "spell") return this.spellError(x, y);
     if (this.tool.a === "order") return this.orderError(x, y);
+    if (this.tool.a === "throw") {
+      const pr = s.props?.get(this.tool.id);
+      if (!pr) return "Cette caisse n'existe plus.";
+      if (s.cdThrow > 0) return "La main reprend son souffle.";
+      if (Math.hypot(x - pr.x, y - pr.y) > CRATE.range) return "Trop loin pour un lancer.";
+      if (!g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE))) return "Il faut viser le sol du donjon.";
+      if (this.entrance && tileInRect(Math.floor(x / TILE), Math.floor(y / TILE), this.entrance, 1)) return "Interdit dans la salle d'entrée.";
+      if (s.mana < CRATE.cost) return "Pas assez de mana.";
+      return null;
+    }
+    if (this.tool.a === "champ") {
+      const max = champMax(s.dmLevel);
+      if (champCount(s) >= max) return `Pas plus de ${max} champion${max > 1 ? "s" : ""} à la fois${max < 3 ? " (monte de niveau pour en avoir plus)" : ""}.`;
+      if (s.phase === "run" && s.cdChamp > 0) return `Prochain champion dans ${Math.ceil(s.cdChamp)} s.`;
+      const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+      if (g.isFloor(tx, ty) && g.circleHitsWall((tx + 0.5) * TILE, (ty + 0.5) * TILE, MONSTERS[this.tool.k as MonsterKind].radius)) return "Trop étroit ici pour un champion.";
+    }
     if (this.tool.a === "wave") {
       if (s.phase !== "run") return "Les pillards attendent l'ouverture des portes.";
       if (s.cdWave > 0) return `Prochaine meute dans ${Math.ceil(s.cdWave)} s.`;
@@ -2052,7 +2177,8 @@ export class GameScene extends Phaser.Scene {
     const chest = t.a === "mimic" ? this.chestAt(wp.x, wp.y) : null;
     this.room!.send("dm", chest ? { a: "mimic", id: chest.id, x: chest.x, y: chest.y } : { a: t.a, k: t.k, x: wp.x, y: wp.y, id: t.id });
     this.onHand("place");
-    if (t.a === "spell" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave") this.setTool(null);   // un sort = un clic ; un piège déplacé est reposé
+    if (t.a === "throw") { this.tool = null; this.onToolChange(null); return; }   // la caisse est partie (pas de « drop »)
+    if (t.a === "spell" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ") this.setTool(null);   // un sort = un clic ; un piège déplacé est reposé
   }
 
   // ── Effets (messages "fx" du serveur) ────────────────────────
@@ -2142,6 +2268,90 @@ export class GameScene extends Phaser.Scene {
       const me = this.heroes.get(this.me);
       if (me && Math.hypot(me.rx - x, me.ry - y) < R + 60) this.shake(delay * 1000, 0.0015);
     }
+  }
+
+  /** Télégraphes des champions : Séisme (cercle), charge (couloir), âmes (éventail), relève (cercle violet), coup (arc). */
+  champTelegraph(g: Phaser.GameObjects.Graphics, x: number, y: number, m: any, def: any, prog: number) {
+    const flick = 0.75 + 0.25 * Math.sin(this.time.now / 45);
+    if (m.atk === BATK.QUAKE) {
+      const R = CHAMP.quake.radius + HERO.radius;
+      g.fillStyle(0xff4020, (0.1 + 0.25 * prog) * flick).fillCircle(x, y, R);
+      g.lineStyle(3, 0xff6030, 0.6 + 0.4 * prog).strokeCircle(x, y, R);
+      g.lineStyle(2, 0xffc080, 0.9).strokeCircle(x, y, R * prog);
+    } else if (m.atk === BATK.CHARGE) {
+      const len = CHAMP.charge.speed * CHAMP.charge.time, w = def.radius + HERO.radius, c = Math.cos(m.dir), sn = Math.sin(m.dir);
+      const pts = [[0, -w], [len, -w], [len, w], [0, w]].map(([a, b]) => new Phaser.Math.Vector2(x + c * a - sn * b, y + sn * a + c * b));
+      g.fillStyle(0xff3020, (0.1 + 0.25 * prog) * flick).fillPoints(pts, true);
+      g.lineStyle(2, 0xff5030, 0.5 + 0.5 * prog).strokePoints(pts, true);
+      g.fillStyle(0xffa080, 0.6).fillCircle(x + c * len * prog, y + sn * len * prog, 4);
+    } else if (m.atk === BATK.VOLLEY) {
+      const V = CHAMP.volley, len = 220;
+      for (let i = 0; i < V.n; i++) {
+        const a = m.dir - V.spread + (2 * V.spread * i) / (V.n - 1);
+        g.lineStyle(2, 0x7ff0c0, (0.2 + 0.55 * prog) * flick);
+        g.lineBetween(x + Math.cos(a) * 18, y + Math.sin(a) * 18, x + Math.cos(a) * len, y + Math.sin(a) * len);
+      }
+    } else if (m.atk === BATK.RAISE) {
+      g.lineStyle(2, 0x70f0c0, 0.4 + 0.5 * prog).strokeCircle(x, y, 44 - 16 * prog);
+      g.fillStyle(0x70f0c0, 0.1 + 0.2 * prog).fillCircle(x, y, 44 - 16 * prog);
+    } else {
+      const r = def.range + def.radius + HERO.radius;
+      g.fillStyle(0xff2020, 0.12 + 0.3 * prog);
+      g.slice(x, y, r, m.dir - Math.PI * 0.42, m.dir + Math.PI * 0.42, false).fillPath();
+      g.lineStyle(2, 0xff4040, 0.4 + 0.5 * prog);
+      g.beginPath(); g.arc(x, y, r * prog, m.dir - Math.PI * 0.42, m.dir + Math.PI * 0.42); g.strokePath();
+    }
+  }
+
+  /** Caisses et tonneaux : ombre au sol, caisse qui flotte dans la main du Maître ou vole vers sa cible. */
+  syncProps(dt: number) {
+    const s = this.state, seen = new Set<string>();
+    s.props?.forEach((pr: any, id: string) => {
+      seen.add(id);
+      let v = this.props.get(id);
+      if (!v) {
+        v = {
+          img: this.add.image(pr.x, pr.y, pr.kind).setDepth(7).setFlipX(Math.random() < 0.5),
+          shadow: this.add.ellipse(pr.x, pr.y + 9, 24, 9, 0x000000, 0.35).setDepth(3),
+          z: pr.z, rx: pr.x, ry: pr.y,
+        };
+        this.props.set(id, v);
+      }
+      const k = lerpK(dt, pr.st === 2 ? 30 : 12);
+      v.z += (pr.z - v.z) * k; v.rx += (pr.x - v.rx) * k; v.ry += (pr.y - v.ry) * k;
+      const wob = pr.st === 1 ? Math.sin(this.time.now / 90) * 2 : 0;
+      const ix = v.rx, iy = v.ry;
+      v.img.setPosition(ix + wob, iy - v.z).setDepth(v.z > 4 ? 41 : 7);
+      v.img.setRotation(pr.st === 2 ? v.img.rotation + dt * 9 : pr.st === 1 ? Math.sin(this.time.now / 160) * 0.15 : 0);
+      // tenue par la main : lueur violette (les héros voient qu'elle va partir)
+      if (pr.st === 1) v.img.setTint(Math.floor(this.time.now / 120) % 2 ? 0xd8b8ff : 0xffffff); else v.img.clearTint();
+      if (this.role === "dm" && this.hover?.t === "prop" && this.hover.id === id) v.img.setTint(0xe0c8ff);
+      v.shadow.setPosition(ix, iy + 9).setScale(Math.max(0.4, 1 - v.z / 160)).setAlpha(0.35 + Math.min(0.25, v.z / 300));
+      const vis = this.heroCanSee(ix, iy);
+      v.img.setVisible(vis); v.shadow.setVisible(vis);
+    });
+    for (const [id, v] of this.props) if (!seen.has(id)) { v.img.destroy(); v.shadow.destroy(); this.props.delete(id); }
+    if (this.tool?.a === "throw" && !s.props?.has(this.tool.id)) this.setTool(null);
+  }
+
+  /** Avertissement au sol (Gel, Bourrasque, caisse lancée) : un cercle qui se remplit jusqu'à l'impact. */
+  groundWarning(x: number, y: number, R: number, color: number, delay: number, style: "fill" | "swirl" = "fill", msg?: string) {
+    this.fps.onZone(x, y, R, color, delay, msg);
+    const g = this.add.graphics().setDepth(55).setPosition(x, y);
+    this.tweens.addCounter({
+      from: 0, to: 1, duration: delay * 1000,
+      onUpdate: (tw) => {
+        const k = tw.getValue() ?? 0;
+        g.clear();
+        g.fillStyle(color, 0.12 + 0.18 * k).fillCircle(0, 0, R);
+        g.lineStyle(2, color, 0.5 + 0.5 * k).strokeCircle(0, 0, R);
+        if (style === "swirl") {
+          const a = this.time.now / 120;
+          for (let i = 0; i < 3; i++) { g.lineStyle(2, 0xffffff, 0.6 * k); g.beginPath(); g.arc(0, 0, R * (0.35 + 0.2 * i), a + i * 2.1, a + i * 2.1 + 1.6); g.strokePath(); }
+        } else g.fillStyle(color, 0.15 + 0.3 * k).fillCircle(0, 0, R * k);
+      },
+      onComplete: () => g.destroy(),
+    });
   }
 
   /** Télégraphes du Gardien : cône (masse), couloir (charge), cercle (onde de choc). */
@@ -2863,6 +3073,75 @@ export class GameScene extends Phaser.Scene {
         if (m.id === this.me) this.flash(250, 0, 0, 0);
         break;
       case "rockwarn": this.rockWarning(m.x, m.y, m.d); play("rumble", m); break;
+      // ── Pouvoirs du Maître : Gel, Bourrasque, caisses lancées ──
+      case "freezewarn":
+        this.groundWarning(m.x, m.y, m.r, 0x9fdcff, m.d, "fill", "Givre : sortez du cercle !");
+        play("cast", m, 0.7);
+        if (this.role === "hero") { const me = this.heroes.get(this.me); if (me && Math.hypot(me.rx - m.x, me.ry - m.y) < m.r + 40) this.floatText(me.rx, me.ry - 40, "Givre ! Sors du cercle", "#bfe8ff", 15, 900); }
+        break;
+      case "freeze": {
+        this.ring(m.x, m.y, m.r, 0xbfe8ff, 450);
+        this.burst(m.x, m.y, 0xd8f4ff, 18, 160);
+        play("freeze", m, 1);
+        for (const id of m.ids ?? []) {
+          const v = this.heroes.get(id);
+          if (!v) continue;
+          this.floatText(v.rx, v.ry - 36, "Gelé !", "#bfe8ff", 16, 1200);
+          if (id === this.me) { this.flash(220, 160, 220, 255); this.shake(160, 0.004); }
+        }
+        break;
+      }
+      case "gustwarn": this.groundWarning(m.x, m.y, m.r, 0xe0e8f0, m.d, "swirl", "Bourrasque : écartez-vous !"); play("rumble", m, 0.6); break;
+      case "gust":
+        this.ring(m.x, m.y, m.r, 0xf0f4ff, 380);
+        this.ring(m.x, m.y, m.r * 0.5, 0xffffff, 260);
+        this.burst(m.x, m.y, 0xc8c0b0, 20, 320);
+        play("whirl", m, 1);
+        break;
+      case "throw": this.groundWarning(m.x, m.y, m.r, m.k === "barrel" ? 0xff8030 : 0xffc060, m.d, "fill", m.k === "barrel" ? "Un tonneau arrive : écartez-vous !" : "Une caisse arrive : écartez-vous !"); play("grab", m, 0.8); break;
+      case "smash":
+        if (m.k === "barrel") {
+          this.ring(m.x, m.y, m.r, 0xff8030, 400);
+          this.burst(m.x, m.y, 0xff9030, 24, 280);
+          this.decal(m.x, m.y, 0x201008, 1.8);
+          play("boom", m, 1);
+        } else {
+          this.ring(m.x, m.y, m.r, 0xd0a060, 300);
+          play("wallHit", m, 1);
+        }
+        this.burst(m.x, m.y, 0x8a5428, 16, 220);
+        if (this.heroCanSee(m.x, m.y)) {
+          for (let i = 0; i < 6; i++) {
+            // planches qui volent
+            const a = Math.random() * Math.PI * 2, d = 20 + Math.random() * 30;
+            const pl = this.add.rectangle(m.x, m.y, 10, 3, 0x7a4e2c).setDepth(30).setRotation(a);
+            this.tweens.add({ targets: pl, x: m.x + Math.cos(a) * d, y: m.y + Math.sin(a) * d, angle: 360, duration: 380, ease: "Quad.easeOut" });
+            this.tweens.add({ targets: pl, alpha: 0, delay: 1200, duration: 600, onComplete: () => pl.destroy() });
+          }
+          const me = this.heroes.get(this.me);
+          this.shake(m.k === "barrel" ? 260 : 160, me && Math.hypot(me.rx - m.x, me.ry - m.y) < 200 ? 0.009 : 0.004);
+        }
+        break;
+      case "propdrop": this.burst(m.x, m.y, 0x8a7a6a, 6, 60); break;
+      // ── Champions ──
+      case "champ": {
+        const info = CHAMP_INFO[m.k as ChampKind];
+        if (!info) break;
+        this.ring(m.x, m.y, 40, info.tint, 500);
+        this.burst(m.x, m.y, info.tint, 16, 150);
+        if (this.role === "dm") this.floatText(m.x, m.y - 50, `${MONSTERS[m.k as MonsterKind].name} garde ces lieux`, "#" + info.tint.toString(16).padStart(6, "0"), 15, 1600);
+        play("elite", m, 1);
+        break;
+      }
+      case "champdown": {
+        const info = CHAMP_INFO[m.k as ChampKind];
+        if (!info) break;
+        for (let i = 0; i < 3; i++) this.time.delayedCall(i * 150, () => { this.burst(m.x, m.y, i % 2 ? info.tint : 0xffe080, 14, 200); this.ring(m.x, m.y, 40 + i * 25, info.tint, 400); });
+        this.debris(m.x, m.y, info.base);
+        this.floatText(m.x, m.y - 46, `${MONSTERS[m.k as MonsterKind].name} vaincu !`, "#ffe080", 17, 1800);
+        play("bossDie", m, 0.7);
+        break;
+      }
       case "rocks": this.rockFall(m.x, m.y); play("rocks", m); break;
       case "go":
         play("go"); startAmbience(); startMusic(0);

@@ -4,7 +4,7 @@
 //  (feu, étincelles, halo de vision).
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
-import { CLASS_IDS, GAME, HERO_COLORS, TILE, type Biome, type HeroClass } from "../../shared/constants";
+import { CHAMP_IDS, CHAMP_INFO, CLASS_IDS, GAME, HERO_COLORS, TILE, type Biome, type ChampKind, type HeroClass } from "../../shared/constants";
 import { FLOOR, Grid, LAVA, WATER, mulberry32, tileInRect, type Rect } from "../../shared/dungeon";
 import { LOOKS, PARALLAX_SIZE, WALL_PIPE, biomeFloor, biomeTorch, biomeWallFace, biomeWallTop, parallaxTextures, pickProp, terrainFrames, terrainTile } from "./biomes";
 import {
@@ -71,6 +71,11 @@ export function makeTextures(scene: Phaser.Scene) {
     const hd = monHD(k, f);
     pixTex(scene, `mon_${k}${f ? `_${f}` : ""}`, hd ?? rasterize(g, PAL, { shadow: 0.8 }), hd ? 1 : 2);
   });
+  // Champions (mini-boss du Maître) : le monstre d'origine, recoloré et couronné
+  for (const k of CHAMP_IDS) for (let f = 0; f < MON_FRAMES; f++) {
+    const img = champImage(k, f);
+    if (img) pixTex(scene, `mon_${k}${f ? `_${f}` : ""}`, img, 1);
+  }
   // Repaires du Maître : une texture par espèce produite (2 images : les yeux clignent)
   for (const [k, [hi, lo]] of Object.entries(LAIR_GLOW)) for (let f = 0; f < 2; f++) {
     pixTex(scene, `lair_${k}${f ? "_1" : ""}`, rasterize(lairGrid(f), { ...PAL, "@": hi, "%": lo }, { shadow: 0.95 }));
@@ -175,6 +180,15 @@ export function paletteIcon(kind: string): HTMLCanvasElement {
     if (MON[k]) { const m = monHD(k, 0); if (m) { c.imageSmoothingEnabled = false; c.drawImage(toCanvas(m), 20, 12, m.w * 0.8, m.h * 0.8); } else blit(c, rasterize(MON[k][0], PAL), 22, 14, 1.6); }
     return cv;
   }
+  if (CHAMP_IDS.includes(kind as ChampKind)) {
+    const m = champImage(kind as ChampKind, 0);
+    if (m) {
+      const k = Math.min(1.2, 46 / Math.max(m.w, m.h));
+      c.imageSmoothingEnabled = false;
+      c.drawImage(toCanvas(m), Math.floor((48 - m.w * k) / 2), Math.floor((48 - m.h * k) / 2), m.w * k, m.h * k);
+    }
+    return cv;
+  }
   if (MON[kind]) {
     // version détaillée, réduite pour tenir dans l'icône si besoin
     const m = monHD(kind, 0);
@@ -195,6 +209,23 @@ export function paletteIcon(kind: string): HTMLCanvasElement {
     circle(c, 18, 20, 4, "#f0d0ff"); circle(c, 30, 20, 4, "#f0d0ff");
     c.fillStyle = "#f0d0ff"; c.fillRect(19, 31, 10, 6);
     c.fillStyle = "#3a1450"; c.fillRect(22, 31, 1.5, 6); c.fillRect(25, 31, 1.5, 6);
+  } else if (kind === "freeze") {
+    // flocon de givre
+    circle(c, 24, 24, 17, "#12304a", "#9fdcff", 2);
+    c.strokeStyle = "#e8f8ff"; c.lineWidth = 3; c.lineCap = "round";
+    for (let i = 0; i < 3; i++) {
+      const a = i * Math.PI / 3;
+      c.beginPath(); c.moveTo(24 - Math.cos(a) * 12, 24 - Math.sin(a) * 12); c.lineTo(24 + Math.cos(a) * 12, 24 + Math.sin(a) * 12); c.stroke();
+    }
+    circle(c, 24, 24, 3, "#ffffff");
+  } else if (kind === "gust") {
+    // tourbillon de vent
+    c.strokeStyle = "#e0e8f0"; c.lineCap = "round";
+    for (let i = 0; i < 3; i++) {
+      c.lineWidth = 3 - i * 0.6;
+      c.beginPath(); c.arc(24, 24, 7 + i * 6, i * 2.1, i * 2.1 + 3.6); c.stroke();
+    }
+    c.fillStyle = "#bfc8d0"; c.fillRect(6, 38, 6, 3); c.fillRect(36, 9, 6, 3);
   } else if (kind === "rocks") {
     const r = rasterize(ITEMS.rock, PAL);
     blit(c, r, 2, 18, 2); blit(c, r, 22, 22, 2); blit(c, r, 12, 4, 2);
@@ -352,4 +383,54 @@ export function makeParallaxTextures(scene: Phaser.Scene, biome: Biome, seed: nu
     canvasTex(scene, `px_${k}`, PARALLAX_SIZE, PARALLAX_SIZE, (c) => blit(c, t[k], 0, 0, 1));
     scene.textures.get(`px_${k}`).setFilter(k === "mist" ? Phaser.Textures.FilterMode.LINEAR : Phaser.Textures.FilterMode.NEAREST);
   }
+}
+
+/** Couleurs d'un champion : même dessin que le monstre d'origine, autre teinte. */
+function champColor(k: ChampKind, r: number, g: number, b: number): [number, number, number] {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), sat = mx - mn, v = (r + g + b) / 3;
+  if (k === "warlord") return [Math.min(255, r * 1.05 + 10), g * 0.62, b * 0.62];          // ogre de guerre rougeâtre
+  if (k === "bonelord") return sat < 40 ? [v * 0.85, v * 0.98, v * 0.9] : [r * 0.35, b * 0.95, Math.min(255, b * 0.7 + g * 0.3)];   // robe verte, os pâles
+  // chevalier noir : os en fer sombre, éclats violets
+  return sat < 46 ? [v * 0.34 + 8, v * 0.32 + 6, v * 0.46 + 14] : [Math.min(255, r * 0.8 + 40), g * 0.4, Math.min(255, b * 0.9 + 60)];
+}
+
+/** Sprite d'un champion : recoloration du monstre d'origine et couronne dorée au-dessus de la tête. */
+function champImage(k: ChampKind, f: number): PixImage | null {
+  const src = monHD(CHAMP_INFO[k].base, f);
+  if (!src) return null;
+  const PAD = 9, w = src.w, h = src.h + PAD, data = new Uint8ClampedArray(w * h * 4);
+  let top = -1, x0 = w, x1 = -1;
+  for (let y = 0; y < src.h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4, o = ((y + PAD) * w + x) * 4;
+    const a = src.data[i + 3];
+    if (!a) continue;
+    const [r, g, b] = champColor(k, src.data[i], src.data[i + 1], src.data[i + 2]);
+    data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = a;
+    // haut de la tête : pixel opaque le plus haut à gauche de l'arme (toujours tenue à droite)
+    if (a > 200 && x < w * 0.6) {
+      if (top < 0) top = y;
+      if (y <= top + 1) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
+    }
+  }
+  if (top >= 0) {
+    // couronne : 9 × 7 px, contour sombre
+    const crown = [
+      "k.k.k.k.k",
+      "kYkYkYkYk",
+      "kYYYYYYYk",
+      "kYrYYYrYk",
+      "kYYYYYYYk",
+      "kyyyyyyyk",
+      "kkkkkkkkk",
+    ];
+    const cx = Math.round((x0 + x1) / 2) - 4, cy = top + PAD - 5;
+    const col: Record<string, [number, number, number]> = { k: [26, 18, 24], Y: [245, 200, 76], y: [181, 131, 42], r: [216, 64, 58] };
+    crown.forEach((row, yy) => [...row].forEach((ch, xx) => {
+      const c = col[ch], X = cx + xx, Y = cy + yy;
+      if (!c || X < 0 || X >= w || Y < 0 || Y >= h) return;
+      const o = (Y * w + X) * 4;
+      data[o] = c[0]; data[o + 1] = c[1]; data[o + 2] = c[2]; data[o + 3] = 255;
+    }));
+  }
+  return { w, h, data };
 }

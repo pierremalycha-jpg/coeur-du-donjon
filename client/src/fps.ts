@@ -49,7 +49,7 @@ export interface Sprite3D {
   wk?: number;                 // facteur de largeur (écrasement)
   aura?: number;               // 0xRRGGBB : liseré lumineux (monstre incarné par le Maître)
   /** Nom et barre de vie à afficher au-dessus (dessinés par l'interface). */
-  label?: { name: string; hp: number; color: number; boss?: boolean };
+  label?: { name: string; hp: number; color: number; boss?: boolean; foe?: boolean };
   /** Retourné par render : position à l'écran (pour les étiquettes HTML). */
   out?: { sx: number; sy: number; scale: number; visible: boolean; depth: number };
 }
