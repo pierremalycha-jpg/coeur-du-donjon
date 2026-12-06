@@ -17,23 +17,23 @@ export const PATCH_RATE_MS = 1000 / 30;
 export const GAME = {
   maxHeroes: 4,
   prepTime: 35,           // s — phase de préparation du Maître du Donjon
-  runTime: 240,           // s — temps imparti aux héros
+  runTime: 180,           // s — temps imparti aux héros
   endTime: 12,            // s — écran de fin avant retour au salon
-  heartHp: 2600,             // PV du cœur pour 1 héros
-  heartHpPerExtraHero: 0.6,  // +60 % par héros supplémentaire
+  heartHp: 8500,             // PV du cœur pour 1 héros
+  heartHpPerExtraHero: 0.8,  // +80 % par héros supplémentaire
   manaPerExtraHero: 0.35,    // +35 % de régénération de mana par héros supplémentaire
   heartRadius: 26,
   heartPulseEvery: 5,     // s — onde de choc défensive du cœur
   heartPulseRange: 4.5 * TILE,
-  heartPulseDmg: 20,
+  heartPulseDmg: 28,
   heartPulseKnock: 520,
-  manaStart: 40,
+  manaStart: 60,
   manaMax: 120,
   soulMana: 18,           // mana gagné par le Maître à chaque héros mis K.O.
   panicRegen: 1.4,        // régénération ×1,4 quand le cœur est sous 50 %
-  manaRegenStart: 3,      // mana/s en début de partie
+  manaRegenStart: 4,      // mana/s en début de partie
   manaRegenEnd: 6.5,      // mana/s en fin de partie (le MJ monte en puissance)
-  prepGold: 220,
+  prepGold: 280,
   heroVision: 7 * TILE,
   spawnMinDist: 7.5 * TILE, // le MJ ne peut pas faire apparaître dans la vision des héros
   trapMinDist: 4 * TILE,
@@ -90,8 +90,8 @@ export const HERO = {
   comboMult: 1.7,
   comboKnock: 520,
   respawn: 6,
-  xpBase: 80,
-  xpPerLevel: 45,
+  xpBase: 110,
+  xpPerLevel: 65,
   shareXp: 0.5,             // part d'XP donnée aux autres héros
 };
 
@@ -173,7 +173,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
   // Le nécromancien n'attaque pas : il garde ses distances et relève des squelettes.
   // Le frapper pendant son incantation (cercle violet) l'interrompt.
   // Boss : jamais posé par le Maître, il se réveille quand le cœur tombe à 50 %
-  boss: { name: "Gardien du cœur", hp: 1700, speed: 70, radius: 24, dmg: 30, range: 58, windup: 0.85, recover: 0.8, xp: 300, cost: 0, prepCost: 0, knock: 620, aggro: 99 * TILE },
+  boss: { name: "Gardien du cœur", hp: 2200, speed: 70, radius: 24, dmg: 30, range: 58, windup: 0.85, recover: 0.8, xp: 300, cost: 0, prepCost: 0, knock: 620, aggro: 99 * TILE },
   lich: { name: "Liche", hp: 1000, speed: 62, radius: 18, dmg: 14, range: 8 * TILE, windup: 0.8, recover: 0.55, xp: 300, cost: 0, prepCost: 0, knock: 160, aggro: 99 * TILE },
   spider: { name: "Reine araignée", hp: 1600, speed: 96, radius: 22, dmg: 24, range: 40, windup: 0.5, recover: 0.6, xp: 300, cost: 0, prepCost: 0, knock: 420, aggro: 99 * TILE },
   // petite araignée pondue par la Reine (jamais posée par le Maître)
@@ -185,7 +185,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
 
 export const BOSS = {
   wakeAt: 0.5,              // fraction des PV du cœur qui réveille le Gardien
-  hpPerExtraHero: 0.75,
+  hpPerExtraHero: 1.0,
   enragedSpeed: 100,        // sous 50 % de PV : plus rapide, nova et invocations
   slamHalfArc: Math.PI * 0.45,
   charge: { windup: 0.75, speed: 540, time: 0.55, dmg: 26, knock: 680, minDist: 3 * TILE, maxDist: 9 * TILE },
