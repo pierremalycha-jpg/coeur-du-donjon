@@ -30,7 +30,7 @@ const ent = bfs(grid, [{ tx: Math.floor(s.entranceX / TILE), ty: Math.floor(s.en
 const lairs = () => [...s.monsters.entries()].filter(([, m]: any) => m.kind === "lair") as [string, any][];
 // tuiles de sol sec loin de l'entrée et du cœur, espacées les unes des autres
 const spots: { x: number; y: number }[] = [];
-for (let i = 0; i < ent.length && spots.length < LAIR.max[3] + 4; i += 5) {
+for (let i = 0; i < ent.length && spots.length < LAIR.max[3] + 4; i += 3) {
   if (ent[i] < 35 || grid.tiles[i] !== 1) continue;
   const x = (i % grid.w + 0.5) * TILE, y = (Math.floor(i / grid.w) + 0.5) * TILE;
   if (Math.hypot(x - s.heart.x, y - s.heart.y) < 4 * TILE) continue;
