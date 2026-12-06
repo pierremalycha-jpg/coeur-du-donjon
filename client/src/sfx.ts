@@ -1,0 +1,330 @@
+// ─────────────────────────────────────────────────────────────
+//  Sons du jeu, synthétisés en direct avec Web Audio :
+//  aucun fichier audio à télécharger. Volume réglable, M = muet.
+// ─────────────────────────────────────────────────────────────
+
+import { onSettings, settings } from "./settings";
+
+type Wave = OscillatorType;
+
+let ctx: AudioContext | null = null;
+let master: GainNode;
+let sfxBus: GainNode;
+let musicBus: GainNode;
+let noiseBuf: AudioBuffer;
+let muted = localStorage.getItem("cdd-muted") === "1";
+const listeners: ((m: boolean) => void)[] = [];
+
+/** Doit être appelé lors d'un geste de l'utilisateur (clic, touche) : les navigateurs l'exigent. */
+export function unlockAudio() {
+  if (ctx) { if (ctx.state === "suspended") void ctx.resume(); return; }
+  const AC = window.AudioContext ?? (window as any).webkitAudioContext;
+  if (!AC) return;
+  ctx = new AC();
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -14; comp.ratio.value = 4;
+  comp.connect(ctx.destination);
+  master = ctx.createGain();
+  master.gain.value = muted ? 0 : settings.volume;
+  master.connect(comp);
+  sfxBus = ctx.createGain(); sfxBus.gain.value = settings.sfx; sfxBus.connect(master);
+  musicBus = ctx.createGain(); musicBus.gain.value = settings.music; musicBus.connect(master);
+  noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+window.addEventListener("pointerdown", unlockAudio);
+window.addEventListener("keydown", unlockAudio);
+
+// Réglages de volume appliqués en direct
+onSettings(() => {
+  if (!ctx) return;
+  master.gain.setTargetAtTime(muted ? 0 : settings.volume, ctx.currentTime, 0.05);
+  sfxBus.gain.setTargetAtTime(settings.sfx, ctx.currentTime, 0.05);
+  musicBus.gain.setTargetAtTime(settings.music, ctx.currentTime, 0.05);
+});
+
+export const isMuted = () => muted;
+export function onMuteChange(f: (m: boolean) => void) { listeners.push(f); }
+export function toggleMute() {
+  muted = !muted;
+  localStorage.setItem("cdd-muted", muted ? "1" : "0");
+  if (ctx) master.gain.setTargetAtTime(muted ? 0 : settings.volume, ctx.currentTime, 0.05);
+  listeners.forEach((f) => f(muted));
+}
+
+// ── Briques de base ──────────────────────────────────────────
+interface ToneOpts { f: number; to?: number; dur: number; type?: Wave; vol?: number; at?: number; attack?: number; bus?: GainNode; pan?: number }
+function tone(o: ToneOpts) {
+  if (!ctx) return;
+  const t0 = ctx.currentTime + (o.at ?? 0);
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.type = o.type ?? "sine";
+  osc.frequency.setValueAtTime(o.f, t0);
+  if (o.to) osc.frequency.exponentialRampToValueAtTime(Math.max(1, o.to), t0 + o.dur);
+  const v = o.vol ?? 0.3, a = o.attack ?? 0.005;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(v, t0 + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
+  osc.connect(g); route(g, o.bus, o.pan);
+  osc.start(t0); osc.stop(t0 + o.dur + 0.05);
+}
+
+interface NoiseOpts { dur: number; f: number; to?: number; q?: number; filter?: BiquadFilterType; vol?: number; at?: number; attack?: number; bus?: GainNode; pan?: number }
+function noise(o: NoiseOpts) {
+  if (!ctx) return;
+  const t0 = ctx.currentTime + (o.at ?? 0);
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.playbackRate.value = 0.7 + Math.random() * 0.6;
+  const flt = ctx.createBiquadFilter();
+  flt.type = o.filter ?? "bandpass";
+  flt.frequency.setValueAtTime(o.f, t0);
+  if (o.to) flt.frequency.exponentialRampToValueAtTime(Math.max(20, o.to), t0 + o.dur);
+  flt.Q.value = o.q ?? 1;
+  const g = ctx.createGain();
+  const v = o.vol ?? 0.3, a = o.attack ?? 0.004;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(v, t0 + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
+  src.connect(flt); flt.connect(g); route(g, o.bus, o.pan);
+  src.start(t0, Math.random() * 0.5); src.stop(t0 + o.dur + 0.05);
+}
+
+function route(node: AudioNode, bus?: GainNode, pan?: number) {
+  const out = bus ?? sfxBus;
+  if (pan) {
+    const p = ctx!.createStereoPanner();
+    p.pan.value = Math.max(-1, Math.min(1, pan));
+    node.connect(p); p.connect(out);
+  } else node.connect(out);
+}
+
+const vary = (f: number, amt = 0.08) => f * (1 + (Math.random() * 2 - 1) * amt);
+
+// ── Catalogue des sons ───────────────────────────────────────
+type Sfx = (v: number, pan: number) => void;
+const SOUNDS: Record<string, Sfx> = {
+  swing: (v, pan) => noise({ dur: 0.13, f: 900, to: 3200, q: 1.2, vol: 0.18 * v, attack: 0.03, pan }),
+  heavySwing: (v, pan) => { noise({ dur: 0.22, f: 500, to: 2600, q: 1.1, vol: 0.28 * v, attack: 0.04, pan }); tone({ f: 160, to: 70, dur: 0.2, vol: 0.12 * v, pan }); },
+  arrow: (v, pan) => { tone({ f: vary(820), to: 380, dur: 0.09, type: "triangle", vol: 0.16 * v, pan }); noise({ dur: 0.08, f: 3000, q: 2, vol: 0.06 * v, pan }); },
+  fire: (v, pan) => { noise({ dur: 0.25, f: 400, to: 1400, q: 0.8, vol: 0.2 * v, attack: 0.03, pan }); tone({ f: 120, to: 220, dur: 0.18, type: "sawtooth", vol: 0.05 * v, pan }); },
+  hit: (v, pan) => { noise({ dur: 0.07, f: vary(1600, 0.2), q: 0.9, vol: 0.32 * v, pan }); tone({ f: vary(220), to: 90, dur: 0.09, type: "square", vol: 0.1 * v, pan }); },
+  crit: (v, pan) => {
+    noise({ dur: 0.16, f: 900, to: 300, q: 0.7, vol: 0.45 * v, pan });
+    tone({ f: 140, to: 45, dur: 0.22, type: "sine", vol: 0.45 * v, pan });
+    tone({ f: 1900, to: 1400, dur: 0.08, type: "square", vol: 0.06 * v, pan });
+  },
+  heartHit: (v, pan) => { tone({ f: vary(90), to: 50, dur: 0.18, vol: 0.4 * v, pan }); noise({ dur: 0.1, f: 500, q: 1, vol: 0.15 * v, pan }); },
+  hurt: (v, pan) => { tone({ f: 260, to: 90, dur: 0.18, type: "sawtooth", vol: 0.16 * v, pan }); noise({ dur: 0.12, f: 700, q: 0.6, vol: 0.25 * v, pan }); },
+  hurtMe: (v) => { tone({ f: 200, to: 60, dur: 0.25, type: "sawtooth", vol: 0.25 * v }); tone({ f: 80, to: 40, dur: 0.3, vol: 0.4 * v }); noise({ dur: 0.15, f: 600, q: 0.5, vol: 0.3 * v }); },
+  dieBone: (v, pan) => { for (let i = 0; i < 5; i++) noise({ dur: 0.05, f: vary(2400, 0.3), q: 6, vol: 0.2 * v, at: i * 0.045 + Math.random() * 0.02, pan }); tone({ f: 300, to: 120, dur: 0.2, type: "triangle", vol: 0.08 * v, pan }); },
+  dieBig: (v, pan) => { tone({ f: 110, to: 35, dur: 0.6, type: "sawtooth", vol: 0.2 * v, pan }); noise({ dur: 0.5, f: 300, to: 80, q: 0.6, vol: 0.35 * v, pan }); },
+  down: (v) => { [440, 370, 311, 220].forEach((f, i) => tone({ f, dur: 0.35, type: "triangle", vol: 0.16 * v, at: i * 0.14 })); },
+  lvl: (v) => { [523, 659, 784, 1047].forEach((f, i) => tone({ f, dur: 0.3, type: "triangle", vol: 0.15 * v, at: i * 0.07 })); },
+  perk: (v) => { [784, 988, 1319].forEach((f, i) => tone({ f, dur: 0.5, type: "sine", vol: 0.1 * v, at: i * 0.05 })); noise({ dur: 0.4, f: 6000, q: 3, vol: 0.05 * v, attack: 0.1 }); },
+  coin: (v, pan) => { tone({ f: 988, dur: 0.08, type: "square", vol: 0.07 * v, pan }); tone({ f: 1319, dur: 0.3, type: "square", vol: 0.07 * v, at: 0.07, pan }); },
+  potion: (v, pan) => { for (let i = 0; i < 4; i++) tone({ f: vary(500 + i * 120, 0.1), to: 900 + i * 150, dur: 0.08, vol: 0.12 * v, at: i * 0.06, pan }); },
+  pulse: (v, pan) => { tone({ f: 70, to: 30, dur: 0.6, vol: 0.55 * v, pan }); noise({ dur: 0.45, f: 200, to: 60, q: 0.7, vol: 0.3 * v, pan }); },
+  heartbeat: (v) => { tone({ f: 58, to: 40, dur: 0.16, vol: 0.5 * v }); tone({ f: 52, to: 36, dur: 0.2, vol: 0.38 * v, at: 0.2 }); },
+  slam: (v, pan) => { tone({ f: 95, to: 40, dur: 0.3, vol: 0.45 * v, pan }); noise({ dur: 0.25, f: 250, q: 0.6, vol: 0.3 * v, pan }); },
+  spikes: (v, pan) => { noise({ dur: 0.18, f: 5200, q: 4, vol: 0.2 * v, pan }); tone({ f: 1800, to: 2400, dur: 0.12, type: "square", vol: 0.04 * v, pan }); },
+  spawn: (v, pan) => { tone({ f: 90, to: 180, dur: 0.5, type: "sawtooth", vol: 0.07 * v, attack: 0.2, pan }); noise({ dur: 0.5, f: 300, to: 1200, q: 3, vol: 0.12 * v, attack: 0.25, pan }); },
+  trapSet: (v, pan) => { tone({ f: 600, dur: 0.05, type: "square", vol: 0.08 * v, pan }); tone({ f: 400, dur: 0.06, type: "square", vol: 0.08 * v, at: 0.05, pan }); },
+  whirl: (v, pan) => { noise({ dur: 0.45, f: 400, to: 2200, q: 2, vol: 0.35 * v, attack: 0.08, pan }); tone({ f: 120, to: 60, dur: 0.4, vol: 0.2 * v, pan }); },
+  volley: (v, pan) => { for (let i = 0; i < 5; i++) tone({ f: vary(900, 0.15), to: 400, dur: 0.08, type: "triangle", vol: 0.12 * v, at: i * 0.025, pan }); },
+  nova: (v, pan) => { noise({ dur: 0.6, f: 7000, to: 2500, q: 4, vol: 0.2 * v, attack: 0.02, pan }); [1568, 2093, 2637].forEach((f, i) => tone({ f, dur: 0.6, vol: 0.06 * v, at: i * 0.04, pan })); },
+  holy: (v, pan) => { [523, 659, 784, 1047].forEach((f) => tone({ f, dur: 1.0, type: "sine", vol: 0.08 * v, attack: 0.15, pan })); noise({ dur: 0.8, f: 5000, q: 2, vol: 0.04 * v, attack: 0.2, pan }); },
+  heal: (v, pan) => tone({ f: 880, to: 1320, dur: 0.25, type: "sine", vol: 0.08 * v, pan }),
+  boom: (v, pan) => { noise({ dur: 0.4, f: 1200, to: 120, q: 0.5, filter: "lowpass", vol: 0.5 * v, pan }); tone({ f: 110, to: 40, dur: 0.3, vol: 0.3 * v, pan }); },
+  respawn: (v, pan) => { [392, 523, 659].forEach((f, i) => tone({ f, dur: 0.4, type: "triangle", vol: 0.1 * v, at: i * 0.08, pan })); },
+  revive: (v, pan) => { [523, 659, 784, 1047, 1319].forEach((f, i) => tone({ f, dur: 0.6, type: "sine", vol: 0.12 * v, at: i * 0.07, pan })); },
+  dark: (v) => { tone({ f: 220, to: 55, dur: 1.6, type: "sawtooth", vol: 0.12 * v, attack: 0.1 }); noise({ dur: 1.4, f: 800, to: 100, q: 2, vol: 0.2 * v, attack: 0.1 }); },
+  curse: (v, pan) => { tone({ f: 311, to: 290, dur: 0.9, type: "sawtooth", vol: 0.08 * v, attack: 0.05, pan }); tone({ f: 330, to: 300, dur: 0.9, type: "sawtooth", vol: 0.08 * v, attack: 0.05, pan }); tone({ f: 78, dur: 0.9, vol: 0.2 * v, pan }); },
+  cleanse: (v, pan) => { noise({ dur: 0.5, f: 6000, q: 3, vol: 0.08 * v, pan }); tone({ f: 1047, to: 1568, dur: 0.4, vol: 0.1 * v, pan }); },
+  rumble: (v, pan) => { noise({ dur: 1.2, f: 120, to: 220, q: 0.8, filter: "lowpass", vol: 0.35 * v, attack: 0.4, pan }); for (let i = 0; i < 4; i++) noise({ dur: 0.06, f: vary(1500, 0.4), q: 5, vol: 0.1 * v, at: 0.2 + i * 0.2, pan }); },
+  rocks: (v, pan) => {
+    noise({ dur: 0.7, f: 900, to: 90, q: 0.4, filter: "lowpass", vol: 0.6 * v, pan });
+    tone({ f: 80, to: 30, dur: 0.5, vol: 0.5 * v, pan });
+    for (let i = 0; i < 6; i++) noise({ dur: 0.07, f: vary(1100, 0.4), q: 3, vol: 0.2 * v, at: 0.05 + i * 0.06, pan });
+  },
+  cast: (v, pan) => { tone({ f: 180, to: 360, dur: 1.0, type: "sawtooth", vol: 0.05 * v, attack: 0.3, pan }); noise({ dur: 1.0, f: 600, to: 2400, q: 6, vol: 0.08 * v, attack: 0.5, pan }); },
+  raise: (v, pan) => { tone({ f: 110, to: 220, dur: 0.6, type: "square", vol: 0.06 * v, attack: 0.1, pan }); for (let i = 0; i < 4; i++) noise({ dur: 0.05, f: vary(2000, 0.3), q: 6, vol: 0.14 * v, at: 0.15 + i * 0.07, pan }); },
+  wail: (v, pan) => { tone({ f: 700, to: 180, dur: 0.9, type: "triangle", vol: 0.12 * v, pan }); tone({ f: 740, to: 190, dur: 0.9, type: "sine", vol: 0.08 * v, pan }); noise({ dur: 0.5, f: 900, q: 1, vol: 0.12 * v, pan }); },
+  flame: (v, pan) => { noise({ dur: 1.5, f: 500, to: 900, q: 0.6, filter: "lowpass", vol: 0.3 * v, attack: 0.08, pan }); noise({ dur: 1.4, f: 2500, q: 1.5, vol: 0.06 * v, attack: 0.1, pan }); },
+  creak: (v, pan) => { tone({ f: 140, to: 95, dur: 0.25, type: "sawtooth", vol: 0.1 * v, pan }); noise({ dur: 0.2, f: 900, q: 8, vol: 0.08 * v, pan }); },
+  fall: (v, pan) => { tone({ f: 900, to: 120, dur: 0.7, type: "triangle", vol: 0.14 * v, pan }); tone({ f: 70, to: 40, dur: 0.3, vol: 0.35 * v, at: 0.65, pan }); },
+  // ── Gardien du cœur ──
+  roar: (v, pan) => {
+    tone({ f: 85, to: 55, dur: 1.4, type: "sawtooth", vol: 0.22 * v, attack: 0.15, pan });
+    tone({ f: 128, to: 70, dur: 1.3, type: "sawtooth", vol: 0.12 * v, attack: 0.2, pan });
+    noise({ dur: 1.3, f: 400, to: 150, q: 0.7, vol: 0.4 * v, attack: 0.2, pan });
+  },
+  bossWind: (v, pan) => { tone({ f: 70, to: 140, dur: 0.6, type: "sawtooth", vol: 0.1 * v, attack: 0.3, pan }); noise({ dur: 0.6, f: 200, to: 700, q: 2, vol: 0.15 * v, attack: 0.3, pan }); },
+  bossSlam: (v, pan) => { tone({ f: 70, to: 28, dur: 0.55, vol: 0.65 * v, pan }); noise({ dur: 0.45, f: 700, to: 90, q: 0.5, filter: "lowpass", vol: 0.55 * v, pan }); },
+  charge: (v, pan) => { noise({ dur: 0.55, f: 300, to: 1800, q: 1.2, vol: 0.35 * v, attack: 0.05, pan }); tone({ f: 60, to: 110, dur: 0.5, type: "sawtooth", vol: 0.15 * v, pan }); },
+  wallHit: (v, pan) => { tone({ f: 60, to: 25, dur: 0.5, vol: 0.6 * v, pan }); for (let i = 0; i < 5; i++) noise({ dur: 0.06, f: vary(1300, 0.4), q: 3, vol: 0.2 * v, at: 0.04 + i * 0.05, pan }); },
+  shield: (v, pan) => { tone({ f: vary(1250, 0.05), to: 1100, dur: 0.35, type: "triangle", vol: 0.1 * v, pan }); tone({ f: 1870, dur: 0.25, type: "sine", vol: 0.05 * v, pan }); },
+  bossDie: (v) => {
+    tone({ f: 120, to: 30, dur: 2.0, type: "sawtooth", vol: 0.25 * v, attack: 0.05 });
+    noise({ dur: 1.8, f: 800, to: 60, q: 0.4, filter: "lowpass", vol: 0.6 * v });
+    [523, 659, 784].forEach((f, i) => tone({ f, dur: 0.8, type: "triangle", vol: 0.08 * v, at: 1.0 + i * 0.12 }));
+  },
+  // ── Liche & Reine araignée ──
+  blink: (v, pan) => { tone({ f: 1200, to: 300, dur: 0.3, type: "sine", vol: 0.14 * v, pan }); noise({ dur: 0.35, f: 4000, to: 800, q: 3, vol: 0.12 * v, pan }); },
+  soulVolley: (v, pan) => { for (let i = 0; i < 4; i++) tone({ f: vary(620 + i * 90, 0.05), to: 260, dur: 0.35, type: "triangle", vol: 0.08 * v, at: i * 0.04, pan }); noise({ dur: 0.4, f: 1800, q: 4, vol: 0.08 * v, pan }); },
+  lichCall: (v, pan) => { [220, 233, 311].forEach((f, i) => tone({ f, to: f * 0.5, dur: 1.6, type: "sawtooth", vol: 0.08 * v, attack: 0.3, at: i * 0.05, pan })); noise({ dur: 1.5, f: 1200, to: 300, q: 5, vol: 0.12 * v, attack: 0.3, pan }); },
+  hiss: (v, pan) => { noise({ dur: 0.6, f: 5000, to: 3000, q: 1.5, vol: 0.3 * v, attack: 0.04, pan }); noise({ dur: 0.4, f: 2200, q: 2, vol: 0.1 * v, at: 0.1, pan }); },
+  leap: (v, pan) => { noise({ dur: 0.4, f: 400, to: 2400, q: 1, vol: 0.25 * v, attack: 0.05, pan }); for (let i = 0; i < 6; i++) noise({ dur: 0.03, f: vary(3000, 0.3), q: 8, vol: 0.1 * v, at: i * 0.03, pan }); },
+  land: (v, pan) => { tone({ f: 80, to: 30, dur: 0.4, vol: 0.5 * v, pan }); noise({ dur: 0.3, f: 600, to: 120, q: 0.6, filter: "lowpass", vol: 0.4 * v, pan }); },
+  spit: (v, pan) => { noise({ dur: 0.2, f: 900, to: 300, q: 2, vol: 0.25 * v, pan }); tone({ f: 300, to: 120, dur: 0.15, type: "triangle", vol: 0.08 * v, pan }); },
+  splat: (v, pan) => { noise({ dur: 0.25, f: 500, to: 200, q: 1, filter: "lowpass", vol: 0.3 * v, pan }); },
+  skitter: (v, pan) => { for (let i = 0; i < 8; i++) noise({ dur: 0.025, f: vary(3500, 0.3), q: 10, vol: 0.1 * v, at: i * 0.035, pan }); },
+  fountain: (v, pan) => { for (let i = 0; i < 3; i++) tone({ f: vary(900 + i * 300, 0.2), to: 1400 + i * 300, dur: 0.12, vol: 0.06 * v, at: i * 0.07, pan }); },
+  pact: (v, pan) => { tone({ f: 98, dur: 1.6, type: "sawtooth", vol: 0.12 * v, attack: 0.2, pan }); [392, 466, 554].forEach((f, i) => tone({ f, dur: 1.2, type: "triangle", vol: 0.08 * v, at: 0.2 + i * 0.12, pan })); noise({ dur: 1.0, f: 300, to: 80, q: 1, vol: 0.2 * v, pan }); },
+  // objets rares, grimoire, forge, prison, ordres du Maître
+  dmlvl: (v) => { [196, 233, 294, 392].forEach((f, i) => tone({ f, dur: 0.5, type: "sawtooth", vol: 0.07 * v, at: i * 0.1 })); tone({ f: 49, dur: 1.0, vol: 0.3 * v, attack: 0.1 }); },
+  talent: (v) => { [294, 370, 440, 587].forEach((f, i) => tone({ f, dur: 0.6, type: "triangle", vol: 0.1 * v, at: i * 0.06 })); noise({ dur: 0.6, f: 900, to: 200, q: 2, vol: 0.1 * v, attack: 0.05 }); },
+  possess: (v, pan) => { tone({ f: 80, to: 160, dur: 0.7, type: "sawtooth", vol: 0.14 * v, attack: 0.2, pan }); tone({ f: 120, to: 240, dur: 0.7, type: "square", vol: 0.05 * v, attack: 0.2, pan }); noise({ dur: 0.8, f: 300, to: 2400, q: 3, vol: 0.14 * v, attack: 0.3, pan }); },
+  elite: (v, pan) => { [784, 1175].forEach((f, i) => tone({ f, dur: 0.3, type: "triangle", vol: 0.07 * v, at: i * 0.06, pan })); },
+  zap: (v, pan) => { for (let i = 0; i < 6; i++) noise({ dur: 0.04, f: vary(4200, 0.4), q: 3, vol: 0.18 * v, at: i * 0.03, pan }); tone({ f: 1800, to: 300, dur: 0.18, type: "sawtooth", vol: 0.07 * v, pan }); },
+  freeze: (v, pan) => { noise({ dur: 0.3, f: 8000, to: 4000, q: 5, vol: 0.12 * v, pan }); tone({ f: 2093, dur: 0.25, type: "sine", vol: 0.05 * v, pan }); },
+  block: (v, pan) => { tone({ f: 1500, to: 1300, dur: 0.4, type: "triangle", vol: 0.16 * v, pan }); tone({ f: 2250, dur: 0.3, type: "sine", vol: 0.06 * v, pan }); noise({ dur: 0.08, f: 3000, q: 2, vol: 0.12 * v, pan }); },
+  phoenix: (v, pan) => { noise({ dur: 0.9, f: 400, to: 2400, q: 0.8, vol: 0.25 * v, attack: 0.1, pan }); [523, 784, 1047, 1568].forEach((f, i) => tone({ f, dur: 0.6, type: "triangle", vol: 0.1 * v, at: 0.1 + i * 0.08, pan })); },
+  soul: (v, pan) => { tone({ f: 330, to: 110, dur: 0.8, type: "sawtooth", vol: 0.08 * v, attack: 0.05, pan }); tone({ f: 165, to: 55, dur: 0.9, vol: 0.2 * v, pan }); },
+  meteor: (v, pan) => { noise({ dur: 0.6, f: 2400, to: 300, q: 0.6, vol: 0.2 * v, attack: 0.4, pan }); },
+  ward: (v, pan) => { [659, 880, 1109, 1319].forEach((f, i) => tone({ f, dur: 0.9, type: "sine", vol: 0.08 * v, attack: 0.05, at: i * 0.05, pan })); },
+  tome: (v, pan) => { noise({ dur: 0.35, f: 1200, to: 4000, q: 4, vol: 0.1 * v, pan }); tone({ f: 440, to: 880, dur: 0.3, type: "triangle", vol: 0.08 * v, pan }); },
+  read: (v, pan) => { for (let i = 0; i < 3; i++) noise({ dur: 0.12, f: vary(2500, 0.2), q: 1.5, vol: 0.1 * v, at: i * 0.1, pan }); [392, 523, 659].forEach((f, i) => tone({ f, dur: 0.7, type: "sine", vol: 0.08 * v, at: 0.25 + i * 0.1, pan })); },
+  anvil: (v, pan) => { for (let i = 0; i < 3; i++) { tone({ f: 1760, to: 1700, dur: 0.5, type: "triangle", vol: 0.12 * v, at: i * 0.22, pan }); tone({ f: 2640, dur: 0.3, type: "sine", vol: 0.05 * v, at: i * 0.22, pan }); noise({ dur: 0.05, f: 3000, q: 1, vol: 0.15 * v, at: i * 0.22, pan }); } },
+  chains: (v, pan) => { for (let i = 0; i < 7; i++) noise({ dur: 0.06, f: vary(2600, 0.4), q: 7, vol: 0.12 * v, at: i * 0.06, pan }); tone({ f: 140, to: 90, dur: 0.4, type: "sawtooth", vol: 0.06 * v, at: 0.3, pan }); [392, 494, 587].forEach((f, i) => tone({ f, dur: 0.5, type: "triangle", vol: 0.09 * v, at: 0.5 + i * 0.09, pan })); },
+  order: (v) => { tone({ f: 110, to: 82, dur: 0.5, type: "sawtooth", vol: 0.1 * v }); tone({ f: 165, to: 123, dur: 0.5, type: "square", vol: 0.04 * v }); },
+  rare: (v, pan) => { [659, 831, 988, 1319].forEach((f, i) => tone({ f, dur: 0.5, type: "triangle", vol: 0.12 * v, at: i * 0.06, pan })); noise({ dur: 0.5, f: 7000, q: 3, vol: 0.05 * v, attack: 0.1, pan }); },
+  tick: (v) => tone({ f: 1400, dur: 0.05, type: "square", vol: 0.05 * v }),
+  go: (v) => { [262, 330, 392, 523].forEach((f, i) => tone({ f, dur: 0.5, type: "sawtooth", vol: 0.06 * v, at: i * 0.1 })); tone({ f: 65, dur: 1.2, vol: 0.3 * v }); },
+  win: (v) => { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone({ f, dur: 0.4, type: "triangle", vol: 0.14 * v, at: i * 0.12 })); },
+  lose: (v) => { [392, 349, 311, 262].forEach((f, i) => tone({ f, dur: 0.55, type: "sawtooth", vol: 0.08 * v, at: i * 0.22 })); },
+  error: (v) => { tone({ f: 160, dur: 0.12, type: "square", vol: 0.08 * v }); tone({ f: 120, dur: 0.15, type: "square", vol: 0.08 * v, at: 0.1 }); },
+  click: (v) => tone({ f: 700, dur: 0.04, type: "square", vol: 0.05 * v }),
+  // ── Polish : esquive, main du Maître, menus ──
+  dash: (v, pan) => noise({ dur: 0.22, f: 500, to: 2600, q: 0.8, vol: 0.16 * v, attack: 0.03, pan }),
+  grab: (v) => { noise({ dur: 0.07, f: 1800, q: 2, vol: 0.12 * v }); tone({ f: 260, to: 380, dur: 0.09, type: "triangle", vol: 0.1 * v }); },
+  drop: (v, pan) => { tone({ f: 150, to: 70, dur: 0.14, type: "sine", vol: 0.25 * v, pan }); noise({ dur: 0.12, f: 400, to: 120, q: 1, vol: 0.14 * v, pan }); },
+  slap: (v, pan) => { noise({ dur: 0.09, f: 2600, to: 900, q: 0.7, vol: 0.34 * v, attack: 0.001, pan }); tone({ f: 420, to: 180, dur: 0.1, type: "square", vol: 0.07 * v, pan }); },
+  release: (v, pan) => { tone({ f: 240, to: 90, dur: 0.5, type: "sawtooth", vol: 0.09 * v, attack: 0.05, pan }); noise({ dur: 0.5, f: 2000, to: 300, q: 1.2, vol: 0.1 * v, attack: 0.05, pan }); },
+  hover: (v) => tone({ f: 980, dur: 0.03, type: "sine", vol: 0.025 * v }),
+  count: (v) => { tone({ f: 220, to: 110, dur: 0.3, type: "triangle", vol: 0.22 * v }); tone({ f: 880, dur: 0.06, type: "square", vol: 0.04 * v }); },
+};
+
+let listenerX = 0, listenerY = 0;
+/** Position de l'« oreille » (centre de la caméra) pour l'atténuation et la stéréo. */
+export function setListener(x: number, y: number) { listenerX = x; listenerY = y; }
+
+const lastPlayed = new Map<string, number>();
+/**
+ * Joue un son. Avec une position, il est atténué selon la distance à la caméra
+ * et placé en stéréo. Les sons très répétés sont limités pour éviter la bouillie.
+ */
+export function play(name: string, pos?: { x: number; y: number }, vol = 1) {
+  if (!ctx || muted || ctx.state !== "running") return;
+  const f = SOUNDS[name];
+  if (!f) return;
+  const now = performance.now();
+  if (now - (lastPlayed.get(name) ?? 0) < 35) return;
+  lastPlayed.set(name, now);
+  let v = vol, pan = 0;
+  if (pos) {
+    const dx = pos.x - listenerX, dy = pos.y - listenerY;
+    const d = Math.hypot(dx, dy);
+    v *= Math.max(0, 1 - Math.max(0, d - 220) / 900);
+    if (v < 0.03) return;
+    pan = Math.max(-0.8, Math.min(0.8, dx / 600));
+  }
+  f(v, pan);
+}
+
+// ── Ambiance : bourdon grave du donjon ───────────────────────
+let drone: { stop: () => void } | null = null;
+export function startAmbience() {
+  if (!ctx || drone) return;
+  const c = ctx;
+  const out = c.createGain();
+  out.gain.setValueAtTime(0.0001, c.currentTime);
+  out.gain.exponentialRampToValueAtTime(0.09, c.currentTime + 3);
+  const flt = c.createBiquadFilter();
+  flt.type = "lowpass"; flt.frequency.value = 320; flt.Q.value = 3;
+  const lfo = c.createOscillator(); lfo.frequency.value = 0.07;
+  const lfoGain = c.createGain(); lfoGain.gain.value = 160;
+  lfo.connect(lfoGain); lfoGain.connect(flt.frequency);
+  const oscs = [55, 55.4, 82.4, 110.3].map((f, i) => {
+    const o = c.createOscillator();
+    o.type = i < 2 ? "sawtooth" : "triangle";
+    o.frequency.value = f;
+    o.connect(flt);
+    o.start();
+    return o;
+  });
+  flt.connect(out); out.connect(musicBus);
+  lfo.start();
+  drone = {
+    stop: () => {
+      out.gain.setTargetAtTime(0.0001, c.currentTime, 0.6);
+      setTimeout(() => { oscs.forEach((o) => o.stop()); lfo.stop(); out.disconnect(); }, 3000);
+    },
+  };
+}
+export function stopAmbience() { drone?.stop(); drone = null; }
+
+// ── Musique adaptative ───────────────────────────────────────
+// Petit séquenceur en la mineur (Am – F – G – E) : 0 = exploration,
+// 1 = boss réveillé / dernière minute, 2 = boss enragé. Programmé en
+// avance (« lookahead ») sur l'horloge audio, donc sans à-coups.
+const PROG = [[45, 57, 60, 64], [41, 53, 57, 60], [43, 55, 59, 62], [40, 52, 56, 59]];   // notes MIDI : basse + accord
+const mtof = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
+let music: { timer: number; level: number; next: number; step: number } | null = null;
+
+export function setMusicLevel(n: number) { if (music) music.level = Math.max(0, Math.min(2, n)); }
+export const musicLevel = () => music?.level ?? -1;
+
+function musicStep(step: number, t: number, lvl: number) {
+  const c = ctx!, at = Math.max(0, t - c.currentTime), bus = musicBus;
+  const bar = Math.floor(step / 16) % 4, s = step % 16, ch = PROG[bar];
+  const sixteenth = 60 / [84, 112, 136][lvl] / 4;
+  // basse
+  if (lvl === 0 ? s === 0 || s === 10 : s % 4 === 0 || (lvl === 2 && s % 4 === 3)) {
+    tone({ f: mtof(ch[0] - 12), dur: sixteenth * (lvl === 0 ? 7 : 3), type: "triangle", vol: lvl ? 0.16 : 0.12, at, bus, attack: 0.01 });
+    if (lvl) tone({ f: mtof(ch[0]), dur: sixteenth * 2, type: "sawtooth", vol: 0.025, at, bus });
+  }
+  // nappe (accord tenu) au début de chaque mesure
+  if (s === 0) for (const n of ch.slice(1)) tone({ f: mtof(n), dur: sixteenth * 16, type: "sine", vol: 0.022, at, bus, attack: sixteenth * 4 });
+  // arpège
+  if (lvl >= 1 || s % 4 === 2) {
+    const arp = [ch[1], ch[2], ch[3], ch[2] + 12, ch[3], ch[2]];
+    const n = arp[(lvl ? s : s / 2) % arp.length | 0] + (lvl === 2 ? 12 : 0);
+    if (lvl || s % 8 === 2) tone({ f: mtof(n), dur: sixteenth * 1.6, type: lvl === 2 ? "square" : "triangle", vol: lvl === 2 ? 0.02 : 0.035, at, bus });
+  }
+  // percussions
+  const kick = lvl === 0 ? s === 0 : lvl === 1 ? s === 0 || s === 8 || s === 10 : s % 4 === 0 || s === 14;
+  if (kick) tone({ f: 110, to: 38, dur: 0.22, vol: lvl ? 0.3 : 0.18, at, bus });
+  if (lvl >= 1 && (s === 4 || s === 12)) noise({ dur: 0.16, f: 1800, q: 0.7, vol: 0.12, at, bus });
+  if (lvl >= 1 && s % 2 === 0) noise({ dur: 0.04, f: 8000, q: 2, vol: lvl === 2 ? 0.05 : 0.03, at, bus });
+  if (lvl === 2 && (s === 13 || s === 15)) tone({ f: 160, to: 90, dur: 0.15, vol: 0.14, at, bus });
+  return sixteenth;
+}
+
+export function startMusic(level = 0) {
+  if (!ctx) return;
+  if (music) { setMusicLevel(level); return; }
+  const m = { timer: 0, level, next: ctx.currentTime + 0.1, step: 0 };
+  m.timer = window.setInterval(() => {
+    if (!ctx || ctx.state !== "running") return;
+    while (m.next < ctx.currentTime + 0.25) { m.next += musicStep(m.step, m.next, m.level); m.step++; }
+  }, 50);
+  music = m;
+}
+export function stopMusic() {
+  if (!music) return;
+  clearInterval(music.timer);
+  music = null;
+}

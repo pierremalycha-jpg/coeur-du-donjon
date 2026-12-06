@@ -1,0 +1,326 @@
+// ─────────────────────────────────────────────────────────────
+//  Textures du jeu : sprites pixel art (voir pixelart.ts) agrandis
+//  ×2 sans lissage, plus quelques effets lumineux dessinés par code
+//  (feu, étincelles, halo de vision).
+// ─────────────────────────────────────────────────────────────
+import Phaser from "phaser";
+import { CLASS_IDS, GAME, HERO_COLORS, TILE, type Biome, type HeroClass } from "../../shared/constants";
+import { FLOOR, Grid, LAVA, WATER, mulberry32, tileInRect, type Rect } from "../../shared/dungeon";
+import { LOOKS, PARALLAX_SIZE, WALL_PIPE, biomeFloor, biomeTorch, biomeWallFace, biomeWallTop, parallaxTextures, pickProp, terrainFrames, terrainTile } from "./biomes";
+import {
+  HEART_PAL, ITEMS, MON, PAL, TORCH, floorTile, heroGrid, rasterize, teamPalette,
+  type FloorStyle, type PixImage,
+} from "./pixelart";
+
+type Ctx = CanvasRenderingContext2D;
+
+function canvasTex(scene: Phaser.Scene, key: string, w: number, h: number, draw: (c: Ctx) => void) {
+  if (scene.textures.exists(key)) scene.textures.remove(key);
+  const t = scene.textures.createCanvas(key, w, h)!;
+  draw(t.getContext());
+  t.refresh();
+  return t;
+}
+
+function circle(c: Ctx, x: number, y: number, r: number, fill: string, stroke?: string, lw = 2) {
+  c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2);
+  c.fillStyle = fill; c.fill();
+  if (stroke) { c.lineWidth = lw; c.strokeStyle = stroke; c.stroke(); }
+}
+
+/** Image pixel art → petit canvas à l'échelle 1. */
+function toCanvas(img: PixImage): HTMLCanvasElement {
+  const cv = document.createElement("canvas");
+  cv.width = img.w; cv.height = img.h;
+  cv.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(img.data), img.w, img.h), 0, 0);
+  return cv;
+}
+
+/** Dessine une image pixel art agrandie sans lissage. */
+function blit(c: Ctx, img: PixImage | HTMLCanvasElement, x: number, y: number, k: number) {
+  const cv = img instanceof HTMLCanvasElement ? img : toCanvas(img);
+  c.imageSmoothingEnabled = false;
+  c.drawImage(cv, x, y, cv.width * k, cv.height * k);
+}
+
+/** Texture Phaser à partir d'une image pixel art (×2, filtrage « plus proche voisin »). */
+function pixTex(scene: Phaser.Scene, key: string, img: PixImage, k = 2) {
+  canvasTex(scene, key, img.w * k, img.h * k, (c) => blit(c, img, 0, 0, k));
+  scene.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
+}
+
+export const HERO_FRAMES = 3;
+export const MON_FRAMES = 2;
+
+export function makeTextures(scene: Phaser.Scene) {
+  // Héros : une texture par classe, couleur d'équipe et image de marche
+  CLASS_IDS.forEach((cls) => HERO_COLORS.forEach((col, i) => {
+    const pal = teamPalette(col);
+    for (let f = 0; f < HERO_FRAMES; f++) {
+      pixTex(scene, `hero_${cls}_${i}${f ? `_${f}` : ""}`, rasterize(heroGrid(cls, f), pal, { shadow: 0.9 }));
+    }
+  }));
+  // Monstres (2 images d'animation chacun)
+  for (const k of Object.keys(MON)) MON[k].forEach((g, f) => {
+    pixTex(scene, `mon_${k}${f ? `_${f}` : ""}`, rasterize(g, PAL, { shadow: 0.8 }));
+  });
+  // Objets, pièges, armes, projectiles
+  const flat = new Set(["spikes_idle", "spikes_on", "pit_closed", "pit_open", "flames_grate"]);
+  for (const k of Object.keys(ITEMS)) {
+    pixTex(scene, k, rasterize(ITEMS[k], k === "heart" ? HEART_PAL : PAL, { outline: !flat.has(k), shadow: k === "chest" ? 0.9 : 0 }));
+  }
+  pixTex(scene, "torch", rasterize(TORCH));
+  for (const k of ["fountain", "fountain_dry", "altar", "altar_used"]) pixTex(scene, k, rasterize(ITEMS[k], PAL, { shadow: 0.95 }));
+
+  // Toile d'araignée (zone qui ralentit) : rayons + spirale
+  canvasTex(scene, "web", 112, 112, (c) => {
+    c.strokeStyle = "rgba(238,244,255,.75)"; c.lineWidth = 1.5;
+    const N = 10;
+    for (let i = 0; i < N; i++) {
+      const a = i / N * Math.PI * 2 + (i % 2) * 0.12;
+      c.beginPath(); c.moveTo(56, 56); c.lineTo(56 + Math.cos(a) * 54, 56 + Math.sin(a) * 54); c.stroke();
+    }
+    c.lineWidth = 1;
+    for (let r = 9; r < 54; r += 7) {
+      c.beginPath();
+      for (let i = 0; i <= N; i++) {
+        const a = i / N * Math.PI * 2 + (i % 2) * 0.12, rr = r * (0.92 + 0.08 * ((i * 7) % 3));
+        const x = 56 + Math.cos(a) * rr, y = 56 + Math.sin(a) * rr;
+        if (i) c.lineTo(x, y); else c.moveTo(x, y);
+      }
+      c.stroke();
+    }
+  });
+
+  // Effets lumineux (dégradés : restent dessinés par code)
+  canvasTex(scene, "fire", 20, 20, (c) => {
+    const g = c.createRadialGradient(10, 10, 1, 10, 10, 10);
+    g.addColorStop(0, "#fff6c0"); g.addColorStop(0.35, "#ffb030"); g.addColorStop(0.75, "rgba(230,60,10,.8)"); g.addColorStop(1, "rgba(200,30,0,0)");
+    c.fillStyle = g; c.fillRect(0, 0, 20, 20);
+  });
+  canvasTex(scene, "flame", 18, 24, (c) => {
+    const g = c.createRadialGradient(9, 15, 1, 9, 13, 11);
+    g.addColorStop(0, "#fff7c0"); g.addColorStop(0.3, "#ffc040"); g.addColorStop(0.7, "rgba(240,80,20,.8)"); g.addColorStop(1, "rgba(200,30,0,0)");
+    c.fillStyle = g;
+    c.beginPath(); c.moveTo(9, 0); c.quadraticCurveTo(18, 14, 9, 24); c.quadraticCurveTo(0, 14, 9, 0); c.fill();
+  });
+  canvasTex(scene, "glow", 64, 64, (c) => {
+    const g = c.createRadialGradient(32, 32, 2, 32, 32, 32);
+    g.addColorStop(0, "rgba(255,190,90,.55)"); g.addColorStop(1, "rgba(255,120,30,0)");
+    c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+  });
+  // halo blanc à teinter (lumières colorées : cristaux, lave, héros) et halo en paliers (rendu cel shading)
+  canvasTex(scene, "glow_w", 64, 64, (c) => {
+    const g = c.createRadialGradient(32, 32, 2, 32, 32, 32);
+    g.addColorStop(0, "rgba(255,255,255,.6)"); g.addColorStop(0.4, "rgba(255,255,255,.22)"); g.addColorStop(1, "rgba(255,255,255,0)");
+    c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+  });
+  // particules en petits carrés : cohérent avec le pixel art
+  canvasTex(scene, "spark", 6, 6, (c) => { c.fillStyle = "#ffffff"; c.fillRect(1, 1, 4, 4); });
+  canvasTex(scene, "chunk", 6, 6, (c) => { c.fillStyle = "#ffffff"; c.fillRect(0, 0, 6, 6); });
+  canvasTex(scene, "splat", 40, 40, (c) => {
+    for (let i = 0; i < 9; i++) {
+      const a = i * 0.7, d = i === 0 ? 0 : 6 + (i % 3) * 4;
+      circle(c, 20 + Math.cos(a) * d, 20 + Math.sin(a) * d, i === 0 ? 10 : 3 + (i % 2) * 2, "rgba(255,255,255,0.9)");
+    }
+  });
+
+  // Pinceau de lumière (brouillard de guerre des héros)
+  const R = GAME.heroVision;
+  canvasTex(scene, "light", R * 2, R * 2, (c) => {
+    const g = c.createRadialGradient(R, R, R * 0.45, R, R, R);
+    g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(1, "rgba(255,255,255,0)");
+    c.fillStyle = g; c.fillRect(0, 0, R * 2, R * 2);
+  });
+}
+
+/** Icône de classe pour le salon (canvas DOM). */
+export function classIcon(cls: HeroClass, color: number): HTMLCanvasElement {
+  const img = rasterize(heroGrid(cls, 0), teamPalette(color), { shadow: 0.9 });
+  const cv = document.createElement("canvas");
+  cv.width = img.w * 3; cv.height = img.h * 3;
+  blit(cv.getContext("2d")!, img, 0, 0, 3);
+  cv.style.imageRendering = "pixelated";
+  return cv;
+}
+
+/** Icônes de la palette du MJ (canvas DOM). */
+export function paletteIcon(kind: string): HTMLCanvasElement {
+  const cv = document.createElement("canvas");
+  cv.width = 48; cv.height = 48;
+  const c = cv.getContext("2d")!;
+  cv.style.imageRendering = "pixelated";
+  const pix = (img: PixImage) => {
+    const k = Math.max(1, Math.floor(46 / Math.max(img.w, img.h)));
+    blit(c, img, Math.floor((48 - img.w * k) / 2), Math.floor((48 - img.h * k) / 2), k);
+  };
+  if (MON[kind]) return pix(rasterize(MON[kind][0], PAL)), cv;
+  if (kind === "spikes") return pix(rasterize(ITEMS.spikes_on, PAL, { outline: false })), cv;
+  if (kind === "pit") return pix(rasterize(ITEMS.pit_open, PAL, { outline: false })), cv;
+  if (kind === "dark") {
+    circle(c, 24, 24, 17, "#1a1430", "#6a5cff", 2);
+    c.fillStyle = "#0a0812"; c.beginPath(); c.arc(30, 20, 14, 0, Math.PI * 2); c.fill();
+    circle(c, 15, 30, 2, "#c9c0ff"); circle(c, 21, 14, 1.5, "#c9c0ff");
+  } else if (kind === "curse") {
+    circle(c, 24, 22, 15, "#3a1450", "#c070ff", 2);
+    circle(c, 18, 20, 4, "#f0d0ff"); circle(c, 30, 20, 4, "#f0d0ff");
+    c.fillStyle = "#f0d0ff"; c.fillRect(19, 31, 10, 6);
+    c.fillStyle = "#3a1450"; c.fillRect(22, 31, 1.5, 6); c.fillRect(25, 31, 1.5, 6);
+  } else if (kind === "rocks") {
+    const r = rasterize(ITEMS.rock, PAL);
+    blit(c, r, 2, 18, 2); blit(c, r, 22, 22, 2); blit(c, r, 12, 4, 2);
+  } else if (kind === "flames") {
+    blit(c, rasterize(ITEMS.flames_grate.slice(0, 12).map((r) => r.slice(0, 21) + "."), PAL, { outline: false }), 0, 20, 2);
+    for (let i = 0; i < 3; i++) {
+      const x = 11 + i * 13;
+      const g = c.createLinearGradient(x, 6, x, 32);
+      g.addColorStop(0, "#fff2a0"); g.addColorStop(0.5, "#ff9a30"); g.addColorStop(1, "#c03010");
+      c.fillStyle = g; c.beginPath(); c.moveTo(x, 6); c.quadraticCurveTo(x + 8, 22, x, 32); c.quadraticCurveTo(x - 8, 22, x, 6); c.fill();
+    }
+  }
+  return cv;
+}
+
+/** Tuiles pré-rendues (quelques variantes de chaque sorte). */
+function tileSet(biome: Biome) {
+  const floors: Record<FloorStyle, HTMLCanvasElement[]> = { stone: [], entrance: [], heart: [], treasure: [], altar: [], fountain: [], library: [], forge: [], prison: [] };
+  (Object.keys(floors) as FloorStyle[]).forEach((st) => {
+    for (let i = 0; i < 8; i++) floors[st].push(toCanvas(st === "stone" ? biomeFloor(biome, i + 1) : floorTile(st, i + 1)));
+  });
+  const four = (f: (i: number) => PixImage) => Array.from({ length: 4 }, (_, i) => toCanvas(f(i + 1)));
+  return {
+    floors, faces: four((i) => biomeWallFace(biome, i)), tops: four((i) => biomeWallTop(biome, i)),
+    water: four((i) => terrainTile(biome, false, i)), lava: four((i) => terrainTile(biome, true, i)),
+    torch: toCanvas(biomeTorch(biome)),
+  };
+}
+
+/** Ce que la carte demande à la scène en plus de son image : lumières, émetteurs, tuiles animées. */
+export interface MapDecor {
+  lights: { x: number; y: number; tint: number; scale: number; alpha: number; flicker: boolean }[];
+  emitters: { x: number; y: number; kind: "drip" | "ember" | "spore" }[];
+  terrain: { x: number; y: number; lava: boolean }[];
+}
+
+/**
+ * Dessine la carte complète du donjon dans une texture unique (tuiles
+ * 16×16 agrandies ×2). Le vide reste transparent : on voit au travers les
+ * fonds en parallaxe. Renvoie les lumières, émetteurs et tuiles animées.
+ */
+export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entrance: Rect | null, heartTile: { tx: number; ty: number },
+  special: { style: FloorStyle; rect: Rect }[] = [], biome: Biome = "crypt", blocked = new Set<number>()): MapDecor {
+  const rnd = mulberry32(seed ^ 0x9e3779b9);
+  const W = g.w * TILE, H = g.h * TILE;
+  const ts = tileSet(biome), L = LOOKS[biome];
+  const out: MapDecor = { lights: [], emitters: [], terrain: [] };
+  const torches: { x: number; y: number }[] = [];
+  /** Mur dessiné : il touche le sol (les murs enfouis ne sont pas dessinés). */
+  const nearWall = (tx: number, ty: number) => {
+    if (g.isFloor(tx, ty)) return false;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (g.isFloor(tx + dx, ty + dy)) return true;
+    return false;
+  };
+  const styleOf = (tx: number, ty: number): FloorStyle => {
+    if (entrance && tileInRect(tx, ty, entrance)) return "entrance";
+    const sp = special.find((r) => tileInRect(tx, ty, r.rect));
+    return sp ? sp.style : Math.hypot(tx - heartTile.tx, ty - heartTile.ty) < 5.5 ? "heart" : "stone";
+  };
+  canvasTex(scene, "map", W, H, (c) => {
+    c.imageSmoothingEnabled = false;
+    const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)];
+    const rim = L.water[2], crust = "#3a0c06";
+    for (let ty = 0; ty < g.h; ty++)
+      for (let tx = 0; tx < g.w; tx++) {
+        const x = tx * TILE, y = ty * TILE;
+        if (g.isFloor(tx, ty)) {
+          const t = g.tileAt(tx, ty);
+          if (t === WATER || t === LAVA) {
+            c.drawImage(pick(t === LAVA ? ts.lava : ts.water), x, y, TILE, TILE);
+            // rive : liseré là où le terrain touche le sol sec
+            c.fillStyle = t === LAVA ? crust : rim;
+            const dry = (ax: number, ay: number) => g.tileAt(ax, ay) === FLOOR;
+            if (dry(tx, ty - 1)) c.fillRect(x, y, TILE, 4);
+            if (dry(tx, ty + 1)) c.fillRect(x, y + TILE - 2, TILE, 2);
+            if (dry(tx - 1, ty)) c.fillRect(x, y, 2, TILE);
+            if (dry(tx + 1, ty)) c.fillRect(x + TILE - 2, y, 2, TILE);
+            out.terrain.push({ x, y, lava: t === LAVA });
+          } else c.drawImage(pick(ts.floors[styleOf(tx, ty)]), x, y, TILE, TILE);
+          // ombre portée des murs (en haut et sur les côtés)
+          c.fillStyle = "rgba(0,0,0,.38)";
+          if (!g.isFloor(tx, ty - 1)) c.fillRect(x, y, TILE, 8);
+          if (!g.isFloor(tx - 1, ty)) c.fillRect(x, y, 4, TILE);
+          if (!g.isFloor(tx + 1, ty)) c.fillRect(x + TILE - 4, y, 4, TILE);
+        } else if (nearWall(tx, ty)) {
+          if (g.isFloor(tx, ty + 1)) {
+            c.drawImage(pick(ts.faces), x, y, TILE, TILE);
+            const r = rnd();
+            // torche de temps en temps sur les faces de mur ; dans les égouts, des bouches qui gouttent
+            if (r < L.torch.rate && !torches.some((t) => Math.abs(t.x - x) < TILE * 4 && Math.abs(t.y - y) < TILE * 2)) {
+              c.drawImage(ts.torch, x + 9, y + 6, ts.torch.width * 2, ts.torch.height * 2);
+              torches.push({ x, y });
+              out.lights.push({ x: x + TILE / 2, y: y + 12, tint: L.torch.tint, scale: 1.6, alpha: 1, flicker: true });
+            } else if (biome === "sewers" && r > 0.9) {
+              blit(c, WALL_PIPE, x + 6, y + 8, 2);
+              out.emitters.push({ x: x + TILE / 2, y: y + TILE - 2, kind: "drip" });
+            }
+          } else {
+            c.drawImage(pick(ts.tops), x, y, TILE, TILE);
+            // liseré clair sur les arêtes qui bordent le sol
+            c.fillStyle = L.edge;
+            if (g.isFloor(tx, ty - 1)) c.fillRect(x, y, TILE, 2);
+            if (g.isFloor(tx - 1, ty)) c.fillRect(x, y, 2, TILE);
+            if (g.isFloor(tx + 1, ty)) c.fillRect(x + TILE - 2, y, 2, TILE);
+          }
+        } else if (nearWall(tx, ty - 1)) {
+          // bord du vide : le flanc du mur plonge dans l'abîme et s'efface
+          const face = pick(ts.faces);
+          [0.85, 0.6, 0.36, 0.16].forEach((a, i) => {
+            c.globalAlpha = a; c.drawImage(face, 0, i * 4, 16, 4, x, y + i * 8, TILE, 8);
+            c.globalAlpha = 1; c.fillStyle = `rgba(4,3,6,${0.45 * a + 0.1})`; c.fillRect(x, y + i * 8, TILE, 8);
+          });
+        }
+      }
+    // Décors : seulement sur le sol ordinaire, jamais sous un coffre
+    for (let ty = 0; ty < g.h; ty++)
+      for (let tx = 0; tx < g.w; tx++) {
+        if (g.tileAt(tx, ty) !== FLOOR || blocked.has(ty * g.w + tx) || styleOf(tx, ty) !== "stone") continue;
+        const x = tx * TILE, y = ty * TILE;
+        const up = !g.isFloor(tx, ty - 1), left = !g.isFloor(tx - 1, ty), right = !g.isFloor(tx + 1, ty);
+        const r = rnd();
+        if (biome === "crypt" && up && (left || right) && r < 0.45) {
+          // toile d'araignée dans l'angle
+          c.strokeStyle = "rgba(230,236,250,.32)"; c.lineWidth = 1;
+          const ox = left ? x : x + TILE, sgn = left ? 1 : -1;
+          for (const [ax, ay] of [[26, 2], [22, 12], [12, 22], [2, 26]]) { c.beginPath(); c.moveTo(ox, y); c.lineTo(ox + sgn * ax, y + ay); c.stroke(); }
+          for (const d of [9, 17, 24]) { c.beginPath(); c.moveTo(ox + sgn * d, y + 1); c.quadraticCurveTo(ox + sgn * d * 0.55, y + d * 0.55, ox + sgn * 1, y + d); c.stroke(); }
+          continue;
+        }
+        const prop = pickProp(biome, r, up || left || right || !g.isFloor(tx, ty + 1));
+        if (!prop) continue;
+        const pw = prop.img.w * 2, ph = prop.img.h * 2;
+        const px = Math.round(x + (TILE - pw) / 2 + (prop.flat ? 0 : (rnd() - 0.5) * 8));
+        const py = Math.round(prop.flat ? y + (TILE - ph) / 2 : y + TILE - 5 - ph + (up ? -6 : 0));
+        blit(c, prop.img, px, py, 2);
+        const cx = px + pw / 2, cy = py + ph / 2;
+        if (prop.light) out.lights.push({ x: cx, y: cy, ...prop.light, flicker: false });
+        if (prop.fx) out.emitters.push({ x: cx, y: cy, kind: prop.fx });
+      }
+  });
+  return out;
+}
+
+/** Reflets animés de l'eau et de la lave (une texture par image). Renvoie le nombre d'images. */
+export function makeTerrainTextures(scene: Phaser.Scene, biome: Biome) {
+  const N = 6;
+  for (const lava of [false, true]) terrainFrames(biome, lava, N).forEach((img, f) => pixTex(scene, `${lava ? "lava" : "water"}_f${f}`, img));
+  return N;
+}
+
+/** Fonds en parallaxe du lieu : `px_far`, `px_mid`, `px_mist` (textures qui se répètent). */
+export function makeParallaxTextures(scene: Phaser.Scene, biome: Biome, seed: number) {
+  const t = parallaxTextures(biome, seed & 0xffff);
+  for (const k of ["far", "mid", "mist"] as const) {
+    canvasTex(scene, `px_${k}`, PARALLAX_SIZE, PARALLAX_SIZE, (c) => blit(c, t[k], 0, 0, 1));
+    scene.textures.get(`px_${k}`).setFilter(k === "mist" ? Phaser.Textures.FilterMode.LINEAR : Phaser.Textures.FilterMode.NEAREST);
+  }
+}

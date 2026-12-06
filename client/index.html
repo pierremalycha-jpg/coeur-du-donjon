@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cœur du Donjon</title>
+  <link rel="stylesheet" href="/src/style.css" />
+  <link rel="stylesheet" href="/src/ui-skin.css" />
+</head>
+<body data-screen="menu" data-phase="lobby" data-role="none">
+  <div id="game"></div>
+  <canvas id="menu-fx"></canvas>
+
+  <!-- ── Menu principal ─────────────────────────────── -->
+  <section id="menu" class="panel-screen">
+    <div class="card">
+      <img class="logo" src="/ui/ic-heart.png" alt="" />
+      <h1>Cœur <span>du</span> Donjon</h1>
+      <p class="tagline">Les héros foncent vers le cœur. Le Maître du Donjon leur barre la route.</p>
+      <label>Ton nom
+        <input id="name" maxlength="16" placeholder="Aventurier" autocomplete="off" />
+      </label>
+      <button id="btn-create" class="primary">Créer une partie</button>
+      <div class="row">
+        <input id="code" placeholder="Code de la partie" autocomplete="off" />
+        <button id="btn-join">Rejoindre</button>
+      </div>
+      <p id="menu-msg" class="msg"></p>
+    </div>
+  </section>
+
+  <!-- ── Salon ──────────────────────────────────────── -->
+  <section id="lobby" class="panel-screen">
+    <div class="card wide">
+      <h2>Salon</h2>
+      <div class="room-code">Code : <b id="room-code"></b> <button id="btn-copy" class="small">Copier</button></div>
+      <div class="teams">
+        <div class="team">
+          <h3>Héros <small>(1 à 4)</small></h3>
+          <ul id="list-heroes"></ul>
+          <button id="btn-hero">Jouer un héros</button>
+        </div>
+        <div class="team dm">
+          <h3>Maître du Donjon <small>(1)</small></h3>
+          <ul id="list-dm"></ul>
+          <button id="btn-dm">Devenir le Maître</button>
+          <h3 class="boss-h">Boss du cœur <small>(choisi par le Maître)</small></h3>
+          <div id="boss-pick" class="boss-pick"></div>
+          <p id="boss-desc" class="boss-desc"></p>
+          <h3 class="boss-h">Lieu <small>(choisi par le Maître)</small></h3>
+          <div id="biome-pick" class="biome-pick"></div>
+          <p id="biome-desc" class="boss-desc"></p>
+          <div id="dm-meta">
+            <h3 class="boss-h">Renommée</h3>
+            <div id="meta-title"></div>
+            <div class="bar xp"><div id="meta-fill"></div></div>
+            <p id="meta-txt" class="boss-desc"></p>
+            <div id="meta-start"></div>
+            <p id="meta-help" class="boss-desc"></p>
+          </div>
+        </div>
+        <div class="team classes">
+          <h3>Ta classe <small>(si tu joues un héros)</small></h3>
+          <div id="class-pick"></div>
+          <p id="class-desc"></p>
+        </div>
+      </div>
+      <ul id="list-none" class="undecided"></ul>
+      <button id="btn-start" class="primary">Lancer la partie</button>
+      <div class="help">
+        <div><b>Héros</b> — ZQSD / WASD : se déplacer · Clic gauche (maintenu) : attaquer · Clic droit ou E : compétence · F : sort de grimoire · Espace / Maj : esquive (invulnérable)</div>
+        <div><b>Maître</b> — 1-4 : monstres · 5-7 : pièges · 8, 9, 0 : sorts · R, T, Y : ordres au boss réveillé · Clic gauche : poser · Clic droit : annuler · Main vide : clic sur un piège pour le déplacer, sur un monstre pour le gifler · E : incarner le boss · ZQSD / flèches / clic molette : caméra · Molette : zoom</div>
+        <div>But : détruire le cœur du donjon avant la fin du temps. Le Maître ne peut rien faire apparaître dans le champ de vision des héros.</div>
+        <div>Salles spéciales : <b>fontaine</b> (soigne, se vide), <b>autel maudit</b> (pacte : +25 % dégâts mais maudit), <b>trésor</b> (3 coffres dorés : armes rares et reliques), <b>bibliothèque</b> (grimoire : sort à 3 charges), <b>forge</b> (arme +1), <b>prison</b> (libère un chevalier allié).</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── HUD en jeu ─────────────────────────────────── -->
+  <section id="hud">
+    <div id="top">
+      <div id="timer">0:00</div>
+      <div class="bar heart"><div id="heart-fill"></div><span id="heart-txt">Cœur</span></div>
+      <div class="bar boss" id="boss-bar"><div id="boss-fill"></div><span id="boss-txt">Boss</span></div>
+    </div>
+    <ul id="team"></ul>
+    <div id="banner"></div>
+    <div id="countdown"></div>
+
+    <div id="hero-hud">
+      <div class="hero-name"><span id="hh-name"></span> <span id="hh-level"></span></div>
+      <div class="bar hp"><div id="hh-hp"></div><span id="hh-hp-txt"></span></div>
+      <div class="bar xp"><div id="hh-xp"></div></div>
+      <div class="hero-stats"><span id="hh-stats"></span></div>
+      <div id="hh-gear"></div>
+      <div id="hh-perks"></div>
+      <div class="hero-cds">
+        <span class="cd skill"><b id="hh-skill-name"></b> <small>[clic droit / E]</small><i><u id="hh-skill"></u></i></span>
+        <span class="cd dash">Esquive <small>[Espace]</small><i><u id="hh-dash"></u></i></span>
+      </div>
+    </div>
+
+    <div id="perk-pick">
+      <h3>Amélioration ! <small id="perk-left"></small></h3>
+      <div id="perk-cards"></div>
+      <p class="perk-help" id="perk-help">Clique ou appuie sur 1, 2, 3</p>
+    </div>
+
+    <div id="dm-hud">
+      <div class="bar mana"><div id="dm-fill"></div><span id="dm-txt"></span></div>
+      <div id="dm-prog">
+        <img src="/ui/talents/throne.png" alt="" />
+        <span id="dm-lvl">Maître niv. 1</span>
+        <div class="bar xp"><div id="dm-xp"></div></div>
+        <div id="dm-tal"></div>
+      </div>
+      <div id="dm-boss" class="boss-pick mini"></div>
+      <div id="dm-orders"><button id="btn-possess" class="slot possess"><img src="/ui/talents/possess.png" alt="" /><span>Incarner</span><b>[E]</b></button></div>
+      <div id="palette"></div>
+      <div class="dm-row">
+        <span id="dm-hint"></span>
+        <button id="btn-ready" class="primary small">Ouvrir le donjon !</button>
+      </div>
+    </div>
+
+    <div id="end">
+      <div class="card">
+        <img id="end-icon" class="bicon" src="/ui/ic-heart.png" alt="" />
+        <div id="end-result"></div>
+        <h2 id="end-title"></h2>
+        <p id="end-sub"></p>
+        <ul id="end-stats"></ul>
+        <div id="end-renown"></div>
+        <button id="btn-lobby" class="primary">Retour au salon</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="vignette"></div>
+  <div id="vig-possess"></div>
+  <div id="cine"><i></i><i></i></div>
+  <button id="btn-mute" class="small"></button>
+  <button id="btn-settings" class="small">Réglages</button>
+  <div id="settings">
+    <div class="card">
+      <h2>Réglages</h2>
+      <label class="set"><span>Volume général <output id="set-volume-v"></output></span><input type="range" id="set-volume" min="0" max="100" step="5" /></label>
+      <label class="set"><span>Musique <output id="set-music-v"></output></span><input type="range" id="set-music" min="0" max="100" step="5" /></label>
+      <label class="set"><span>Effets sonores <output id="set-sfx-v"></output></span><input type="range" id="set-sfx" min="0" max="100" step="5" /></label>
+      <label class="set"><span>Secousses de l'écran <output id="set-shake-v"></output></span><input type="range" id="set-shake" min="0" max="150" step="10" /></label>
+      <label class="set check"><input type="checkbox" id="set-flash" /> Éclairs plein écran</label>
+      <label class="set check"><input type="checkbox" id="set-hand" /> Gantelet du Maître à la place du curseur</label>
+      <label class="set check"><input type="checkbox" id="set-glow" /> Lueurs (flammes, lave, cristaux et sorts rayonnent)</label>
+      <label class="set check"><input type="checkbox" id="set-toon" /> Rendu cel shading (aplats de lumière, contours encrés)</label>
+      <label class="set check"><input type="checkbox" id="set-fxauto" /> Alléger ces effets tout seul si le jeu rame</label>
+      <p class="set-note">Réglages gardés dans ce navigateur. M coupe ou remet le son.</p>
+      <div class="row">
+        <button id="set-reset">Valeurs par défaut</button>
+        <button id="set-close" class="primary">Fermer</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

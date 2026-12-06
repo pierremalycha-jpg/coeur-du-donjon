@@ -1,0 +1,27 @@
+{
+  "name": "coeur-du-donjon",
+  "private": true,
+  "description": "Dungeon crawler multijoueur asymétrique : des héros contre un Maître du Donjon.",
+  "scripts": {
+    "setup": "npm install --prefix server && npm install --prefix client",
+    "dev": "concurrently -k -n serveur,client -c red,blue \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "build": "npm run build --prefix client",
+    "start": "npm start --prefix server",
+    "typecheck": "npm run typecheck --prefix server && npm run typecheck --prefix client",
+    "test:bots": "tsx tools/bots.ts",
+    "online": "npm run build && concurrently -k -n serveur,tunnel -c red,green \"npm start\" \"cloudflared tunnel --no-autoupdate --url http://localhost:2567\"",
+    "test:pieges": "tsx tools/test-pieges.ts",
+    "test:boss": "tsx tools/test-boss.ts",
+    "test:salles": "tsx tools/test-salles.ts",
+    "test:objets": "tsx tools/test-objets.ts",
+    "test:maitre": "tsx tools/test-maitre.ts",
+    "test:renommee": "tsx tools/test-renommee.ts",
+    "test:lieux": "tsx tools/test-lieux.ts",
+    "test:mimique": "tsx tools/test-mimique.ts"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.0",
+    "tsx": "^4.0.0"
+  },
+  "type": "module"
+}

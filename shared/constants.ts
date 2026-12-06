@@ -1,0 +1,543 @@
+// ─────────────────────────────────────────────────────────────
+//  Constantes de gameplay partagées client / serveur.
+//  Tout l'équilibrage du prototype se règle ici.
+// ─────────────────────────────────────────────────────────────
+
+export const TILE = 32;
+export const MAP_W = 72;
+export const MAP_H = 52;
+
+/** Pas fixe de simulation des entrées héros (client et serveur). */
+export const INPUT_DT = 1 / 60;
+/** Fréquence de simulation serveur (ms). */
+export const SERVER_TICK_MS = 1000 / 60;
+/** Fréquence d'envoi des patchs d'état (ms). */
+export const PATCH_RATE_MS = 1000 / 30;
+
+export const GAME = {
+  maxHeroes: 4,
+  prepTime: 35,           // s — phase de préparation du Maître du Donjon
+  runTime: 240,           // s — temps imparti aux héros
+  endTime: 12,            // s — écran de fin avant retour au salon
+  heartHp: 2600,             // PV du cœur pour 1 héros
+  heartHpPerExtraHero: 0.6,  // +60 % par héros supplémentaire
+  manaPerExtraHero: 0.35,    // +35 % de régénération de mana par héros supplémentaire
+  heartRadius: 26,
+  heartPulseEvery: 5,     // s — onde de choc défensive du cœur
+  heartPulseRange: 4.5 * TILE,
+  heartPulseDmg: 20,
+  heartPulseKnock: 520,
+  manaStart: 40,
+  manaMax: 120,
+  soulMana: 18,           // mana gagné par le Maître à chaque héros mis K.O.
+  panicRegen: 1.4,        // régénération ×1,4 quand le cœur est sous 50 %
+  manaRegenStart: 3,      // mana/s en début de partie
+  manaRegenEnd: 6.5,      // mana/s en fin de partie (le MJ monte en puissance)
+  prepGold: 220,
+  heroVision: 7 * TILE,
+  spawnMinDist: 7.5 * TILE, // le MJ ne peut pas faire apparaître dans la vision des héros
+  trapMinDist: 4 * TILE,
+  maxMonsters: 35,
+  potionDropChance: 0.2,
+};
+
+/** Salles spéciales placées par la génération du donjon. */
+export type FeatureKind = "fountain" | "altar" | "treasure" | "library" | "forge" | "prison";
+export const ROOMS = {
+  // Fontaine de soin : soigne les héros proches, puis se tarit (se remplit lentement)
+  fountain: { radius: 1.7 * TILE, heal: 14, capacity: 260, refill: 2.5 },
+  // Autel du pacte : rester 1 s dessus → +25 % de dégâts définitifs, mais maudit 12 s. Usage unique.
+  altar: { radius: 1.1 * TILE, activate: 1.0, dmgMult: 1.25, curse: 12 },
+  // Salle au trésor : 3 coffres, gardés par des monstres présents dès l'ouverture des portes
+  treasure: { chests: 3, guards: ["brute", "archer", "grunt"] as const },
+  // Bibliothèque : lire le grimoire (1 s) donne un sort à 3 charges (touche F). Une fois par héros.
+  library: { radius: 1.2 * TILE, activate: 1.0, charges: 3 },
+  // Forge : rester 1,5 s à l'enclume améliore l'arme (+1 niveau). Une fois par héros.
+  forge: { radius: 1.2 * TILE, activate: 1.5 },
+  // Prison : rester 2,5 s près de la cage libère un chevalier qui combat aux côtés des héros
+  prison: { radius: 1.5 * TILE, activate: 2.5, guards: ["grunt", "archer", "grunt"] as const },
+};
+
+/** Chevalier libéré de la prison (allié contrôlé par le serveur). */
+export const ALLY = {
+  name: "Chevalier captif", cls: "warrior" as const,
+  hp: 190, speed: 175, dmg: 16, dmgPerLevel: 3, atkCd: 0.7, range: 52, halfArc: Math.PI / 3, knock: 240,
+  aggro: 6 * TILE, follow: 2.2 * TILE,
+};
+
+/** Sorts de grimoire (bibliothèque), lancés avec F. Dégâts en multiples de l'attaque du héros. */
+export type TomeKind = "meteor" | "chain" | "ward";
+export const TOME_IDS: TomeKind[] = ["meteor", "chain", "ward"];
+export const TOMES: Record<TomeKind, { name: string; desc: string }> = {
+  meteor: { name: "Météore", desc: "Un rocher en feu s'écrase devant toi" },
+  chain: { name: "Chaîne d'éclairs", desc: "La foudre rebondit d'ennemi en ennemi" },
+  ward: { name: "Bénédiction", desc: "Rend l'équipe proche invulnérable 2,5 s et la soigne" },
+};
+export const TOME = {
+  cd: 1.2,
+  meteor: { dist: 150, delay: 0.6, radius: 85, mult: 3, knock: 420 },
+  chain: { range: 260, jump: 150, n: 6, mult: 2 },
+  ward: { radius: 200, invuln: 2.5, heal: 30 },
+};
+
+export const HERO = {
+  radius: 12,
+  dashSpeed: 640,
+  dashTime: 0.16,
+  dashCd: 0.85,
+  hurtInvuln: 0.45,
+  comboWindow: 0.75,        // s — 3 coups enchaînés = coup final (guerrier)
+  comboMult: 1.7,
+  comboKnock: 520,
+  respawn: 6,
+  xpBase: 80,
+  xpPerLevel: 45,
+  shareXp: 0.5,             // part d'XP donnée aux autres héros
+};
+
+// ── Classes de héros ──────────────────────────────────────────
+export type HeroClass = "warrior" | "ranger" | "mage" | "priest";
+export const CLASS_IDS: HeroClass[] = ["warrior", "ranger", "mage", "priest"];
+
+export interface ClassDef {
+  name: string;
+  role: string;
+  desc: string;
+  attack: "melee" | "arrow" | "fire";
+  hp: number; hpPerLevel: number;
+  speed: number;
+  dmg: number; dmgPerLevel: number;
+  atkCd: number;
+  range: number;          // portée de mêlée (px)
+  halfArc: number;        // demi-angle de l'arc de mêlée
+  knock: number;
+  skill: { name: string; desc: string; cd: number };
+}
+
+export const CLASSES: Record<HeroClass, ClassDef> = {
+  warrior: {
+    name: "Guerrier", role: "Tank · mêlée",
+    desc: "Robuste. Le 3e coup enchaîné est un coup final dévastateur.",
+    attack: "melee", hp: 125, hpPerLevel: 18, speed: 185, dmg: 14, dmgPerLevel: 4,
+    atkCd: 0.3, range: 58, halfArc: Math.PI / 3, knock: 260,
+    skill: { name: "Tourbillon", desc: "Frappe tout autour de lui et repousse", cd: 6 },
+  },
+  ranger: {
+    name: "Archère", role: "Distance · mobile",
+    desc: "Rapide et fragile. Tire des flèches à longue portée.",
+    attack: "arrow", hp: 80, hpPerLevel: 12, speed: 210, dmg: 10, dmgPerLevel: 3,
+    atkCd: 0.34, range: 0, halfArc: 0, knock: 120,
+    skill: { name: "Volée", desc: "7 flèches en éventail", cd: 5 },
+  },
+  mage: {
+    name: "Mage", role: "Zone · contrôle",
+    desc: "Boules de feu qui explosent. Gèle les groupes de monstres.",
+    attack: "fire", hp: 75, hpPerLevel: 11, speed: 185, dmg: 15, dmgPerLevel: 4,
+    atkCd: 0.6, range: 0, halfArc: 0, knock: 180,
+    skill: { name: "Nova de givre", desc: "Gèle et ralentit les monstres proches", cd: 8 },
+  },
+  priest: {
+    name: "Prêtre", role: "Soutien · soins",
+    desc: "Masse lourde. Ses alliés proches régénèrent leurs PV.",
+    attack: "melee", hp: 100, hpPerLevel: 15, speed: 190, dmg: 12, dmgPerLevel: 3,
+    atkCd: 0.4, range: 50, halfArc: Math.PI * 0.3, knock: 220,
+    skill: { name: "Lumière sacrée", desc: "Soigne l'équipe proche et brûle les monstres", cd: 10 },
+  },
+};
+
+/** Paramètres des compétences et projectiles des héros. */
+export const SKILLS = {
+  whirlwindRadius: 80, whirlwindMult: 1.6, whirlwindKnock: 480,
+  volleyCount: 7, volleySpread: Math.PI / 6,
+  novaRadius: 125, novaMult: 0.8, novaStun: 1.2, novaSlow: 3, slowFactor: 0.4,
+  holyRadius: 170, holyHeal: 40, holyInvuln: 0.8,
+  auraRadius: 130, auraRegen: 2.5,      // PV/s autour d'un prêtre vivant
+};
+
+export const HERO_PROJ = {
+  h_arrow: { speed: 560, radius: 5, life: 0.85 },
+  fire: { speed: 380, radius: 8, life: 1.1, splash: 42 },
+};
+
+export type MonsterKind = "grunt" | "archer" | "brute" | "necro" | "boss" | "lich" | "spider" | "spiderling" | "mimic";
+export interface MonsterDef {
+  name: string; hp: number; speed: number; radius: number; dmg: number;
+  range: number; windup: number; recover: number; xp: number;
+  cost: number; prepCost: number; knock: number; aggro: number;
+}
+
+export const MONSTERS: Record<MonsterKind, MonsterDef> = {
+  grunt: { name: "Squelette", hp: 42, speed: 115, radius: 12, dmg: 12, range: 30, windup: 0.42, recover: 0.55, xp: 25, cost: 15, prepCost: 20, knock: 220, aggro: 9 * TILE },
+  archer: { name: "Archer", hp: 30, speed: 100, radius: 11, dmg: 11, range: 7 * TILE, windup: 0.55, recover: 1.3, xp: 30, cost: 25, prepCost: 30, knock: 120, aggro: 10 * TILE },
+  brute: { name: "Ogre", hp: 150, speed: 78, radius: 18, dmg: 28, range: 44, windup: 0.8, recover: 0.9, xp: 70, cost: 45, prepCost: 55, knock: 560, aggro: 8 * TILE },
+  // Le nécromancien n'attaque pas : il garde ses distances et relève des squelettes.
+  // Le frapper pendant son incantation (cercle violet) l'interrompt.
+  // Boss : jamais posé par le Maître, il se réveille quand le cœur tombe à 50 %
+  boss: { name: "Gardien du cœur", hp: 1700, speed: 70, radius: 24, dmg: 30, range: 58, windup: 0.85, recover: 0.8, xp: 300, cost: 0, prepCost: 0, knock: 620, aggro: 99 * TILE },
+  lich: { name: "Liche", hp: 1000, speed: 62, radius: 18, dmg: 14, range: 8 * TILE, windup: 0.8, recover: 0.55, xp: 300, cost: 0, prepCost: 0, knock: 160, aggro: 99 * TILE },
+  spider: { name: "Reine araignée", hp: 1600, speed: 96, radius: 22, dmg: 24, range: 40, windup: 0.5, recover: 0.6, xp: 300, cost: 0, prepCost: 0, knock: 420, aggro: 99 * TILE },
+  // petite araignée pondue par la Reine (jamais posée par le Maître)
+  spiderling: { name: "Araignée", hp: 16, speed: 150, radius: 8, dmg: 6, range: 18, windup: 0.3, recover: 0.5, xp: 8, cost: 0, prepCost: 0, knock: 80, aggro: 12 * TILE },
+  // Mimique : coffre piégé par le Maître, qui mord le héros venu l'ouvrir puis se bat
+  mimic: { name: "Mimique", hp: 110, speed: 128, radius: 13, dmg: 18, range: 30, windup: 0.35, recover: 0.6, xp: 60, cost: 0, prepCost: 0, knock: 300, aggro: 10 * TILE },
+  necro: { name: "Nécromancien", hp: 60, speed: 82, radius: 12, dmg: 0, range: 7 * TILE, windup: 1.1, recover: 0.8, xp: 60, cost: 50, prepCost: 60, knock: 0, aggro: 10 * TILE },
+};
+
+export const BOSS = {
+  wakeAt: 0.5,              // fraction des PV du cœur qui réveille le Gardien
+  hpPerExtraHero: 0.75,
+  enragedSpeed: 100,        // sous 50 % de PV : plus rapide, nova et invocations
+  slamHalfArc: Math.PI * 0.45,
+  charge: { windup: 0.75, speed: 540, time: 0.55, dmg: 26, knock: 680, minDist: 3 * TILE, maxDist: 9 * TILE },
+  nova: { windup: 1.0, radius: 150, dmg: 24, knock: 520 },
+  summonEvery: 11,          // s — squelettes invoqués en phase enragée
+  atkCd: 1.1,
+};
+/**
+ * Ordres du Maître au boss réveillé (3 par boss) : mana, recharge, nom.
+ * 0 = attaque vers le point visé, 1 = mouvement/contrôle, 2 = invocation.
+ */
+export const BOSS_ORDERS: Record<"boss" | "lich" | "spider", { name: string; desc: string; cost: number; cd: number }[]> = {
+  boss: [
+    { name: "Charge", desc: "Fonce vers le point visé", cost: 15, cd: 7 },
+    { name: "Onde de choc", desc: "Repousse tout autour de lui", cost: 20, cd: 11 },
+    { name: "Renforts", desc: "Invoque 3 squelettes", cost: 30, cd: 18 },
+  ],
+  lich: [
+    { name: "Salve", desc: "Salve d'âmes vers le point visé", cost: 15, cd: 5 },
+    { name: "Téléportation", desc: "Se téléporte au point visé", cost: 20, cd: 9 },
+    { name: "Nécromancie", desc: "Relève 3 squelettes", cost: 30, cd: 18 },
+  ],
+  spider: [
+    { name: "Bond", desc: "Bondit sur le point visé", cost: 15, cd: 7 },
+    { name: "Toile", desc: "Crache une toile au point visé", cost: 15, cd: 6 },
+    { name: "Couvée", desc: "Pond 4 araignées", cost: 30, cd: 16 },
+  ],
+};
+export const BOSS_ORDER_RANGE = 10 * TILE;
+
+/** Attaques du Gardien (champ Monster.atk pendant l'incantation). */
+export const BATK = { SLAM: 0, CHARGE: 1, NOVA: 2, VOLLEY: 3, BLINK: 4, LEAP: 5, WEB: 6 } as const;
+
+/** Les boss que le Maître peut choisir (un seul se réveille par partie). */
+export const BOSS_KINDS = ["boss", "lich", "spider"] as const;
+export type BossKind = (typeof BOSS_KINDS)[number];
+export const isBoss = (k: string): k is BossKind => (BOSS_KINDS as readonly string[]).includes(k);
+/** Monstres que le Maître peut faire apparaître lui-même. */
+export const DM_MONSTERS: MonsterKind[] = ["grunt", "archer", "brute", "necro"];
+export const BOSS_INFO: Record<BossKind, { short: string; desc: string }> = {
+  boss: { short: "Gardien", desc: "Colosse de mêlée : coup de masse, charge, onde de choc en rage." },
+  lich: { short: "Liche", desc: "Mage à distance : salves d'âmes, se téléporte si on l'approche, relève des squelettes." },
+  spider: { short: "Reine", desc: "Bondit sur les héros, crache des toiles qui ralentissent, pond des araignées." },
+};
+
+export const LICH = {
+  volley: { n: 5, nRage: 8, spread: 0.55, speed: 250, life: 2.6, dmg: 14 },
+  blink: { trigger: 2.8 * TILE, cd: 6, cdRage: 3.5, windup: 0.45, minDist: 5 * TILE, maxDist: 8 * TILE },
+  atkCd: 1.4,
+  keepAway: 4 * TILE,
+  summonEvery: 9,
+};
+export const SPIDER = {
+  biteHalfArc: Math.PI * 0.35,
+  leap: { windup: 0.7, time: 0.45, radius: 70, dmg: 22, knock: 450, minDist: 2.5 * TILE, maxDist: 7 * TILE },
+  web: { windup: 0.55, speed: 320, radius: 54, life: 9, cd: 5, range: 8 * TILE },
+  enragedSpeed: 125,
+  atkCd: 0.9,
+  broodEvery: 8, broodN: 3,
+  leapChance: 2.4,         // probabilité de bond par seconde quand un héros est à bonne distance
+};
+/** Ralentissement des héros pris dans une toile (même valeur côté client pour la prédiction). */
+export const SLOW_MULT = 0.5;
+
+export const NECRO = {
+  castCd: 5.5,             // s entre deux incantations
+  raiseRange: 6 * TILE,    // portée pour relever un squelette tombé
+  raiseMax: 2,             // squelettes relevés par incantation
+  corpseLife: 25,          // s pendant lesquelles un squelette tombé peut être relevé
+};
+
+export const ARROW = { speed: 340, radius: 5, life: 2.5 };
+
+export type TrapKind = "spikes" | "flames" | "pit";
+export interface TrapDef {
+  name: string; cost: number; prepCost: number; dmg: number; trigger: number; radius: number;
+  arm: number; active: number; cooldown: number;
+}
+export const TRAPS: Record<TrapKind, TrapDef> = {
+  // Se déclenche quand un héros approche
+  spikes: { name: "Pointes", cost: 12, prepCost: 15, dmg: 22, trigger: 16, radius: 20, arm: 0.45, active: 0.35, cooldown: 1.6 },
+  // Mur de 3 cases en travers du couloir, qui crache du feu en rythme (dmg par tranche de FLAMES.tick)
+  flames: { name: "Flammes", cost: 20, prepCost: 25, dmg: 9, trigger: 0, radius: 0, arm: 0.7, active: 1.6, cooldown: 2.2 },
+  // Usage unique : le héros tombe et revient à l'entrée (l'esquive passe par-dessus)
+  pit: { name: "Trappe", cost: 30, prepCost: 35, dmg: 12, trigger: 13, radius: 18, arm: 0.25, active: 0.8, cooldown: 0 },
+};
+export const FLAMES = { tick: 0.4, halfLen: 1.5 * TILE, halfWidth: 0.5 * TILE };
+
+export type ItemKind =
+  | "blade" | "trollheart" | "boots" | "potion"                 // communs
+  | "flameblade" | "frostfang" | "thunder" | "bloodblade"       // armes rares (une seule à la fois)
+  | "phoenix" | "aegis" | "hourglass" | "lantern";             // reliques légendaires (cumulables)
+export type Rarity = "common" | "rare" | "epic";
+export interface ItemDef { name: string; desc: string; rarity: Rarity; slot?: "weapon" | "relic" }
+export const ITEMS: Record<ItemKind, ItemDef> = {
+  blade: { name: "Lame affûtée", desc: "+5 dégâts", rarity: "common" },
+  trollheart: { name: "Cœur de troll", desc: "+25 PV max", rarity: "common" },
+  boots: { name: "Bottes ailées", desc: "+12 vitesse", rarity: "common" },
+  potion: { name: "Potion", desc: "+50 PV", rarity: "common" },
+  flameblade: { name: "Lame ardente", desc: "Les coups enflamment les ennemis", rarity: "rare", slot: "weapon" },
+  frostfang: { name: "Croc de givre", desc: "Les coups ralentissent, parfois gèlent", rarity: "rare", slot: "weapon" },
+  thunder: { name: "Marteau-tonnerre", desc: "Un coup sur 4 déclenche une chaîne d'éclairs", rarity: "rare", slot: "weapon" },
+  bloodblade: { name: "Lame sanglante", desc: "Les coups rendent 10 % des dégâts en PV", rarity: "rare", slot: "weapon" },
+  phoenix: { name: "Plume de phénix", desc: "Te relève une fois sur place à 50 % PV", rarity: "epic", slot: "relic" },
+  aegis: { name: "Égide", desc: "Bloque un coup toutes les 10 s", rarity: "epic", slot: "relic" },
+  hourglass: { name: "Sablier", desc: "Compétence : −25 % de recharge", rarity: "epic", slot: "relic" },
+  lantern: { name: "Lanterne", desc: "Vision +30 %, résiste aux Ténèbres", rarity: "epic", slot: "relic" },
+};
+export const COMMON_ITEMS: ItemKind[] = ["blade", "trollheart", "boots", "potion"];
+export const WEAPON_ITEMS: ItemKind[] = ["flameblade", "frostfang", "thunder", "bloodblade"];
+export const RELIC_ITEMS: ItemKind[] = ["phoenix", "aegis", "hourglass", "lantern"];
+/** Effets des armes rares ; « wl » (niveau de forge, 0–2) multiplie l'effet par 1 + 0,5 × wl. */
+export const WEAPON = {
+  flatDmg: 4,             // bonus de dégâts de toute arme rare
+  forgeDmg: 5,            // bonus par niveau de forge
+  maxForge: 2,
+  burn: { dps: 7, time: 3 },
+  frost: { slow: 1.4, freezeChance: 0.15, stun: 0.7 },
+  thunder: { every: 4, n: 3, jump: 130, mult: 0.6 },
+  blood: { leech: 0.1 },
+};
+export const RELIC = {
+  phoenixHp: 0.5, phoenixInvuln: 2,
+  aegisCd: 10,
+  hourglass: 0.75,
+  lanternVision: 1.3, lanternDark: 0.75,
+};
+/** Chances de trouver un objet rare : coffre ordinaire / coffre de la salle au trésor. */
+export const LOOT = { chestRare: 0.25, treasureRelic: 0.5, bruteChest: 0.1 };
+export const effMult = (wl: number) => 1 + 0.5 * wl;
+
+export const HERO_COLORS = [0x4fc3f7, 0xffb74d, 0x81c784, 0xe57373];
+
+export type Phase = "lobby" | "prep" | "run" | "end";
+export type Role = "none" | "hero" | "dm";
+
+/** États de monstre synchronisés (pour l'affichage des télégraphes). */
+export const MST = { MOVE: 0, WINDUP: 1, RECOVER: 2, CHARGE: 3, LEAP: 4 } as const;
+/** États de piège. */
+export const TST = { IDLE: 0, ARMING: 1, ACTIVE: 2, COOLDOWN: 3 } as const;
+
+export function xpForLevel(level: number) {
+  return HERO.xpBase + HERO.xpPerLevel * (level - 1);
+}
+export function heroMaxHp(cls: string, level: number, bonus: number) {
+  const c = CLASSES[cls as HeroClass] ?? CLASSES.warrior;
+  return c.hp + c.hpPerLevel * (level - 1) + bonus;
+}
+export function heroDamage(cls: string, level: number, bonus: number) {
+  const c = CLASSES[cls as HeroClass] ?? CLASSES.warrior;
+  return c.dmg + c.dmgPerLevel * (level - 1) + bonus;
+}
+export function classOf(cls: string): ClassDef {
+  return CLASSES[cls as HeroClass] ?? CLASSES.warrior;
+}
+export function manaRegenAt(elapsedRatio: number) {
+  const r = Math.min(1, Math.max(0, elapsedRatio));
+  return GAME.manaRegenStart + (GAME.manaRegenEnd - GAME.manaRegenStart) * r;
+}
+
+// ── Améliorations choisies à chaque niveau ────────────────────
+export interface PerkDef { name: string; desc: string; max: number; cls?: HeroClass }
+
+export const PERKS: Record<string, PerkDef> = {
+  // communes
+  vigor: { name: "Vigueur", desc: "+20 PV max", max: 5 },
+  might: { name: "Puissance", desc: "+15 % de dégâts", max: 5 },
+  swift: { name: "Célérité", desc: "+8 % de vitesse", max: 3 },
+  haste: { name: "Frénésie", desc: "Attaques 15 % plus rapides", max: 3 },
+  focus: { name: "Concentration", desc: "Compétence : −20 % de recharge", max: 3 },
+  vampire: { name: "Vol de vie", desc: "Chaque coup porté soigne 2 PV", max: 3 },
+  // guerrier
+  cleave: { name: "Fendoir", desc: "Attaque plus large et plus longue", max: 2, cls: "warrior" },
+  bulwark: { name: "Peau de fer", desc: "−15 % de dégâts subis", max: 3, cls: "warrior" },
+  whirl: { name: "Cyclone", desc: "Tourbillon : +35 % de rayon et de dégâts", max: 2, cls: "warrior" },
+  // archère
+  pierce: { name: "Flèches perçantes", desc: "Les flèches traversent 2 ennemis de plus", max: 2, cls: "ranger" },
+  multishot: { name: "Tir triple", desc: "Chaque tir lance 3 flèches", max: 1, cls: "ranger" },
+  barrage: { name: "Barrage", desc: "Volée : +4 flèches", max: 2, cls: "ranger" },
+  // mage
+  inferno: { name: "Brasier", desc: "Explosions : +40 % de rayon", max: 2, cls: "mage" },
+  frostbite: { name: "Morsure du givre", desc: "Nova : +40 % de rayon, gel plus long", max: 2, cls: "mage" },
+  icefire: { name: "Feu glacé", desc: "Les explosions ralentissent les monstres", max: 1, cls: "mage" },
+  // prêtre
+  sanctuary: { name: "Sanctuaire", desc: "Aura : +40 % de rayon, régénération ×1,5", max: 2, cls: "priest" },
+  radiance: { name: "Éclat divin", desc: "Lumière sacrée : +50 % de soins et de rayon", max: 2, cls: "priest" },
+  resurrect: { name: "Résurrection", desc: "Lumière sacrée relève les alliés K.O. à portée", max: 1, cls: "priest" },
+};
+
+/** Nombre de cumuls d'une amélioration (fonctionne avec MapSchema côté client et serveur). */
+export function perkCount(perks: { get(k: string): number | undefined } | undefined, id: string) {
+  return perks?.get(id) ?? 0;
+}
+type Perks = Parameters<typeof perkCount>[0];
+
+export const atkCdFor = (cls: string, p: Perks) => classOf(cls).atkCd * (1 - 0.15 * perkCount(p, "haste"));
+export const skillCdFor = (cls: string, p: Perks) => classOf(cls).skill.cd * (1 - 0.2 * perkCount(p, "focus"));
+export function meleeReach(cls: string, p: Perks) {
+  const c = classOf(cls), k = perkCount(p, "cleave");
+  return { range: c.range * (1 + 0.25 * k), halfArc: Math.min(Math.PI * 0.6, c.halfArc * (1 + 0.2 * k)) };
+}
+export const whirlRadius = (p: Perks) => SKILLS.whirlwindRadius * (1 + 0.35 * perkCount(p, "whirl"));
+export const novaRadius = (p: Perks) => SKILLS.novaRadius * (1 + 0.4 * perkCount(p, "frostbite"));
+export const holyRadius = (p: Perks) => SKILLS.holyRadius * (1 + 0.5 * perkCount(p, "radiance"));
+export const auraRadius = (p: Perks) => SKILLS.auraRadius * (1 + 0.4 * perkCount(p, "sanctuary"));
+export const splashRadius = (p: Perks) => HERO_PROJ.fire.splash * (1 + 0.4 * perkCount(p, "inferno"));
+
+// ── Sorts du Maître du Donjon (phase d'exploration uniquement) ─
+export type SpellKind = "dark" | "curse" | "rocks";
+export const SPELL_IDS: SpellKind[] = ["dark", "curse", "rocks"];
+export const SPELLS = {
+  dark: {
+    name: "Ténèbres", cost: 45, cd: 35, dur: 9,
+    desc: "Les torches faiblissent : la vision des héros est réduite de moitié",
+    vision: 0.5,
+  },
+  curse: {
+    name: "Malédiction", cost: 30, cd: 20, dur: 8,
+    desc: "Vise un héros : il subit +50 % de dégâts et ne peut plus être soigné",
+    mult: 1.5, pick: 56,
+  },
+  rocks: {
+    name: "Éboulement", cost: 25, cd: 8, delay: 1.2, radius: 70, dmg: 32, knock: 380,
+    desc: "Des rochers tombent après un court avertissement (esquivables)",
+  },
+} as const;
+
+/** Rayon de vision des héros selon les Ténèbres (dark = temps restant) et la Lanterne. */
+export const visionNow = (dark: number, lantern = false) =>
+  GAME.heroVision * (lantern ? RELIC.lanternVision : 1) * (dark > 0 ? (lantern ? RELIC.lanternDark : SPELLS.dark.vision) : 1);
+/** Distance minimale d'apparition : plus courte quand les héros sont dans le noir, plus longue avec la Lanterne. */
+export const spawnMinDistNow = (dark: number, lantern = false) =>
+  Math.max(4 * TILE, GAME.spawnMinDist * visionNow(dark, lantern) / GAME.heroVision);
+
+// ── Progression du Maître : niveaux et talents (pendant la partie) ─
+export const DM_PROG = {
+  xpDmg: 1,          // XP par point de dégâts infligé aux héros
+  xpKo: 25,          // XP par héros mis K.O.
+  xpHeart: 0.05,     // XP par point de dégâts subi par le cœur (le Maître apprend de ses revers)
+  xpPassive: 0.5,    // XP par seconde de partie
+  maxLevel: 10,
+};
+/** XP pour passer du niveau l au suivant. */
+export const dmXpForLevel = (l: number) => 120 + 120 * (l - 1);
+export interface TalentDef { name: string; desc: string; max: number }
+export const TALENTS: Record<string, TalentDef> = {
+  reserves: { name: "Réserves abyssales", desc: "+30 mana max (et +30 mana tout de suite)", max: 2 },
+  flux: { name: "Flux ténébreux", desc: "Régénération de mana +20 %", max: 2 },
+  horde: { name: "Horde aguerrie", desc: "Tes nouveaux monstres ont +25 % de PV", max: 2 },
+  fangs: { name: "Crocs empoisonnés", desc: "Tes monstres infligent +20 % de dégâts", max: 2 },
+  thrift: { name: "Pacte d'avarice", desc: "Monstres et pièges coûtent 15 % moins cher", max: 2 },
+  traps: { name: "Mécanismes cruels", desc: "Les pièges infligent +40 % de dégâts", max: 2 },
+  arcane: { name: "Arcanes interdites", desc: "Recharge des sorts −25 %", max: 2 },
+  souls: { name: "Moisson d'âmes", desc: "Un héros abattu rend +60 % de mana", max: 2 },
+  colossus: { name: "Boss colossal", desc: "Ton boss a +20 % de PV max", max: 2 },
+  tyrant: { name: "Tyran", desc: "Ordres au boss : recharge −30 %, coût −20 %", max: 1 },
+  elite: { name: "Élites", desc: "20 % de chances qu'un monstre invoqué soit une élite (PV ×2, dégâts +30 %)", max: 2 },
+  dread: { name: "Regard de l'abîme", desc: "Tu peux faire surgir les monstres 15 % plus près des héros", max: 2 },
+  hourglass: { name: "Sablier noir", desc: "Le temps restant diminue de 15 s", max: 1 },
+};
+export const TALENT_IDS = Object.keys(TALENTS);
+type Talents = Parameters<typeof perkCount>[0];
+const tk = (t: Talents, id: string) => perkCount(t, id);
+export const DM_T = {
+  manaMax: (t: Talents) => GAME.manaMax + 30 * tk(t, "reserves"),
+  regen: (t: Talents) => 1 + 0.2 * tk(t, "flux"),
+  monHp: (t: Talents) => 1 + 0.25 * tk(t, "horde"),
+  monDmg: (t: Talents) => 1 + 0.2 * tk(t, "fangs"),
+  cost: (t: Talents) => 1 - 0.15 * tk(t, "thrift"),
+  trapDmg: (t: Talents) => 1 + 0.4 * tk(t, "traps"),
+  spellCd: (t: Talents) => 1 - 0.25 * tk(t, "arcane"),
+  soul: (t: Talents) => Math.round(GAME.soulMana * (1 + 0.6 * tk(t, "souls"))),
+  bossHp: (t: Talents) => 1 + 0.2 * tk(t, "colossus"),
+  orderCd: (t: Talents) => (tk(t, "tyrant") ? 0.7 : 1),
+  orderCost: (t: Talents) => (tk(t, "tyrant") ? 0.8 : 1),
+  elite: (t: Talents) => 0.2 * tk(t, "elite"),
+  spawnDist: (t: Talents) => 1 - 0.15 * tk(t, "dread"),
+};
+export const ELITE = { hp: 2, dmg: 1.3, xp: 2 };
+
+// ── Incarnation : le Maître prend le contrôle direct de son boss ─
+export const POSSESS = {
+  speed: 1.3,        // le boss incarné est plus vif que sous IA
+  idle: 0.5,         // s sans entrée → le boss s'arrête
+};
+
+// ── Main du Maître : saisir un piège, gifler un monstre ─────────
+export const HAND = {
+  slapHaste: 4,       // s de frénésie après une gifle
+  slapSpeed: 1.5,     // vitesse × pendant la frénésie
+  slapHp: 0.1,        // part des PV max perdue par le monstre giflé
+  grabRadius: 18,     // px autour du curseur pour saisir un piège
+  moveCost: 5,       // mana pour déplacer un piège une fois les portes ouvertes (gratuit en préparation)
+  seenRange: 15 * TILE,  // les héros à cette distance devinent l'ombre de la main quand le Maître agit
+};
+
+// ── Mimique : le Maître piège un coffre fermé ────────────────────
+export const MIMIC = {
+  cost: 30, prepCost: 35,
+  max: 2,             // coffres piégés en même temps
+  bite: 28,           // dégâts de la morsure à l'ouverture (l'esquive passe au travers)
+  biteKnock: 460,
+  twitchMin: 4, twitchMax: 8,   // s entre deux tressaillements (l'indice pour les héros attentifs)
+};
+
+// ── Environnements : chaque donjon a son lieu, son terrain, son ambiance ──
+export type Biome = "crypt" | "sewers" | "cavern" | "furnace";
+export const BIOME_IDS: Biome[] = ["crypt", "sewers", "cavern", "furnace"];
+export const BIOMES: Record<Biome, { name: string; desc: string }> = {
+  crypt: { name: "Crypte", desc: "Dalles et piliers : des abris contre les tirs… pour tout le monde." },
+  sewers: { name: "Égouts", desc: "Un canal au milieu des couloirs : l'eau ralentit les héros, les trottoirs restent secs." },
+  cavern: { name: "Cavernes", desc: "Salles irrégulières, flaques et cristaux luisants." },
+  furnace: { name: "Fournaise", desc: "Bassins de lave dans les salles : la lave brûle les héros (l'esquive la franchit)." },
+};
+export const isBiome = (k: unknown): k is Biome => typeof k === "string" && (BIOME_IDS as string[]).includes(k);
+export const TERRAIN = {
+  waterSlow: 0.7,     // vitesse × des héros dans l'eau (les monstres y sont habitués)
+  lavaDmg: 6,         // dégâts par tranche dans la lave
+  lavaTick: 0.4,      // s entre deux brûlures
+};
+
+// ── Renommée du Maître (d'une partie à l'autre) ─────────────────
+// Gagnée à la fin de chaque partie jouée en Maître ; elle fait monter en
+// rang (titre) et débloque des talents de départ. Le profil vit dans le
+// navigateur du joueur : le serveur recalcule le rang et filtre les choix.
+export interface DmRank { xp: number; title: string; slots: number; unlock: string[] }
+export const DM_RANKS: DmRank[] = [
+  { xp: 0, title: "Geôlier", slots: 0, unlock: [] },
+  { xp: 80, title: "Gardien des cryptes", slots: 1, unlock: ["reserves", "flux"] },
+  { xp: 220, title: "Seigneur des pièges", slots: 1, unlock: ["traps", "thrift"] },
+  { xp: 450, title: "Maître des ombres", slots: 1, unlock: ["horde", "souls"] },
+  { xp: 800, title: "Tyran des profondeurs", slots: 2, unlock: ["fangs", "arcane"] },
+  { xp: 1300, title: "Fléau des héros", slots: 2, unlock: ["elite", "dread"] },
+  { xp: 2000, title: "Souverain de l'abîme", slots: 2, unlock: ["colossus", "tyrant"] },
+];
+/** Rang (indice dans DM_RANKS) atteint avec cette renommée. */
+export function dmRankOf(xp: number) {
+  let r = 0;
+  for (let i = 0; i < DM_RANKS.length; i++) if (xp >= DM_RANKS[i].xp) r = i;
+  return r;
+}
+/** Talents de départ débloqués jusqu'à ce rang. */
+export const dmStartPool = (rank: number): string[] => DM_RANKS.slice(0, rank + 1).flatMap((r) => r.unlock);
+/** Choix de talents de départ valides pour cette renommée (connus, débloqués, sans doublon, dans la limite des emplacements). */
+export function dmStartValid(xp: number, start: unknown): string[] {
+  const rank = dmRankOf(xp), pool = dmStartPool(rank), out: string[] = [];
+  if (Array.isArray(start)) for (const id of start) {
+    if (typeof id === "string" && pool.includes(id) && !out.includes(id) && out.length < DM_RANKS[rank].slots) out.push(id);
+  }
+  return out;
+}
+export const RENOWN = { base: 20, perLevel: 12, perKo: 6, win: 40 };
+/** Renommée gagnée par le Maître à la fin d'une partie. */
+export const renownFor = (level: number, kos: number, won: boolean) =>
+  RENOWN.base + RENOWN.perLevel * (level - 1) + RENOWN.perKo * Math.min(kos, 20) + (won ? RENOWN.win : 0);

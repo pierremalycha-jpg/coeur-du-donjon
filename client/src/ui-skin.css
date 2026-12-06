@@ -1,0 +1,112 @@
+/* ─────────────────────────────────────────────────────────────
+   Habillage de l'interface avec les éléments dessinés (générés
+   avec Higgsfield, découpés dans public/ui/) : cadres de barres,
+   boutons, emplacements, panneaux, plaque du minuteur, icônes.
+   Les cadres sont posés en « border-image » (découpe en 9 parties) :
+   les coins restent nets quelle que soit la taille de l'élément.
+   ───────────────────────────────────────────────────────────── */
+
+/* ── Panneaux ───────────────────────────────────── */
+.card, #hero-hud, #dm-hud, #perk-pick {
+  border-style: solid; border-width: 15px; border-radius: 0;
+  border-image: url(/ui/panel.png) 30 fill / 15px stretch;
+  background: none;
+}
+.card { padding: 14px 20px; }
+#hero-hud, #dm-hud { padding: 2px 6px; }
+#perk-pick { padding: 2px; box-shadow: none; filter: drop-shadow(0 0 14px rgba(140, 100, 240, .45)); }
+body.cursed[data-role="hero"] #hero-hud { box-shadow: none; filter: drop-shadow(0 0 10px rgba(176, 96, 255, .8)); }
+
+/* ── Boutons ────────────────────────────────────── */
+button {
+  border-style: solid; border-width: 10px; border-radius: 0; padding: 4px 10px;
+  border-image: url(/ui/slot.png) 22 fill / 10px stretch;
+  background: none; text-shadow: 0 1px 2px #000;
+}
+button:hover { background: none; filter: brightness(1.25); }
+button.primary {
+  border-width: 13px; padding: 4px 14px; letter-spacing: .5px;
+  border-image: url(/ui/btn.png) 26 fill / 13px stretch;
+  background: none;
+}
+button.primary:hover { background: none; filter: none; border-image-source: url(/ui/btn-hover.png); }
+button.small { border-width: 8px; border-image-width: 8px; padding: 1px 8px; }
+button.primary.small { border-width: 10px; border-image-width: 10px; padding: 2px 12px; }
+
+/* ── Emplacements (palette, classes, boss, améliorations) ─ */
+.slot, .cls, .bcard, .perk {
+  border-style: solid; border-width: 10px; border-radius: 0;
+  border-image: url(/ui/slot.png) 22 fill / 10px stretch;
+  background: none;
+}
+.slot { padding: 2px 2px; }
+.cls { padding: 2px 2px; }
+.bcard { padding: 2px 2px; }
+.perk { padding: 2px 6px; }
+.slot:hover, .cls:hover, .perk:hover { background: none; filter: brightness(1.25); }
+.slot.sel, .cls.sel, .bcard.sel {
+  background: none; box-shadow: none;
+  filter: brightness(1.3) drop-shadow(0 0 6px rgba(240, 190, 90, .9));
+}
+.slot.spell { border-color: transparent; }
+.slot.spell::after { inset: 0; }
+#dm-boss .bcard { border-width: 7px; border-image-width: 7px; padding: 0 4px; }
+
+/* ── Barres : cadre + remplissage dans la partie creuse ─ */
+.bar { overflow: visible; border-radius: 0; background: rgba(0, 0, 0, .7); background-clip: padding-box; border-style: solid; }
+.bar.heart {
+  width: 390px; height: 40px; border-width: 14px 7px 12px 35px;
+  border-image: url(/ui/bar-hp.png) 26 14 22 66 / 14px 7px 12px 35px stretch;
+}
+.bar.heart > span { line-height: 14px; font-size: 11.5px; }
+.bar.heart.shielded { box-shadow: none; filter: drop-shadow(0 0 6px #4fb0ff); }
+.bar.boss {
+  width: 360px; height: 46px; border-width: 17px 13px 15px 38px;
+  border-image: url(/ui/bar-boss.png) 35 26 29 76 / 17px 13px 15px 38px stretch;
+}
+.bar.boss > span { line-height: 14px; font-size: 11px; }
+.bar.boss.rage { filter: drop-shadow(0 0 8px rgba(255, 60, 20, .8)); }
+.bar.boss[data-k="lich"], .bar.boss[data-k="spider"] { border-color: transparent; }
+#hero-hud .bar.hp {
+  height: 32px; border-width: 11px 6px 9px 28px;
+  border-image: url(/ui/bar-hp.png) 26 14 22 66 / 11px 6px 9px 28px stretch;
+}
+#hero-hud .bar.hp > span { line-height: 12px; font-size: 10.5px; }
+#hero-hud .bar.xp {
+  height: 12px; border-width: 4px 11px;
+  border-image: url(/ui/bar-xp.png) 7 20 / 4px 11px stretch;
+}
+.bar.mana {
+  height: 42px; border-width: 15px 7px 13px 35px;
+  border-image: url(/ui/bar-mana.png) 26 14 23 65 / 15px 7px 13px 35px stretch;
+}
+.bar.mana > span { line-height: 14px; font-size: 12px; }
+/* En préparation, la ressource est de l'or : pièce posée sur le cristal */
+body[data-phase="prep"] .bar.mana::before {
+  content: ""; position: absolute; left: -33px; top: -13px; width: 30px; height: 30px;
+  background: url(/ui/ic-gold.png) center / contain no-repeat;
+}
+#team li .bar { border-width: 1px; border-image: none; border-color: #000; }
+
+/* ── Minuteur sur sa plaque ─────────────────────── */
+#timer {
+  width: 250px; height: 75px; display: flex; align-items: center; justify-content: center;
+  padding-bottom: 6px; font-size: 26px;
+  background: url(/ui/plaque.png) center / 100% 100% no-repeat;
+}
+#timer.prep { font-size: 16px; }
+
+/* ── Icônes ─────────────────────────────────────── */
+.bicon { display: block; height: 56px; margin: 0 auto 4px; image-rendering: auto; filter: drop-shadow(0 2px 6px #000); }
+#end .bicon { height: 72px; }
+.logo { display: block; height: 64px; margin: 0 auto -6px; filter: drop-shadow(0 0 14px rgba(255, 60, 80, .6)); }
+body.cursed[data-role="hero"] #hero-hud::after {
+  content: ""; position: absolute; right: -6px; top: -22px; width: 40px; height: 40px;
+  background: url(/ui/ic-curse.png) center / contain no-repeat; animation: blink 1s infinite;
+}
+
+/* ── Ajustements de mise en page ────────────────── */
+.panel-screen { align-items: flex-start; overflow-y: auto; padding: 16px 0; }
+.panel-screen > .card { margin: auto; }
+.slot { border-width: 7px; border-image-width: 7px; padding: 3px 0; }
+#end .card { width: min(560px, 94vw); }

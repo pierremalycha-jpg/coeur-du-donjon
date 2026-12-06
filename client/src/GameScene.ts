@@ -1,0 +1,2455 @@
+// ─────────────────────────────────────────────────────────────
+//  Scène de jeu : rendu de l'état serveur, prédiction locale du
+//  héros, contrôles du Maître du Donjon, brouillard, effets.
+// ─────────────────────────────────────────────────────────────
+import Phaser from "phaser";
+import type { Room } from "@colyseus/sdk";
+import {
+  ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
+  holyRadius, meleeReach, novaRadius, whirlRadius, SPELLS, spawnMinDistNow, FLAMES, type MonsterKind, type SpellKind, type TrapKind,
+  ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, isBiome, type Biome, type TomeKind,
+} from "../../shared/constants";
+import { FLOOR, Grid, LAVA, WATER, flameDir, tileInRect, type Rect } from "../../shared/dungeon";
+import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
+import { HERO_FRAMES, MON_FRAMES, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
+import { LOOKS } from "./biomes";
+import { installPostFx, type GlowPipeline, type ToonPipeline } from "./postfx";
+import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbience, stopMusic } from "./sfx";
+import type { FloorStyle } from "./pixelart";
+import { onSettings, settings } from "./settings";
+
+/** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
+export interface Tool { a: "spawn" | "trap" | "spell" | "order" | "move" | "mimic"; k: string; label: string; key: string; id?: string }
+export const TOOLS: Tool[] = [
+  { a: "spawn", k: "grunt", label: MONSTERS.grunt.name, key: "1" },
+  { a: "spawn", k: "archer", label: MONSTERS.archer.name, key: "2" },
+  { a: "spawn", k: "brute", label: MONSTERS.brute.name, key: "3" },
+  { a: "spawn", k: "necro", label: MONSTERS.necro.name, key: "4" },
+  { a: "trap", k: "spikes", label: TRAPS.spikes.name, key: "5" },
+  { a: "trap", k: "flames", label: TRAPS.flames.name, key: "6" },
+  { a: "trap", k: "pit", label: TRAPS.pit.name, key: "7" },
+  { a: "spell", k: "dark", label: SPELLS.dark.name, key: "8" },
+  { a: "spell", k: "curse", label: SPELLS.curse.name, key: "9" },
+  { a: "spell", k: "rocks", label: SPELLS.rocks.name, key: "0" },
+  { a: "mimic", k: "mimic", label: "Mimique", key: "c" },
+];
+/** Ordres au boss réveillé (le nom dépend du boss choisi). */
+export const ORDER_TOOLS: Tool[] = [
+  { a: "order", k: "0", label: "Ordre 1", key: "r" },
+  { a: "order", k: "1", label: "Ordre 2", key: "t" },
+  { a: "order", k: "2", label: "Ordre 3", key: "y" },
+];
+export const orderCd = (s: any, k: string): number => s[`cdOrder${k}`] ?? 0;
+/** Boss réveillé (ou null). */
+export function bossOf(s: any): any {
+  let b: any = null;
+  s?.monsters?.forEach((m: any) => { if (isBoss(m.kind)) b = m; });
+  return b;
+}
+/** Nom des objets rares → icône /ui/items/<id>.png */
+export const ITEM_ICONS = ["blade", "trollheart", "boots", "potion", "flameblade", "frostfang", "thunder", "bloodblade",
+  "phoenix", "aegis", "hourglass", "lantern", "library", "forge", "prison"];
+const isTeam = (p: any) => p.role === "hero" || p.role === "ally";
+
+/** Recharge restante d'un sort (lue dans l'état synchronisé). */
+export function spellCd(s: any, k: string): number {
+  return k === "dark" ? s.cdDark : k === "curse" ? s.cdCurse : s.cdRocks;
+}
+export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any) {
+  if (t.a === "spell") return SPELLS[t.k as SpellKind].cost;
+  if (t.a === "move") return prep ? 0 : HAND.moveCost;
+  if (t.a === "mimic") return Math.round((prep ? MIMIC.prepCost : MIMIC.cost) * DM_T.cost(tal));
+  if (t.a === "order") return Math.round(BOSS_ORDERS[(isBoss(bossKind) ? bossKind : "boss")][Number(t.k)].cost * DM_T.orderCost(tal));
+  const def = t.a === "spawn" ? MONSTERS[t.k as MonsterKind] : TRAPS[t.k as TrapKind];
+  return Math.round((prep ? def.prepCost : def.cost) * DM_T.cost(tal));
+}
+/** Coût d'un ordre au boss, talents du Maître compris. */
+export const orderCost = (s: any, kind: string, k: number) => Math.round(BOSS_ORDERS[kind as "boss"][k].cost * DM_T.orderCost(s?.dmTalents));
+
+interface HeroView {
+  c: Phaser.GameObjects.Container;
+  body: Phaser.GameObjects.Image;
+  sword: Phaser.GameObjects.Image;
+  aura: Phaser.GameObjects.Graphics;
+  auraR: number;
+  cls: string;
+  label: Phaser.GameObjects.Text;
+  bar: Phaser.GameObjects.Graphics;
+  rx: number; ry: number;
+  swingT: number; swingDir: number; swingAim: number; finisher: boolean;
+  lastHp: number; flashUntil: number;
+  key: string; px: number; py: number; walkT: number; front: boolean;
+  hurtT: number; ghostT: number; stepT: number; dashing: boolean;
+}
+interface MonView {
+  img: Phaser.GameObjects.Image;
+  bar: Phaser.GameObjects.Graphics;
+  tele: Phaser.GameObjects.Graphics;
+  rx: number; ry: number; lastHp: number; flashUntil: number;
+  squash: number; born: number; walkT: number; face: number;
+  kind: string; lastSt: number; lunge: number; lungeDir: number;
+}
+interface FeatView { img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; g: Phaser.GameObjects.Graphics; label?: Phaser.GameObjects.Text; deco: Phaser.GameObjects.Image[] }
+
+/** Cycle de marche : repos, pas gauche, repos, pas droit. */
+const WALK = [0, 1, 0, 2];
+
+const lerpK = (dt: number, k: number) => 1 - Math.exp(-k * dt);
+const FOG_K = 4;
+
+export class GameScene extends Phaser.Scene {
+  room: Room<any, any> | null = null;
+  me = "";
+  grid: Grid | null = null;
+  mapKey = "";
+  entrance: Rect | null = null;
+
+  mapImg?: Phaser.GameObjects.Image;
+  fog?: Phaser.GameObjects.RenderTexture;
+  fogRim?: Phaser.GameObjects.Graphics;   // même pénombre autour de la carte, là où le brouillard ne va pas
+  overlay!: Phaser.GameObjects.Graphics;
+  heroes = new Map<string, HeroView>();
+  monsters = new Map<string, MonView>();
+  traps = new Map<string, Phaser.GameObjects.Image>();
+  projs = new Map<string, Phaser.GameObjects.Image>();
+  pickups = new Map<string, Phaser.GameObjects.Image>();
+  zones = new Map<string, Phaser.GameObjects.Image>();
+  feats = new Map<string, FeatView>();
+  heartImg?: Phaser.GameObjects.Image;
+  heartGlow?: Phaser.GameObjects.Image;
+  torchGlows: Phaser.GameObjects.Image[] = [];
+  // Lieu : fonds en parallaxe, terrains animés, poussières d'ambiance, post-traitement
+  biome: Biome = "crypt";
+  parallax: { ts: Phaser.GameObjects.TileSprite; f: number; zk: number; scale: number; vx: number; vy: number }[] = [];
+  terrainFx: { img: Phaser.GameObjects.Image; glow?: Phaser.GameObjects.Image; lava: boolean }[] = [];
+  terrainN = 6; terrainT = 0; terrainF = 0;
+  decorFx: MapDecor["emitters"] = [];
+  decorT = 0;
+  motes?: Phaser.GameObjects.Particles.ParticleEmitter;
+  heroLights = new Map<string, Phaser.GameObjects.Image>();
+  fxp: { glow: GlowPipeline; toon: ToonPipeline } | null = null;
+  hitFx = 0;              // aberration chromatique quand le héros local est touché
+  /** Mesure de fluidité : si le jeu rame, on coupe les lueurs puis le cel shading (voir settings.fxAuto). */
+  perf = { t: 0, frames: 0, strikes: 0 };
+  fxLimit = 2;            // 2 = tout, 1 = sans lueurs, 0 = sans post-traitement
+  onFxReduced: (level: number) => void = () => {};
+  /** Coffres piégés (Mimiques) : seul le Maître en reçoit la liste. */
+  mimicIds = new Set<string>();
+  heartRing!: Phaser.GameObjects.Graphics;
+  heartLastHp = 0;
+  heartFlash = 0;
+  lightImg!: Phaser.GameObjects.Image;
+  visionK = 1;            // 1 = vision normale, 0.5 = Ténèbres du Maître
+  hitStopUntil = 0;       // micro-pause des monstres quand on frappe
+  beatT = 0;              // battements du cœur (son)
+  lastSec = -1;
+  heroCanSeeR = GAME.heroVision * 0.92;
+  roomProg = new Map<string, number>();   // progression locale (estimée) sur grimoire / enclume
+
+  // Prédiction du héros local
+  pred: HeroMotion = { x: 0, y: 0, dashT: 0, dashCd: 0, dashDx: 0, dashDy: 0, kbx: 0, kby: 0, speed: CLASSES.warrior.speed, slow: 0 };
+  pending: HeroInput[] = [];
+  seq = 0;
+  acc = 0;
+  dirty = false;
+  smoothX = 0; smoothY = 0;
+  localAtkCd = 0; localCombo = 0; localComboT = 0;
+  wantDash = false; wantAtk = false; wantSkill = false; wantTome = false;
+
+  keys!: Record<string, Phaser.Input.Keyboard.Key>;
+  tool: Tool | null = null;
+  onToolChange: (t: Tool | null) => void = () => {};
+  onError: (m: string) => void = () => {};
+  onHurtMe: () => void = () => {};
+  dragging: { x: number; y: number; sx: number; sy: number } | null = null;
+  role = "none";
+  // Incarnation du boss
+  possessed = false;
+  savedZoom = 1;
+  binAcc = 0;
+  onPossess: (on: boolean) => void = () => {};
+  // Main du Maître : ce qu'elle survole (piège à saisir, monstre à gifler) et ce qu'elle tient
+  hover: { t: "trap" | "mon"; id: string; x: number; y: number; r: number } | null = null;
+  onHand: (ev: "place" | "grab" | "slap" | "cancel") => void = () => {};
+  ghost?: Phaser.GameObjects.Image;
+  // Caméra : secousses (la plus forte l'emporte) et zooms animés
+  shakeEnd = 0; shakeAmp = 0;
+  zoomTween?: Phaser.Tweens.Tween | Phaser.Tweens.TweenChain;
+  reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
+  constructor() { super("game"); }
+
+  preload() {
+    for (const n of ITEM_ICONS) this.load.image(`it_${n}`, `/ui/items/${n}.png`);
+    for (const n of ["open", "pinch", "slap", "cast"]) this.load.image(`hand_${n}`, `/ui/hand/${n}.png`);
+  }
+
+  create() {
+    makeTextures(this);
+    this.lightImg = this.make.image({ x: 0, y: 0, key: "light", add: false });
+    this.overlay = this.add.graphics().setDepth(60);
+    this.heartRing = this.add.graphics().setDepth(9);
+    this.input.mouse?.disableContextMenu();
+
+    const K = Phaser.Input.Keyboard.KeyCodes;
+    this.keys = this.input.keyboard!.addKeys({
+      w: K.W, z: K.Z, a: K.A, q: K.Q, s: K.S, d: K.D,
+      up: K.UP, down: K.DOWN, left: K.LEFT, right: K.RIGHT,
+      space: K.SPACE, shift: K.SHIFT, e: K.E,
+    }, false) as Record<string, Phaser.Input.Keyboard.Key>;
+    // Ne pas capturer les touches quand on écrit dans un champ du menu
+    this.input.keyboard!.on("keydown", (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === "INPUT") return;
+      if (this.role === "hero" && (e.code === "Space" || e.key === "Shift")) this.wantDash = true;
+      if (this.role === "hero" && (e.key === "e" || e.key === "E")) this.wantSkill = true;
+      if (this.role === "hero" && (e.key === "f" || e.key === "F")) this.wantTome = true;
+      if (this.role === "dm") {
+        const key = e.key.toLowerCase();
+        if (key === "e") { this.togglePossess(); return; }
+        if (this.possessed) {
+          // Incarné : les ordres partent tout de suite vers la souris ; Échap relâche le boss
+          const o = ORDER_TOOLS.find((t) => t.key === key);
+          if (o) this.orderAtPointer(o);
+          if (e.key === "Escape") this.togglePossess();
+          return;
+        }
+        const t = TOOLS.find((t) => t.key === key) ?? ORDER_TOOLS.find((t) => t.key === key);
+        if (t) this.pickTool(t);
+        if (e.key === "Escape") { if (this.tool) this.onHand("cancel"); this.setTool(null); }
+      }
+    });
+
+    this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
+      if (this.role === "hero" && p.leftButtonDown()) this.wantAtk = true;
+      if (this.role === "hero" && p.rightButtonDown()) this.wantSkill = true;
+      if (this.role === "dm" && this.possessed) return;   // clic = attaque du boss (voir updatePossess)
+      if (this.role === "dm" || this.role === "none") {
+        if (p.rightButtonDown()) { if (this.tool) this.onHand("cancel"); this.setTool(null); }
+        if (p.leftButtonDown() && !this.tool && this.role === "dm" && this.handClick(p)) return;
+        if (p.middleButtonDown() || (p.leftButtonDown() && !this.tool)) {
+          const cam = this.cameras.main;
+          this.dragging = { x: p.x, y: p.y, sx: cam.scrollX, sy: cam.scrollY };
+        }
+        if (p.leftButtonDown() && this.tool && this.role === "dm") this.placeTool(p);
+      }
+    });
+    this.input.on("pointerup", () => { this.dragging = null; });
+    this.input.on("pointermove", (p: Phaser.Input.Pointer) => {
+      if (!this.dragging) return;
+      const cam = this.cameras.main;
+      cam.scrollX = this.dragging.sx - (p.x - this.dragging.x) / cam.zoom;
+      cam.scrollY = this.dragging.sy - (p.y - this.dragging.y) / cam.zoom;
+    });
+    this.input.on("wheel", (_p: any, _o: any, _dx: number, dy: number) => {
+      if (this.role === "hero" || this.zoomTween?.isPlaying()) return;
+      const cam = this.cameras.main;
+      // Zoom proportionnel au défilement : doux au trackpad (Mac), franc à la molette
+      const d = Phaser.Math.Clamp(dy, -120, 120);
+      cam.setZoom(Phaser.Math.Clamp(cam.zoom * Math.exp(-d * 0.0012), 0.35, 2.2));
+    });
+    this.scale.on("resize", () => this.applyHeroZoom());
+    this.fxp = installPostFx(this, this.cameras.main);
+    this.applyFx();
+    // un changement des réglages d'effets remet la réduction automatique à zéro : le joueur vient de dire ce qu'il veut voir
+    let fxKey = `${settings.glow}${settings.toon}${settings.fxAuto}`;
+    onSettings(() => {
+      const k = `${settings.glow}${settings.toon}${settings.fxAuto}`;
+      if (k !== fxKey) { fxKey = k; this.fxLimit = 2; this.perf.strikes = 0; }
+      this.applyFx();
+    });
+  }
+
+  /** Post-traitement selon les réglages et le lieu (lueurs, cel shading, étalonnage). */
+  applyFx() {
+    if (!this.fxp) return;
+    const { glow, toon } = this.fxp, g = LOOKS[this.biome].grade;
+    const lim = settings.fxAuto ? this.fxLimit : 2;
+    glow.active = settings.glow && lim >= 2;
+    toon.active = (settings.glow || settings.toon) && lim >= 1;
+    toon.toon = settings.toon;
+    toon.tint = g.tint; toon.sat = g.sat; toon.contrast = g.contrast;
+    toon.heat = this.reducedMotion ? 0 : g.heat;
+    // dernier palier de la réduction automatique : on retire aussi la brume et les poussières, coûteuses à remplir
+    this.parallax[2]?.ts.setVisible(lim > 0);
+    this.motes?.setVisible(lim > 0);
+  }
+
+  // ── Liaison avec la room ─────────────────────────────────────
+  attach(room: Room<any, any>) {
+    this.room = room;
+    this.me = room.sessionId;
+    room.onStateChange(() => { this.dirty = true; });
+    room.onMessage("fx", (m: any) => this.fx(m));
+    room.onMessage("mimics", (ids: any) => { this.mimicIds = new Set(Array.isArray(ids) ? ids : []); });
+  }
+
+  detach() {
+    this.room = null;
+    this.clearWorld();
+  }
+
+  setTool(t: Tool | null) {
+    this.tool = t;
+    this.onToolChange(t);
+  }
+
+  /** Sélection d'un outil du Maître (l'invocation du boss part tout de suite, sans viser). */
+  pickTool(t: Tool) {
+    if (t.a === "order" && t.k === "2") {
+      const b = bossOf(this.state);
+      const prev = this.tool;
+      this.tool = t;
+      const err = b ? this.orderError(b.x, b.y) : "Le boss dort encore.";
+      this.tool = prev;
+      if (err) { this.onError(err); return; }
+      this.room!.send("dm", { a: "order", k: "2", x: b.x, y: b.y });
+      return;
+    }
+    this.setTool(this.tool === t ? null : t);
+  }
+
+  get state(): any { return this.room?.state; }
+
+  togglePossess() {
+    const s = this.state;
+    if (!this.room || this.role !== "dm") return;
+    if (!s.possessed && (s.phase !== "run" || !bossOf(s))) { this.onError("Le boss dort encore : tu pourras l'incarner à son réveil."); return; }
+    this.room.send("possess", { on: !s.possessed });
+  }
+
+  /** Ordre au boss incarné, vers le curseur. */
+  orderAtPointer(t: Tool) {
+    const b = bossOf(this.state);
+    if (!b) return;
+    const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    const prev = this.tool;
+    this.tool = t;
+    let x = wp.x, y = wp.y;
+    // hors de portée : on vise le point le plus loin possible dans la direction de la souris
+    const d = Math.hypot(x - b.x, y - b.y), R = BOSS_ORDER_RANGE * 0.98;
+    if (t.k !== "2" && d > R && !(b.kind === "lich" && t.k === "1")) { x = b.x + (x - b.x) * R / d; y = b.y + (y - b.y) * R / d; }
+    if (t.k === "2") { x = b.x; y = b.y; }
+    const err = this.orderError(x, y);
+    this.tool = prev;
+    if (err) { this.onError(err); return; }
+    this.room!.send("dm", { a: "order", k: t.k, x, y });
+  }
+
+  /** Le Maître pilote son boss : ZQSD, clic gauche pour frapper, la caméra suit. */
+  updatePossess(dt: number) {
+    const s = this.state, cam = this.cameras.main;
+    const b = bossOf(s);
+    const id = b ? [...s.monsters.entries()].find(([, m]: any) => m === b)?.[0] : undefined;
+    const v = id ? this.monsters.get(id) : undefined;
+    if (!b || !v) return;
+    const k = this.keys;
+    const mx = (k.d.isDown || k.right.isDown ? 1 : 0) - (k.a.isDown || k.q.isDown || k.left.isDown ? 1 : 0);
+    const my = (k.s.isDown || k.down.isDown ? 1 : 0) - (k.w.isDown || k.z.isDown || k.up.isDown ? 1 : 0);
+    const ptr = this.input.activePointer;
+    const wp = ptr.positionToCamera(cam) as Phaser.Math.Vector2;
+    const aim = Math.atan2(wp.y - v.ry, wp.x - v.rx);
+    this.binAcc += dt;
+    if (this.binAcc >= 1 / 30) {
+      this.binAcc = 0;
+      this.room!.send("bin", { mx, my, a: ptr.leftButtonDown() ? 1 : 0, r: aim });
+    }
+    // caméra centrée sur le boss (légère avance vers la souris)
+    // le panneau du Maître occupe le bas de l'écran : on remonte le boss d'autant
+    const hud = (document.getElementById("dm-hud")?.offsetHeight ?? 0) / 2 / cam.zoom;
+    const tx = v.rx + Math.cos(aim) * 40 - cam.width / 2, ty = v.ry + hud + Math.sin(aim) * 40 - cam.height / 2;
+    const kk = lerpK(dt, 8);
+    cam.scrollX += (tx - cam.scrollX) * kk; cam.scrollY += (ty - cam.scrollY) * kk;
+    // viseur : direction et portée de l'attaque de base
+    const g = this.overlay;
+    const def = MONSTERS[b.kind as MonsterKind];
+    const reach = b.kind === "lich" ? def.range * 0.6 : def.range + def.radius + HERO.radius;
+    g.lineStyle(2, 0xff5ad0, 0.55);
+    g.beginPath(); g.arc(v.rx, v.ry, reach, aim - 0.6, aim + 0.6); g.strokePath();
+    g.lineStyle(1.5, 0xff5ad0, 0.35).lineBetween(v.rx + Math.cos(aim) * 26, v.ry + Math.sin(aim) * 26, v.rx + Math.cos(aim) * reach, v.ry + Math.sin(aim) * reach);
+  }
+
+  // ── Construction / destruction de la carte ───────────────────
+  buildWorld() {
+    const s = this.state;
+    this.clearWorld();
+    this.grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
+    const er = s.entranceRoom;
+    this.entrance = er && er.length === 4 ? { x: er[0], y: er[1], w: er[2], h: er[3] } : null;
+    const special: { style: FloorStyle; rect: Rect }[] = [];
+    s.features?.forEach((f: any) => special.push({ style: f.kind as FloorStyle, rect: { x: f.rx, y: f.ry, w: f.rw, h: f.rh } }));
+    this.biome = isBiome(s.biome) ? s.biome : "crypt";
+    const look = LOOKS[this.biome];
+    const blocked = new Set<number>();
+    s.pickups?.forEach((p: any) => blocked.add(Math.floor(p.y / TILE) * s.mapW + Math.floor(p.x / TILE)));
+    const decor = makeMapTexture(this, this.grid, s.seed, this.entrance,
+      { tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) }, special, this.biome, blocked);
+    // lumières du lieu : torches qui vacillent, cristaux et lave qui pulsent doucement
+    for (const l of decor.lights) {
+      const gl = this.add.image(l.x, l.y, "glow_w").setDepth(1).setBlendMode(Phaser.BlendModes.ADD).setTint(l.tint).setScale(l.scale).setAlpha(l.alpha);
+      this.tweens.add(l.flicker
+        ? { targets: gl, alpha: { from: l.alpha * 0.65, to: l.alpha }, scale: { from: l.scale * 0.94, to: l.scale * 1.1 }, duration: 140 + Math.random() * 160, yoyo: true, repeat: -1, ease: "Sine.easeInOut", delay: Math.random() * 300 }
+        : { targets: gl, alpha: { from: l.alpha * 0.6, to: l.alpha }, duration: 1300 + Math.random() * 1400, yoyo: true, repeat: -1, ease: "Sine.easeInOut", delay: Math.random() * 1500 });
+      this.torchGlows.push(gl);
+    }
+    // eau et lave : reflets animés tuile par tuile, halo au-dessus de la lave
+    this.terrainN = makeTerrainTextures(this, this.biome);
+    for (const t of decor.terrain) {
+      const img = this.add.image(t.x, t.y, `${t.lava ? "lava" : "water"}_f0`).setOrigin(0).setDepth(0.5);
+      const glow = t.lava ? this.add.image(t.x + TILE / 2, t.y + TILE / 2, "glow_w").setDepth(1).setBlendMode(Phaser.BlendModes.ADD).setTint(0xff5a1a).setScale(1.5) : undefined;
+      this.terrainFx.push({ img, glow, lava: t.lava });
+    }
+    this.decorFx = decor.emitters;
+    // fonds en parallaxe : l'abîme sous le donjon (deux plans) et la brume du premier plan
+    makeParallaxTextures(this, this.biome, s.seed);
+    const layer = (key: string, depth: number, f: number, zk: number, scale: number, vx: number, vy: number) => {
+      const ts = this.add.tileSprite(0, 0, 64, 64, key).setScrollFactor(0).setDepth(depth);
+      this.parallax.push({ ts, f, zk, scale, vx, vy });
+      return ts;
+    };
+    layer("px_far", -3, 0.2, 0.35, 3, this.biome === "crypt" ? 0 : 2.5, 1);
+    layer("px_mid", -2, 0.48, 0.6, 3, 0, 0);
+    layer("px_mist", 45, 1.3, 1, 5, 9, 3).setAlpha(look.mist).setTint(Phaser.Display.Color.HexStringToColor(look.far.speck).color).setBlendMode(Phaser.BlendModes.ADD);
+    // poussières d'ambiance autour de la caméra (braises, spores, lucioles…)
+    const cam0 = this.cameras.main, mo = look.motes;
+    this.motes = this.add.particles(0, 0, "spark", {
+      x: { onEmit: () => cam0.midPoint.x + (Math.random() - 0.5) * cam0.displayWidth * 1.15 },
+      y: { onEmit: () => cam0.midPoint.y + (Math.random() - 0.5) * cam0.displayHeight * 1.15 },
+      lifespan: { min: 2600, max: 5200 },
+      speedX: { min: -9, max: 9 }, speedY: { min: mo.vy * 1.5, max: mo.vy * 0.5 },
+      scale: { min: 0.25, max: 0.65 },
+      alpha: { onUpdate: (_p: any, _k: string, t: number) => Math.sin(t * Math.PI) * (mo.glow ? 0.75 : 0.35) },
+      tint: mo.tint, frequency: Math.round(4000 / mo.n), quantity: 1,
+      blendMode: mo.glow ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL,
+    }).setDepth(44);
+    this.applyFx();
+    const W = s.mapW * TILE, H = s.mapH * TILE;
+    this.textures.get("map").setFilter(Phaser.Textures.FilterMode.NEAREST); // tuiles nettes au zoom
+    this.mapImg = this.add.image(0, 0, "map").setOrigin(0).setDepth(0);
+    this.heartGlow = this.add.image(s.heart.x, s.heart.y - 14, "glow").setDepth(9).setBlendMode(Phaser.BlendModes.ADD).setTint(0xff3050).setScale(2.4);
+    this.heartImg = this.add.image(s.heart.x, s.heart.y - 10, "heart").setDepth(10);
+    this.heartLastHp = s.heart.hp;
+    // brouillard au quart de la résolution : 16 fois moins de pixels à repeindre à chaque image, et des bords doux
+    this.fog = this.add.renderTexture(0, 0, Math.ceil(W / FOG_K), Math.ceil(H / FOG_K)).setOrigin(0).setScale(FOG_K).setDepth(50);
+
+    const rim = this.add.graphics().setDepth(50);
+    rim.fillStyle(0x040306, 0.96);
+    rim.fillRect(-600, -600, W + 1200, 600); rim.fillRect(-600, H, W + 1200, 600);
+    rim.fillRect(-600, 0, 600, H); rim.fillRect(W, 0, 600, H);
+    this.fogRim = rim;
+
+    const cam = this.cameras.main;
+    cam.setBounds(-200, -200, W + 400, H + 400);
+    this.pending = [];
+    this.smoothX = this.smoothY = 0;
+    const p = s.players.get(this.me);
+    if (p) copyMotion(p, this.pred);
+
+    if (this.role === "hero") {
+      this.applyHeroZoom();
+    } else {
+      cam.stopFollow();
+      cam.setZoom(Phaser.Math.Clamp(Math.min(this.scale.width / W, this.scale.height / H) * 1.6, 0.4, 1));
+      cam.centerOn(s.heart.x * 0.5 + s.entranceX * 0.5, s.heart.y * 0.5 + s.entranceY * 0.5);
+    }
+    cam.fadeIn(600, 0, 0, 0);
+  }
+
+  heroZoom() { return Phaser.Math.Clamp(this.scale.height / 600, 1, 2.2); }
+
+  /** Parallaxe, reflets de l'eau et de la lave, petits effets des décors, lumières des héros. */
+  updateAmbience(dt: number) {
+    const cam = this.cameras.main, w = cam.width, h = cam.height, z = cam.zoom, now = this.time.now;
+    // Parallaxe : chaque plan couvre l'écran ; plus il est loin, moins il suit la caméra et le zoom
+    const cx = cam.scrollX + w / 2, cy = cam.scrollY + h / 2;
+    for (const L of this.parallax) {
+      const S = L.scale * Math.pow(z, L.zk);            // taille à l'écran d'un pixel de la texture
+      L.ts.setPosition(w / 2, h / 2).setSize(w / z + 2, h / z + 2);
+      L.ts.tileScaleX = L.ts.tileScaleY = S / z;
+      L.ts.tilePositionX = cx * L.f / L.scale - w / 2 / S + now / 1000 * L.vx;
+      L.ts.tilePositionY = cy * L.f / L.scale - h / 2 / S + now / 1000 * L.vy;
+    }
+    // Eau qui coule, lave qui bouillonne
+    this.terrainT -= dt;
+    if (this.terrainT <= 0) {
+      this.terrainT = 0.15;
+      this.terrainF = (this.terrainF + 1) % (this.terrainN * 2);
+      for (const t of this.terrainFx) t.img.setTexture(`${t.lava ? "lava" : "water"}_f${(t.lava ? this.terrainF >> 1 : this.terrainF) % this.terrainN}`);
+    }
+    for (const t of this.terrainFx) t.glow?.setAlpha(0.42 + 0.14 * Math.sin(now / 420 + t.img.x * 0.05 + t.img.y * 0.03));
+    // Décors vivants : gouttes des bouches d'égout, braises des fissures, spores
+    this.decorT -= dt;
+    if (this.decorT <= 0 && this.decorFx.length) {
+      this.decorT = 0.07;
+      const e = this.decorFx[Math.floor(Math.random() * this.decorFx.length)], wv = cam.worldView;
+      if (e.x > wv.x - 20 && e.x < wv.right + 20 && e.y > wv.y - 20 && e.y < wv.bottom + 20 && this.heroCanSee(e.x, e.y)) {
+        if (e.kind === "drip") {
+          const d = this.add.image(e.x, e.y - 8, "spark").setTint(0x8fe080).setDepth(6).setScale(0.5, 0.9);
+          this.tweens.add({ targets: d, y: e.y + 12, duration: 380, ease: "Quad.easeIn", onComplete: () => { d.destroy(); this.ring(e.x, e.y + 13, 5, 0x8fe080, 260); } });
+        } else if (e.kind === "ember") this.ember(e.x, e.y, Math.random() < 0.5 ? 0xff8a30 : 0xffc060, 10);
+        else this.ember(e.x, e.y - 4, this.biome === "cavern" ? 0x8fffc0 : 0x9fe080, 12);
+      }
+    }
+    // Chaque héros porte une petite lumière à la couleur du lieu
+    const seen = new Set<string>();
+    for (const [id, v] of this.heroes) {
+      const p = this.state.players.get(id);
+      if (!p?.alive) continue;
+      seen.add(id);
+      let l = this.heroLights.get(id);
+      if (!l) { l = this.add.image(v.rx, v.ry, "glow_w").setDepth(1.2).setBlendMode(Phaser.BlendModes.ADD).setTint(LOOKS[this.biome].heroLight).setScale(2.6).setAlpha(0.3); this.heroLights.set(id, l); }
+      l.setPosition(v.rx, v.ry + 6).setVisible(v.c.visible);
+    }
+    for (const [id, l] of this.heroLights) if (!seen.has(id)) { l.destroy(); this.heroLights.delete(id); }
+    // Fluidité : trois mesures de 2 s sous 22 images/s de suite, et on allège d'un cran
+    // (à l'horloge réelle : le pas de temps du moteur est lissé et plafonné, il ne dit rien d'une machine à la peine)
+    const pf = this.perf, clock = performance.now();
+    if (!pf.t) pf.t = clock;
+    pf.frames++;
+    if (clock - pf.t >= 2000) {
+      const fps = pf.frames * 1000 / (clock - pf.t);
+      pf.t = clock; pf.frames = 0;
+      pf.strikes = fps < 22 && !document.hidden && settings.fxAuto && (settings.glow || settings.toon) ? pf.strikes + 1 : 0;
+      if (pf.strikes >= 3 && settings.fxAuto && this.fxp && this.fxLimit > 0 && (settings.glow || settings.toon)) {
+        pf.strikes = 0;
+        this.fxLimit = settings.glow && this.fxLimit === 2 ? 1 : 0;
+        this.applyFx();
+        this.onFxReduced(this.fxLimit);
+      }
+    }
+    // Aberration chromatique du coup reçu
+    this.hitFx = Math.max(0, this.hitFx - dt * 3.2);
+    if (this.fxp) this.fxp.toon.hit = this.reducedMotion ? 0 : this.hitFx * Math.min(1, settings.shake);
+  }
+
+  /** Coffre sous le curseur du Maître (pour la Mimique). */
+  chestAt(x: number, y: number): { id: string; x: number; y: number } | null {
+    let best: { id: string; x: number; y: number } | null = null, bd = 26;
+    this.state.pickups.forEach((p: any, id: string) => {
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (p.kind !== "potion" && d < bd) { bd = d; best = { id, x: p.x, y: p.y }; }
+    });
+    return best;
+  }
+
+  /** L'ombre géante de la main du Maître, telle que la devinent les héros proches. */
+  handShadow(m: any) {
+    if (this.role === "dm") return;
+    if (this.role === "hero") {
+      const me = this.heroes.get(this.me);
+      if (!me || Math.hypot(me.rx - m.x, me.ry - m.y) > HAND.seenRange) return;
+    }
+    const pose = m.g === "slap" ? "slap" : m.g === "cast" ? "cast" : m.g === "grab" ? "pinch" : "open";
+    const sx = m.ox ?? m.x, sy = m.oy ?? m.y, RISE = 170;
+    // au-dessus du brouillard : on la devine même dans le noir
+    const shadow = this.add.ellipse(sx, sy + 8, 170, 64, 0x000000, 0.5).setDepth(54).setAlpha(0).setScale(0.4);
+    const aura = this.add.image(sx, sy - RISE, `hand_${pose}`).setOrigin(0.32, 0.3).setDepth(56).setTintFill(0x9a6cff).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0).setScale(2.7);
+    const hand = this.add.image(sx, sy - RISE, `hand_${pose}`).setOrigin(0.32, 0.3).setDepth(57).setTintFill(0x140b20).setAlpha(0).setScale(2.5);
+    const parts = [hand, aura];
+    const land = () => {
+      if (this.role === "hero") this.shake(140, m.g === "slap" ? 0.007 : 0.004);
+      this.ring(hand.x, hand.y, 34, 0x9a6cff, 420);
+      play(m.g === "slap" ? "slap" : m.g === "grab" ? "grab" : "drop", m, 0.55);
+    };
+    const leave = () => {
+      this.tweens.add({ targets: parts, y: `-=${RISE}`, alpha: 0, scale: 2.6, duration: 460, ease: "Quad.easeIn", onComplete: () => parts.forEach((o) => o.destroy()) });
+      this.tweens.add({ targets: shadow, alpha: 0, scale: 0.4, duration: 460, onComplete: () => shadow.destroy() });
+    };
+    this.tweens.add({ targets: shadow, alpha: 1, scale: 1, duration: 260, ease: "Quad.easeIn" });
+    this.tweens.add({ targets: hand, y: sy - 14, alpha: 0.82, scale: 1.75, duration: 260, ease: "Quad.easeIn" });
+    this.tweens.add({
+      targets: aura, y: sy - 14, alpha: 0.3, scale: 1.9, duration: 260, ease: "Quad.easeIn",
+      onComplete: () => {
+        land();
+        if (m.ox === undefined) { this.time.delayedCall(240, leave); return; }
+        // elle emporte le piège jusqu'à son nouvel emplacement
+        this.tweens.add({ targets: parts, x: m.x, y: m.y - 14, duration: 380, ease: "Sine.easeInOut", delay: 120 });
+        this.tweens.add({ targets: shadow, x: m.x, y: m.y + 8, duration: 380, ease: "Sine.easeInOut", delay: 120, onComplete: () => { hand.setTexture("hand_open"); aura.setTexture("hand_open"); land(); this.time.delayedCall(200, leave); } });
+      },
+    });
+  }
+
+  /** Secousse de caméra : une secousse plus faible ne coupe jamais une plus forte en cours. */
+  shake(dur: number, amp: number) {
+    const now = this.time.now;
+    amp *= settings.shake * (this.reducedMotion ? 0.3 : 1);
+    if (amp <= 0 || (now < this.shakeEnd && amp < this.shakeAmp)) return;
+    this.shakeEnd = now + dur; this.shakeAmp = amp;
+    this.cameras.main.shake(dur, amp, true);
+  }
+
+  /** Éclair plein écran (désactivable dans les réglages). */
+  flash(dur: number, r: number, g: number, b: number) {
+    if (settings.flash && !this.reducedMotion) this.cameras.main.flash(dur, r, g, b);
+  }
+
+  /** « Coup de poing » de caméra côté héros : le zoom saute puis revient. */
+  punch(k: number, dur = 200) {
+    if (this.role !== "hero" || this.reducedMotion || settings.shake <= 0) return;
+    k = 1 + (k - 1) * Math.min(1, settings.shake);
+    const cam = this.cameras.main, base = this.heroZoom();
+    this.zoomTween?.stop();
+    cam.setZoom(base * k);
+    this.zoomTween = this.tweens.add({ targets: cam, zoom: base, duration: dur, ease: "Quad.easeOut" });
+  }
+
+  applyHeroZoom() {
+    if (this.role !== "hero") return;
+    this.zoomTween?.stop();
+    this.cameras.main.setZoom(this.heroZoom());
+  }
+
+  clearWorld() {
+    this.mapImg?.destroy(); this.mapImg = undefined;
+    this.fog?.destroy(); this.fog = undefined;
+    this.fogRim?.destroy(); this.fogRim = undefined;
+    this.heartImg?.destroy(); this.heartImg = undefined;
+    this.heartGlow?.destroy(); this.heartGlow = undefined;
+    this.torchGlows.forEach((g) => g.destroy()); this.torchGlows = [];
+    this.parallax.forEach((l) => l.ts.destroy()); this.parallax = [];
+    this.terrainFx.forEach((t) => { t.img.destroy(); t.glow?.destroy(); }); this.terrainFx = [];
+    this.decorFx = [];
+    this.motes?.destroy(); this.motes = undefined;
+    for (const l of this.heroLights.values()) l.destroy();
+    this.heroLights.clear();
+    this.mimicIds.clear();
+    this.heartRing?.clear();
+    this.overlay?.clear();
+    this.ghost?.destroy(); this.ghost = undefined;
+    this.hover = null;
+    for (const v of this.heroes.values()) v.c.destroy();
+    for (const v of this.monsters.values()) { v.img.destroy(); v.bar.destroy(); v.tele.destroy(); }
+    for (const m of [this.traps, this.projs, this.pickups, this.zones]) for (const v of m.values()) v.destroy();
+    for (const f of this.feats.values()) { f.img.destroy(); f.glow.destroy(); f.g.destroy(); f.label?.destroy(); f.deco.forEach((d) => d.destroy()); }
+    this.heroes.clear(); this.monsters.clear(); this.traps.clear(); this.projs.clear(); this.pickups.clear(); this.zones.clear(); this.feats.clear();
+    this.grid = null;
+    this.mapKey = "";
+    this.cameras.main.stopFollow();
+  }
+
+  // ── Boucle principale ────────────────────────────────────────
+  update(_time: number, deltaMs: number) {
+    const s = this.state;
+    if (!s?.players || !s.heart) return;
+    const dt = Math.min(deltaMs, 100) / 1000;
+    const meP = s.players.get(this.me);
+    const newRole = meP?.role ?? "none";
+    if (newRole !== this.role) { this.role = newRole; this.setTool(null); }
+
+    const key = s.tiles ? `${s.seed}:${s.tiles.length}:${s.features?.size ?? 0}` : "";
+    if (key !== this.mapKey) {
+      if (key) { this.buildWorld(); this.mapKey = key; }
+      else this.clearWorld();
+    }
+    if (!this.grid) return;
+
+    const poss = this.role === "dm" && !!s.possessed;
+    if (poss !== this.possessed) {
+      this.possessed = poss;
+      const cam = this.cameras.main;
+      this.zoomTween?.stop();
+      if (poss) {
+        // plongée vers le boss : le zoom dépasse sa cible puis se pose
+        this.savedZoom = cam.zoom; this.setTool(null);
+        // toujours plus près que la vue du Maître, même s'il avait déjà zoomé
+        const z = Phaser.Math.Clamp(Math.max(this.scale.height / 560, cam.zoom * 1.2), 1.1, 2.2);
+        if (this.reducedMotion) cam.setZoom(z);
+        else {
+          this.zoomTween = this.tweens.chain({ targets: cam, tweens: [
+            { zoom: z * 1.25, duration: 560, ease: "Cubic.easeIn" },
+            { zoom: z, duration: 460, ease: "Back.easeOut" },
+          ] });
+          this.flash(320, 150, 50, 220);
+        }
+      } else if (this.reducedMotion) cam.setZoom(this.savedZoom);
+      else this.zoomTween = this.tweens.add({ targets: cam, zoom: this.savedZoom, duration: 560, ease: "Cubic.easeOut" });
+      this.onPossess(poss);
+    }
+    if (this.role === "hero" && meP) this.updateLocalHero(dt, meP);
+    else if (!this.possessed) this.updateFreeCamera(dt);
+
+    const wv = this.cameras.main.worldView;
+    setListener(wv.centerX, wv.centerY);
+    const lantern = !!meP?.relics?.includes?.("lantern");
+    const targetK = (lantern ? RELIC.lanternVision : 1) * (s.dark > 0 ? (lantern ? RELIC.lanternDark : SPELLS.dark.vision) : 1);
+    this.visionK += (targetK - this.visionK) * lerpK(dt, 3);
+    this.heroCanSeeR = GAME.heroVision * this.visionK * 0.92;
+    this.updateSounds(dt);
+
+    this.syncHeroes(dt);
+    this.syncMonsters(dt);
+    this.syncSimple(dt);
+    this.syncFeatures(dt);
+    this.updateHeart(dt);
+    this.updateAmbience(dt);
+    this.updateFog();
+    this.drawOverlay();
+    if (this.possessed) this.updatePossess(dt);
+  }
+
+  /** Sons d'ambiance : battements du cœur à proximité, tic-tac des dernières secondes. */
+  updateSounds(dt: number) {
+    const s = this.state;
+    if (s.phase !== "run") { this.beatT = 0; stopMusic(); return; }
+    // musique : s'intensifie au réveil du boss, puis quand il enrage
+    let lvl = s.timer < 45 ? 1 : 0;
+    s.monsters.forEach((m: any) => { if (isBoss(m.kind)) lvl = Math.max(lvl, m.hp < m.maxHp * 0.5 ? 2 : 1); });
+    startMusic(lvl); setMusicLevel(lvl);
+    const wv = this.cameras.main.worldView;
+    const d = Math.hypot(s.heart.x - wv.centerX, s.heart.y - wv.centerY);
+    this.beatT -= dt;
+    if (this.beatT <= 0) {
+      const urgent = s.timer < 30 || s.heart.hp < s.heart.maxHp * 0.3;
+      this.beatT = urgent ? 0.6 : 1.1;
+      const v = Math.max(0, 1 - d / 650);
+      if (v > 0.05) play("heartbeat", undefined, v);
+    }
+    const sec = Math.ceil(s.timer);
+    if (sec !== this.lastSec) {
+      if (sec <= 10 && sec > 0) play("tick", undefined, 1.4);
+      this.lastSec = sec;
+    }
+  }
+
+  canMove(p: any) {
+    return this.state.phase === "run" && p.alive;
+  }
+
+  updateLocalHero(dt: number, meP: any) {
+    // 1) Réconciliation avec le dernier état serveur
+    if (this.dirty) {
+      this.dirty = false;
+      const ox = this.pred.x, oy = this.pred.y;
+      copyMotion(meP, this.pred);
+      this.pending = this.pending.filter((i) => i.s > meP.lastSeq);
+      if (this.canMove(meP)) for (const inp of this.pending) stepHero(this.pred, inp, this.grid!);
+      const ex = ox - this.pred.x, ey = oy - this.pred.y;
+      if (Math.hypot(ex, ey) < 48) { this.smoothX += ex; this.smoothY += ey; }
+      else { this.smoothX = 0; this.smoothY = 0; }
+    }
+
+    // 2) Échantillonnage des entrées à pas fixe + prédiction
+    const k = this.keys;
+    const mx = (k.d.isDown || k.right.isDown ? 1 : 0) - (k.a.isDown || k.q.isDown || k.left.isDown ? 1 : 0);
+    const my = (k.s.isDown || k.down.isDown ? 1 : 0) - (k.w.isDown || k.z.isDown || k.up.isDown ? 1 : 0);
+    const ptr = this.input.activePointer;
+    const wp = ptr.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    const view = this.heroes.get(this.me);
+    const hx = view ? view.rx : this.pred.x, hy = view ? view.ry : this.pred.y;
+    const aim = Math.atan2(wp.y - hy, wp.x - hx);
+    const held = ptr.leftButtonDown();
+
+    this.acc = Math.min(this.acc + dt, 0.25);
+    while (this.acc >= INPUT_DT) {
+      this.acc -= INPUT_DT;
+      this.localAtkCd -= INPUT_DT;
+      this.localComboT -= INPUT_DT;
+      const attack = (held || this.wantAtk) ? 1 : 0;
+      const inp: HeroInput = { s: ++this.seq, mx, my, d: this.wantDash ? 1 : 0, a: attack, k: this.wantSkill ? 1 : 0, q: this.wantTome ? 1 : 0, r: aim };
+      this.wantTome = false;
+      this.wantDash = false;
+      this.wantAtk = false;
+      this.wantSkill = false;
+      if (this.canMove(meP)) {
+        stepHero(this.pred, inp, this.grid!);
+        if (attack && this.localAtkCd <= 0) this.localSwing(aim, meP);
+      }
+      this.pending.push(inp);
+      this.room!.send("in", inp);
+    }
+    const decay = Math.exp(-dt * 14);
+    this.smoothX *= decay; this.smoothY *= decay;
+  }
+
+  /** Animation d'attaque jouée immédiatement (sans attendre le serveur). */
+  localSwing(aim: number, meP: any) {
+    const cls: string = meP.cls;
+    this.localAtkCd = atkCdFor(cls, meP.perks);
+    let fin = false;
+    if (cls === "warrior") {
+      this.localCombo = this.localComboT > 0 ? this.localCombo + 1 : 1;
+      this.localComboT = HERO.comboWindow;
+      fin = this.localCombo >= 3;
+      if (fin) { this.localCombo = 0; this.localComboT = 0; }
+    }
+    this.playSwing(this.me, aim, fin);
+    const atk = classOf(cls).attack;
+    play(atk === "arrow" ? "arrow" : atk === "fire" ? "fire" : fin ? "heavySwing" : "swing");
+  }
+
+  updateFreeCamera(dt: number) {
+    const k = this.keys, cam = this.cameras.main;
+    const sp = 700 * dt / cam.zoom;
+    if (k.d.isDown || k.right.isDown) cam.scrollX += sp;
+    if (k.a.isDown || k.q.isDown || k.left.isDown) cam.scrollX -= sp;
+    if (k.s.isDown || k.down.isDown) cam.scrollY += sp;
+    if (k.w.isDown || k.z.isDown || k.up.isDown) cam.scrollY -= sp;
+  }
+
+  /** Vrai si un point est visible par l'équipe des héros (pour le joueur héros). */
+  heroCanSee(x: number, y: number) {
+    if (this.role !== "hero") return true;
+    let ok = false;
+    this.state.players.forEach((p: any, id: string) => {
+      if (ok || !isTeam(p)) return;
+      if (!p.alive && id !== this.me) return;
+      const v = this.heroes.get(id);
+      const hx = v ? v.rx : p.x, hy = v ? v.ry : p.y;
+      if (Math.hypot(hx - x, hy - y) < this.heroCanSeeR) ok = true;
+    });
+    return ok;
+  }
+
+  // ── Héros ────────────────────────────────────────────────────
+  syncHeroes(dt: number) {
+    const s = this.state;
+    const seen = new Set<string>();
+    s.players.forEach((p: any, id: string) => {
+      if (!isTeam(p)) return;
+      const ally = p.role === "ally";
+      seen.add(id);
+      let v = this.heroes.get(id);
+      if (!v) {
+        const key = `hero_${p.cls}_${p.color % 4}`;
+        const body = this.add.image(0, -2, key);
+        const sword = this.add.image(0, 0, `w_${p.cls}`).setOrigin(p.cls === "ranger" ? 0.1 : 0.05, 0.5);
+        const aura = this.add.graphics();
+        const label = this.add.text(0, -30, p.name, { fontFamily: "Segoe UI, system-ui, sans-serif", fontSize: "11px", color: "#fff", stroke: "#000", strokeThickness: 3, resolution: 2 }).setOrigin(0.5);
+        if (ally) aura.fillStyle(0x70e090, 0.18).fillEllipse(0, 12, 30, 10).lineStyle(1.5, 0x80f0a0, 0.6).strokeEllipse(0, 12, 30, 10);
+        const bar = this.add.graphics();
+        const c = this.add.container(p.x, p.y, [aura, sword, body, bar, label]).setDepth(20);
+        v = { c, body, sword, aura, auraR: 0, cls: p.cls, label, bar, rx: p.x, ry: p.y, swingT: 0, swingDir: 1, swingAim: 0, finisher: false, lastHp: p.hp, flashUntil: 0, key, px: p.x, py: p.y, walkT: 0, front: false, hurtT: 0, ghostT: 0, stepT: 0, dashing: false };
+        this.heroes.set(id, v);
+        if (id === this.me) this.cameras.main.startFollow(c, true, 0.18, 0.18);
+      }
+      // position : prédite pour soi, interpolée pour les autres
+      if (id === this.me && this.role === "hero") {
+        v.rx = this.pred.x + this.smoothX; v.ry = this.pred.y + this.smoothY;
+      } else {
+        const k = lerpK(dt, 18);
+        if (Math.hypot(p.x - v.rx, p.y - v.ry) > 160) { v.rx = p.x; v.ry = p.y; }
+        v.rx += (p.x - v.rx) * k; v.ry += (p.y - v.ry) * k;
+      }
+      v.c.setPosition(v.rx, v.ry);
+
+      // visée / arme
+      let aim = p.aim;
+      if (id === this.me && this.role === "hero") {
+        const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+        aim = Math.atan2(wp.y - v.ry, wp.x - v.rx);
+      }
+      const melee = classOf(v.cls).attack === "melee";
+      let recoil = 0;
+      if (v.swingT > 0) v.swingT -= dt;
+      if (melee) {
+        if (v.swingT > 0) {
+          const t = 1 - v.swingT / 0.14;
+          const span = v.finisher ? Math.PI * 1.6 : 2.0;
+          v.sword.rotation = v.swingAim + v.swingDir * (-span / 2 + span * t);
+        } else v.sword.rotation = aim + 0.9;
+      } else {
+        // armes à distance : pointées vers la cible, léger recul au tir
+        v.sword.rotation = aim + (v.cls === "mage" ? 0.35 : 0);
+        recoil = v.swingT > 0 ? 5 * (v.swingT / 0.14) : 0;
+      }
+      // fente vers l'avant pendant un coup d'arme de mêlée
+      const lungeK = melee && v.swingT > 0 ? Math.sin((1 - v.swingT / 0.14) * Math.PI) * (v.finisher ? 5 : 3) : 0;
+      const lx = Math.cos(v.swingAim) * lungeK, ly = Math.sin(v.swingAim) * lungeK;
+      v.sword.setPosition(Math.cos(aim) * (4 - recoil) + lx, Math.sin(aim) * (4 - recoil) + 2 + ly);
+      v.body.setPosition(lx, -2 + ly);
+      // coup encaissé : le corps s'écrase un instant
+      v.hurtT = Math.max(0, v.hurtT - dt * 6);
+      v.body.setScale(1 + 0.2 * v.hurtT, 1 - 0.16 * v.hurtT);
+      // K.O. : le héros tombe sur le côté, puis se relève
+      const fallTo = p.alive ? 0 : (Math.cos(aim) < 0 ? -90 : 90);
+      v.body.setAngle(v.body.angle + (fallTo - v.body.angle) * lerpK(dt, p.alive ? 10 : 7));
+      // sprite : regarde du côté visé, animation de marche selon la vitesse
+      v.body.setFlipX(Math.cos(aim) < 0);
+      const sp = dt > 0 ? Math.hypot(v.rx - v.px, v.ry - v.py) / dt : 0;
+      v.px = v.rx; v.py = v.ry;
+      if (sp > 25 && p.alive) v.walkT += dt; else v.walkT = 0;
+      const fr = WALK[Math.floor(v.walkT * 9) % 4] % HERO_FRAMES;
+      v.body.setTexture(fr ? `${v.key}_${fr}` : v.key);
+      // l'arme passe devant le corps quand on vise vers le bas
+      const front = Math.sin(aim) > 0.1;
+      if (front !== v.front) { v.front = front; if (front) v.c.moveAbove(v.sword, v.body); else v.c.moveBelow(v.sword, v.body); }
+      // aura du prêtre (rayon agrandi par l'amélioration Sanctuaire)
+      if (p.cls === "priest") {
+        const R = auraRadius(p.perks);
+        if (R !== v.auraR) {
+          v.auraR = R;
+          v.aura.clear();
+          v.aura.fillStyle(0xffe08a, 0.06).fillCircle(0, 0, R);
+          v.aura.lineStyle(1, 0xffe08a, 0.25).strokeCircle(0, 0, R);
+        }
+      }
+      v.aura.setVisible(p.alive);
+
+      // états visuels
+      const dashing = id === this.me && this.role === "hero" ? this.pred.dashT > 0 : p.dashT > 0;
+      v.body.setAlpha(dashing ? 0.45 : 1);
+      const seenH = id === this.me || this.heroCanSee(v.rx, v.ry);
+      if (dashing && !v.dashing && seenH) {
+        // départ d'esquive : nuage de poussière + souffle
+        this.burst(v.rx, v.ry + 12, 0x9a8a7a, 7, 90);
+        play("dash", { x: v.rx, y: v.ry }, id === this.me ? 0.8 : 0.4);
+      }
+      v.dashing = dashing;
+      if (dashing && seenH) {
+        // images rémanentes à la couleur du héros
+        v.ghostT -= dt;
+        if (v.ghostT <= 0) {
+          v.ghostT = 0.03;
+          const gh = this.add.image(v.rx + v.body.x, v.ry + v.body.y, v.body.texture.key).setFlipX(v.body.flipX)
+            .setTintFill(ally ? 0x80f0a0 : HERO_COLORS[p.color % 4]).setAlpha(0.5).setDepth(19);
+          this.tweens.add({ targets: gh, alpha: 0, scaleX: 0.85, scaleY: 0.85, duration: 240, onComplete: () => gh.destroy() });
+        }
+      } else if (sp > 70 && p.alive && seenH) {
+        // petits nuages de poussière sous les pas
+        v.stepT -= dt;
+        if (v.stepT <= 0) {
+          v.stepT = 0.26;
+          const terr = this.grid!.terrainAt(v.rx, v.ry + 10);
+          if (terr === WATER) this.ring(v.rx, v.ry + 12, 9, Phaser.Display.Color.HexStringToColor(LOOKS[this.biome].water[3]).color, 380);
+          else if (terr === LAVA) this.ember(v.rx, v.ry + 10, 0xff8a30, 14);
+          else {
+            const d = this.add.image(v.rx - Math.sign(v.rx - v.px || 1) * 2, v.ry + 13, "spark").setTint(0x9a8a7a).setAlpha(0.45).setDepth(6).setScale(0.7);
+            this.tweens.add({ targets: d, y: d.y - 5, alpha: 0, scale: 1.3, duration: 320, onComplete: () => d.destroy() });
+          }
+        }
+      }
+      if (!p.alive) {
+        v.body.setTint(0x555555); v.sword.setVisible(false); v.c.setAlpha(0.5);
+        v.label.setText(ally ? `${p.name} — tombé` : `${p.name} — K.O. ${Math.ceil(p.respawn)}s`);
+      } else {
+        v.sword.setVisible(true); v.c.setAlpha(p.invuln > 0 && Math.floor(this.time.now / 70) % 2 ? 0.55 : 1);
+        if (p.hp < v.lastHp) v.flashUntil = this.time.now + 80;
+        const cursed = p.cursed > 0;
+        if (this.time.now < v.flashUntil) v.body.setTintFill(0xffffff);
+        else if (cursed) v.body.setTint(Math.floor(this.time.now / 160) % 2 ? 0xc080ff : 0xe0c0ff);
+        else if (ally) v.body.setTint(0xb8e8c0);
+        else v.body.clearTint();
+        v.label.setText(ally ? `${p.name} (allié)` : `${p.name}  Niv.${p.level}${cursed ? "  ☠ maudit" : ""}`);
+        v.label.setColor(cursed ? "#e0b0ff" : ally ? "#a8f0b8" : "#ffffff");
+      }
+      v.lastHp = p.hp;
+      v.bar.clear();
+      if (p.alive && p.cursed > 0) {
+        const a = this.time.now / 300;
+        v.bar.lineStyle(2, 0xb060ff, 0.8);
+        for (let i = 0; i < 3; i++) { v.bar.beginPath(); v.bar.arc(0, 0, 19, a + i * 2.09, a + i * 2.09 + 1.2); v.bar.strokePath(); }
+      }
+      if (p.alive) {
+        v.bar.fillStyle(0x000000, 0.7).fillRect(-15, -22, 30, 4);
+        v.bar.fillStyle(ally ? 0x7fe0a0 : 0x5fd35f, 1).fillRect(-15, -22, 30 * Math.max(0, p.hp / p.maxHp), 4);
+        // Égide prête : petit bouclier doré qui tourne autour du héros
+        if (p.relics?.includes?.("aegis") && p.ward <= 0) {
+          const a = this.time.now / 500;
+          v.bar.lineStyle(2, 0xffe08a, 0.7);
+          v.bar.beginPath(); v.bar.arc(0, 0, 17, a, a + 1.0); v.bar.strokePath();
+          v.bar.beginPath(); v.bar.arc(0, 0, 17, a + Math.PI, a + Math.PI + 1.0); v.bar.strokePath();
+        }
+      }
+    });
+    for (const [id, v] of this.heroes) if (!seen.has(id)) { v.c.destroy(); this.heroes.delete(id); }
+  }
+
+  playSwing(id: string, aim: number, fin: boolean) {
+    const v = this.heroes.get(id);
+    if (!v) return;
+    v.swingT = 0.14;
+    v.swingAim = aim;
+    v.swingDir = -v.swingDir;
+    v.finisher = fin;
+    const cls = classOf(v.cls);
+    if (cls.attack !== "melee") return;   // le projectile suffit comme retour visuel
+    const p = this.state.players.get(id);
+    const col = fin ? 0xffa040 : v.cls === "priest" ? 0xffe08a : p?.role === "ally" ? 0x80f0a0 : HERO_COLORS[(p?.color ?? 0) % 4];
+    const g = this.add.graphics().setDepth(21).setPosition(v.rx, v.ry);
+    const reach = meleeReach(v.cls, p?.perks);
+    const r = reach.range + (fin ? 8 : 0), arc = reach.halfArc;
+    g.fillStyle(col, fin ? 0.5 : 0.32);
+    g.slice(0, 0, r, aim - arc, aim + arc, false).fillPath();
+    g.lineStyle(3, 0xffffff, 0.8);
+    g.beginPath(); g.arc(0, 0, r, aim - arc, aim + arc); g.strokePath();
+    this.tweens.add({ targets: g, alpha: 0, duration: fin ? 220 : 140, onComplete: () => g.destroy() });
+    if (fin && id === this.me) this.shake(90, 0.004);
+  }
+
+  // ── Monstres ─────────────────────────────────────────────────
+  /** Durée totale de l'incantation en cours (selon l'attaque choisie par un boss). */
+  windupOf(m: any, def: any): number {
+    if (m.kind === "boss") return m.atk === BATK.NOVA ? BOSS.nova.windup : m.atk === BATK.CHARGE ? BOSS.charge.windup : def.windup;
+    if (m.kind === "lich") return m.atk === BATK.BLINK ? LICH.blink.windup : def.windup;
+    if (m.kind === "spider") return m.atk === BATK.LEAP ? SPIDER.leap.windup : m.atk === BATK.WEB ? SPIDER.web.windup : def.windup;
+    return def.windup;
+  }
+
+  syncMonsters(dt: number) {
+    const s = this.state;
+    const seen = new Set<string>();
+    s.monsters.forEach((m: any, id: string) => {
+      seen.add(id);
+      const def = MONSTERS[m.kind as MonsterKind];
+      let v = this.monsters.get(id);
+      if (!v) {
+        v = {
+          img: this.add.image(m.x, m.y, `mon_${m.kind}`).setDepth(15),
+          bar: this.add.graphics().setDepth(16),
+          tele: this.add.graphics().setDepth(5),
+          rx: m.x, ry: m.y, lastHp: m.hp, flashUntil: 0, squash: 0, born: this.time.now, walkT: 0, face: 1,
+          kind: m.kind, lastSt: m.st, lunge: 0, lungeDir: 0,
+        };
+        this.monsters.set(id, v);
+      }
+      const boss = isBoss(m.kind);
+      // micro-pause à l'impact (« hit-stop ») : les monstres se figent un instant
+      const k = this.time.now < this.hitStopUntil ? 0 : lerpK(dt, m.st === MST.LEAP ? 30 : 16);
+      const ox = v.rx, oy = v.ry;
+      v.rx += (m.x - v.rx) * k; v.ry += (m.y - v.ry) * k;
+      // orientation (avec hystérésis pour éviter le clignotement) + pas de marche
+      const cx = Math.cos(m.dir);
+      if (cx > 0.15) v.face = 1; else if (cx < -0.15) v.face = -1;
+      v.img.setFlipX(v.face < 0 && m.kind !== "spider" && m.kind !== "spiderling");
+      const msp = dt > 0 ? Math.hypot(v.rx - ox, v.ry - oy) / dt : 0;
+      const gait = m.kind === "spider" || m.kind === "spiderling" ? 2 : m.kind === "boss" ? 0.7 : 1;
+      if (msp > 20 || m.kind === "lich") v.walkT += dt * gait * (m.kind === "lich" ? 0.35 : 1); else v.walkT = 0;
+      const mf = Math.floor(v.walkT * 7) % MON_FRAMES;
+      v.img.setTexture(mf ? `mon_${m.kind}_${mf}` : `mon_${m.kind}`);
+
+      // ── Animation d'attaque : recul pendant l'incantation, bond en avant à la frappe ──
+      const wind = this.windupOf(m, def);
+      const prog = m.st === MST.WINDUP ? Phaser.Math.Clamp(1 - Math.max(0, m.stT) / wind, 0, 1) : 0;
+      if (v.lastSt === MST.WINDUP && m.st !== MST.WINDUP && m.st !== MST.MOVE) { v.lunge = 1; v.lungeDir = m.dir; }
+      v.lastSt = m.st;
+      v.lunge = Math.max(0, v.lunge - dt * 5);
+      const back = (boss ? 5 : 3) * prog, shake = prog > 0.6 ? (Math.random() - 0.5) * 2.5 * prog : 0;
+      const lg = Math.sin(v.lunge * Math.PI) * (boss ? 10 : 7);
+      let dx = -Math.cos(m.dir) * back + Math.cos(v.lungeDir) * lg + shake;
+      let dy = -Math.sin(m.dir) * back + Math.sin(v.lungeDir) * lg;
+      if (m.kind === "lich") dy += -5 + Math.sin(this.time.now / 320) * 2.5;   // lévite
+      let air = 0;
+      if (m.kind === "spider" && m.st === MST.LEAP) {
+        const lp = 1 - Math.max(0, m.stT) / SPIDER.leap.time;
+        air = Math.sin(Phaser.Math.Clamp(lp, 0, 1) * Math.PI) * 52;
+        dy -= air;
+      }
+      v.img.setPosition(v.rx + dx, v.ry + dy).setDepth(air > 4 ? 40 : 15);
+
+      if (m.hp < v.lastHp) { v.flashUntil = this.time.now + 70; v.squash = 1; }
+      v.squash = Math.max(0, v.squash - dt * 7);
+      const grow = Math.min(1, (this.time.now - v.born) / 260);   // apparition
+      const sq = v.squash * v.squash;
+      const stretch = m.st === MST.WINDUP ? 0.06 * prog : 0;      // se ramasse avant de frapper
+      const es = m.elite ? 1.22 : 1;
+      v.img.setScale(es * grow * (1 + 0.28 * sq + stretch), es * grow * (1 - 0.2 * sq - stretch));
+      const enraged = boss && m.hp < m.maxHp * 0.5;
+      if (this.time.now < v.flashUntil) v.img.setTintFill(0xffffff);
+      else if (m.burn > 0) v.img.setTint(Math.floor(this.time.now / 110) % 2 ? 0xffa060 : 0xffd0a0);   // en feu (Lame ardente)
+      else if (m.frozen > 0) v.img.setTint(0x8fd0ff);   // gelé par la Nova de givre
+      else if (enraged) v.img.setTint(m.kind === "lich" ? 0xb0fff0 : m.kind === "spider" ? 0xff9090 : 0xffb0a0);
+      else if (m.haste > 0) v.img.setTint(Math.floor(this.time.now / 90) % 2 ? 0xffb080 : 0xffe0c8);   // giflé : frénésie
+      else if (m.elite) v.img.setTint(0xffe2a0);
+      else v.img.clearTint();
+      v.lastHp = m.hp;
+
+      const visible = this.heroCanSee(v.rx, v.ry);
+      v.img.setVisible(visible); v.bar.setVisible(visible); v.tele.setVisible(visible || (boss && m.st === MST.WINDUP));
+
+      v.bar.clear();
+      if (m.hp < m.maxHp && !boss) {
+        const w = def.radius * 2;
+        v.bar.fillStyle(0x000000, 0.7).fillRect(v.rx - w / 2, v.ry - def.radius - 8, w, 3);
+        v.bar.fillStyle(0xe04848, 1).fillRect(v.rx - w / 2, v.ry - def.radius - 8, w * Math.max(0, m.hp / m.maxHp), 3);
+      }
+      // Télégraphe d'attaque : laisse le temps d'esquiver
+      v.tele.clear();
+      if (air > 0) {
+        // ombre au sol pendant le bond de l'araignée + zone d'atterrissage
+        v.tele.fillStyle(0x000000, 0.35).fillEllipse(v.rx, v.ry + 10, 46 - air * 0.3, 16 - air * 0.1);
+        v.tele.lineStyle(2, 0xff3040, 0.8).strokeCircle(m.ax, m.ay, SPIDER.leap.radius);
+        v.tele.fillStyle(0xff2030, 0.25).fillCircle(m.ax, m.ay, SPIDER.leap.radius);
+      }
+      if (m.st === MST.WINDUP) {
+        if (boss) {
+          this.bossTelegraph(v.tele, v.rx, v.ry, m, def, prog);
+        } else if (m.kind === "necro") {
+          // incantation : cercle violet qui se referme — frappe-le pour l'interrompre !
+          const a = this.time.now / 200;
+          v.tele.lineStyle(2, 0xb060ff, 0.4 + 0.5 * prog);
+          v.tele.strokeCircle(v.rx, v.ry, 34 - 14 * prog);
+          for (let i = 0; i < 4; i++) {
+            const ang = a + i * Math.PI / 2;
+            v.tele.fillStyle(0xd0a0ff, 0.8).fillCircle(v.rx + Math.cos(ang) * (34 - 14 * prog), v.ry + Math.sin(ang) * (34 - 14 * prog), 2.5);
+          }
+        } else if (m.kind === "archer") {
+          v.tele.lineStyle(2, 0xff3030, 0.25 + 0.6 * prog);
+          v.tele.lineBetween(v.rx, v.ry, v.rx + Math.cos(m.dir) * def.range, v.ry + Math.sin(m.dir) * def.range);
+        } else {
+          const r = def.range + def.radius + HERO.radius;
+          v.tele.fillStyle(0xff2020, 0.12 + 0.3 * prog);
+          v.tele.slice(v.rx, v.ry, r, m.dir - Math.PI * 0.42, m.dir + Math.PI * 0.42, false).fillPath();
+          v.tele.lineStyle(2, 0xff4040, 0.4 + 0.5 * prog);
+          v.tele.beginPath(); v.tele.arc(v.rx, v.ry, r * prog, m.dir - Math.PI * 0.42, m.dir + Math.PI * 0.42); v.tele.strokePath();
+        }
+      }
+      if (boss && s.possessed) {
+        // boss incarné par le Maître : sceau violet pulsant sous ses pieds
+        const pu = 0.5 + 0.5 * Math.sin(this.time.now / 180);
+        v.tele.lineStyle(3, 0xff5ad0, 0.45 + 0.35 * pu).strokeEllipse(v.rx, v.ry + def.radius * 0.6, def.radius * 3.2, def.radius * 1.3);
+        v.tele.fillStyle(0xb040ff, 0.12 + 0.1 * pu).fillEllipse(v.rx, v.ry + def.radius * 0.6, def.radius * 3.2, def.radius * 1.3);
+      }
+      if (m.elite && visible) {
+        v.tele.lineStyle(2, 0xffd060, 0.55).strokeEllipse(v.rx, v.ry + def.radius * 0.7, def.radius * 2.6, def.radius);
+      }
+      if (!visible) return;
+      if (boss && s.possessed && Math.random() < dt * 14) this.ember(v.rx, v.ry - 8, 0xff5ad0, 44);
+      if (m.elite && Math.random() < dt * 5) this.ember(v.rx, v.ry - 4, 0xffd060, def.radius * 2);
+      if (m.burn > 0 && Math.random() < dt * 12) this.ember(v.rx, v.ry, 0xff7020, def.radius * 1.6);
+      if (m.haste > 0 && msp > 20 && Math.random() < dt * 22) this.burst(v.rx - Math.cos(m.dir) * def.radius, v.ry + def.radius * 0.7, 0x9a8a7a, 1, 50);
+      if (m.kind === "boss") {
+        // traînée de poussière pendant la charge, braises quand il est enragé
+        if (m.st === MST.CHARGE && Math.random() < 0.9) this.burst(v.rx - Math.cos(m.dir) * 20, v.ry - Math.sin(m.dir) * 20 + 10, 0x8a7a6a, 2, 60);
+        if (enraged && Math.random() < dt * 14) this.ember(v.rx, v.ry, 0xff6020, 40);
+      } else if (m.kind === "lich") {
+        // âmes qui tournoient autour de la Liche (plus nombreuses quand elle enrage)
+        if (Math.random() < dt * (enraged ? 16 : 7)) this.ember(v.rx, v.ry - 6, enraged ? 0xb0fff0 : 0x7ff0e0, 34);
+      } else if (m.kind === "spider" && enraged && Math.random() < dt * 8) {
+        this.ember(v.rx, v.ry, 0xff3040, 40);
+      }
+    });
+    for (const [id, v] of this.monsters) if (!seen.has(id)) {
+      // Mort : le corps bascule, s'aplatit et s'efface (les débris viennent de l'effet « die »)
+      if (v.img.visible) {
+        const img = v.img;
+        img.clearTint().setTint(0x8a7a7a).setDepth(6);
+        const big = isBoss(v.kind);
+        this.tweens.add({
+          targets: img, angle: (v.face > 0 ? 1 : -1) * (v.kind.startsWith("spider") ? 180 : 90), scaleX: img.scaleX * 1.05, scaleY: img.scaleY * 0.55,
+          y: img.y + 6, duration: big ? 700 : 320, ease: "Quad.easeIn",
+        });
+        this.tweens.add({ targets: img, alpha: 0, delay: big ? 900 : 380, duration: big ? 1200 : 500, onComplete: () => img.destroy() });
+      } else v.img.destroy();
+      v.bar.destroy(); v.tele.destroy(); this.monsters.delete(id);
+    }
+  }
+
+  /** Petite particule qui monte et s'éteint (braises, âmes). */
+  ember(x: number, y: number, color: number, spread: number) {
+    const e = this.add.image(x + (Math.random() - 0.5) * spread, y + (Math.random() - 0.5) * spread * 0.75, "spark")
+      .setTint(color).setDepth(26).setBlendMode(Phaser.BlendModes.ADD).setScale(0.6);
+    this.tweens.add({ targets: e, y: e.y - 26, alpha: 0, duration: 600, onComplete: () => e.destroy() });
+  }
+
+  // ── Pièges, projectiles, objets ──────────────────────────────
+  syncSimple(dt: number) {
+    const s = this.state;
+    const sync = <T>(coll: any, views: Map<string, Phaser.GameObjects.Image>,
+      make: (e: T) => Phaser.GameObjects.Image, upd: (img: Phaser.GameObjects.Image, e: T, id: string) => void) => {
+      const seen = new Set<string>();
+      coll.forEach((e: T, id: string) => {
+        seen.add(id);
+        let img = views.get(id);
+        if (!img) { img = make(e); views.set(id, img); }
+        upd(img, e, id);
+      });
+      for (const [id, img] of views) if (!seen.has(id)) { img.destroy(); views.delete(id); }
+    };
+
+    sync<any>(s.traps, this.traps,
+      (t) => {
+        const key = t.kind === "flames" ? "flames_grate" : t.kind === "pit" ? "pit_closed" : "spikes_idle";
+        const img = this.add.image(t.x, t.y, key).setDepth(3);
+        if (t.kind === "flames" && t.dir === 1) img.setAngle(90);
+        return img;
+      },
+      (img, t) => {
+        if (t.kind === "flames") return this.updateFlameView(img, t, dt);
+        if (t.kind === "pit") {
+          img.setTexture(t.st === TST.ACTIVE ? "pit_open" : "pit_closed");
+          let vis = true;
+          if (this.role === "hero") {
+            vis = t.st !== TST.IDLE;
+            s.players.forEach((p: any) => {
+              if (p.role === "hero" && p.alive && Math.hypot(p.x - t.x, p.y - t.y) < 1.7 * TILE) vis = true;
+            });
+            vis = vis && this.heroCanSee(t.x, t.y);
+          }
+          img.setVisible(vis);
+          img.setTint(t.st === TST.ARMING ? 0xff9070 : 0xffffff);
+          return;
+        }
+        img.setTexture(t.st === TST.ACTIVE ? "spikes_on" : "spikes_idle");
+        img.setTint(t.st === TST.ARMING ? 0xff7070 : 0xffffff);
+        // Les héros ne repèrent les pièges que de près (ou quand ils se déclenchent)
+        let vis = true;
+        if (this.role === "hero") {
+          vis = t.st !== TST.IDLE;
+          s.players.forEach((p: any) => {
+            if (p.role === "hero" && p.alive && Math.hypot(p.x - t.x, p.y - t.y) < 2.6 * TILE) vis = true;
+          });
+          vis = vis && this.heroCanSee(t.x, t.y);
+        }
+        img.setVisible(vis);
+        img.setAlpha(this.role === "hero" && t.st === TST.IDLE ? 0.6 : 1);
+      });
+    if (this.role === "dm") for (const [id, img] of this.traps) img.setAlpha(this.tool?.a === "move" && this.tool.id === id ? 0.3 : 1);
+
+    sync<any>(s.projectiles, this.projs,
+      (p) => this.add.image(p.x, p.y, p.kind === "e_arrow" ? "arrow" : p.kind).setDepth(25)
+        .setBlendMode(p.kind === "fire" || p.kind === "soul" ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL),
+      (img, p) => {
+        img.x += p.vx * dt; img.y += p.vy * dt;
+        img.x += (p.x - img.x) * 0.25; img.y += (p.y - img.y) * 0.25;
+        img.setRotation(p.kind === "webball" ? img.rotation + dt * 8 : Math.atan2(p.vy, p.vx));
+        const vis = this.heroCanSee(img.x, img.y);
+        img.setVisible(vis);
+        // traînée d'âme (Liche)
+        if (p.kind === "soul" && vis && Math.random() < dt * 30) {
+          const t = this.add.image(img.x, img.y, "spark").setTint(0x7ff0e0).setDepth(24).setBlendMode(Phaser.BlendModes.ADD).setScale(0.5);
+          this.tweens.add({ targets: t, alpha: 0, scale: 0.1, duration: 260, onComplete: () => t.destroy() });
+        }
+      });
+
+    // Toiles d'araignée : ralentissent les héros qui les traversent
+    sync<any>(s.zones, this.zones,
+      (z) => {
+        const img = this.add.image(z.x, z.y, "web").setDepth(4).setRotation(Math.random() * 6).setAlpha(0);
+        this.tweens.add({ targets: img, alpha: 0.9, duration: 200 });
+        return img;
+      },
+      (img, z) => {
+        img.setScale(z.r / 54);
+        if (z.t < 1.2) img.setAlpha(Math.max(0, z.t / 1.2) * 0.9);
+        img.setVisible(this.heroCanSee(z.x, z.y));
+      });
+
+    sync<any>(s.pickups, this.pickups,
+      (p) => {
+        const img = this.add.image(p.x, p.y, p.kind === "potion" ? "potion" : "chest").setDepth(4);
+        if (p.kind === "chest_gold") img.setTint(0xffe080).setScale(1.12);   // coffre de la salle au trésor : objet rare
+        return img;
+      },
+      (img, p, id) => {
+        if (p.kind === "potion") img.y = p.y + Math.sin(this.time.now / 250) * 2;
+        else if (this.role === "dm") {
+          // le Maître voit ses coffres piégés : dents visibles, teinte violette, respiration
+          const mim = this.mimicIds.has(id);
+          if (mim !== (img.texture.key === "mon_mimic_1")) img.setTexture(mim ? "mon_mimic_1" : "chest");
+          if (mim) img.setTint(0xe0b0ff).setScale(1 + 0.05 * Math.sin(this.time.now / 300));
+          else if (p.kind === "chest_gold") img.setTint(0xffe080).setScale(1.12);
+          else img.clearTint().setScale(1);
+        }
+        const vis = this.heroCanSee(p.x, p.y);
+        img.setVisible(vis);
+        if (vis && p.kind === "chest_gold" && Math.random() < dt * 4) this.ember(p.x, p.y - 4, 0xffe080, 26);
+      });
+  }
+
+  // ── Salles spéciales : fontaine, autel, trésor ───────────────
+  syncFeatures(dt: number) {
+    const s = this.state;
+    s.features?.forEach((f: any, id: string) => {
+      let v = this.feats.get(id);
+      if (!v) {
+        const treasure = f.kind === "treasure";
+        const icon = f.kind === "library" || f.kind === "forge" || f.kind === "prison";
+        const img = this.add.image(f.x, f.y - (treasure ? 0 : 6), treasure ? "gold" : icon ? `it_${f.kind}` : f.kind).setDepth(treasure ? 3 : 12);
+        if (icon) img.setScale(f.kind === "prison" ? 0.56 : 0.48);
+        const GLOW: Record<string, number> = { fountain: 0x60c0ff, altar: 0xb060ff, library: 0xa070ff, forge: 0xff8030, prison: 0x9fb8d0 };
+        const glow = this.add.image(f.x, f.y - 10, "glow").setDepth(11).setBlendMode(Phaser.BlendModes.ADD)
+          .setTint(GLOW[f.kind] ?? 0xffd060).setScale(treasure ? 3.2 : 2.2);
+        const g = this.add.graphics().setDepth(2);
+        const deco: Phaser.GameObjects.Image[] = [];
+        // Prison : le chevalier captif attend derrière les barreaux
+        if (f.kind === "prison") deco.push(this.add.image(f.x + 6, f.y - 10, "hero_warrior_0").setTint(0x8a94a0).setDepth(11.5));
+        if (treasure) {
+          // tas d'or éparpillés dans la salle (décor)
+          for (let i = 0; i < 7; i++) {
+            const tx = f.rx + 1 + Math.random() * Math.max(1, f.rw - 2), ty = f.ry + 1 + Math.random() * Math.max(1, f.rh - 2);
+            if (!this.grid!.isFloor(Math.floor(tx), Math.floor(ty))) continue;
+            deco.push(this.add.image(tx * TILE, ty * TILE, "gold").setDepth(3).setScale(0.7 + Math.random() * 0.4).setFlipX(Math.random() < 0.5));
+          }
+        }
+        const NAMES: Record<string, string> = { fountain: "Fontaine de soin", altar: "Autel maudit", treasure: "Salle au trésor", library: "Bibliothèque", forge: "Forge", prison: "Prison" };
+        const name = NAMES[f.kind] ?? f.kind;
+        const label = this.add.text(f.x, f.y - 40, name, {
+          fontFamily: "Segoe UI, system-ui, sans-serif", fontSize: "11px", color: "#e8dcc0", stroke: "#000", strokeThickness: 3, resolution: 2,
+        }).setOrigin(0.5).setDepth(61);
+        v = { img, glow, g, label, deco };
+        this.feats.set(id, v);
+      }
+      const t = this.time.now / 1000;
+      v.label?.setVisible(this.role !== "hero");
+      v.g.clear();
+      if (f.kind === "fountain") {
+        const k = f.v / ROOMS.fountain.capacity;
+        v.img.setTexture(f.v > 15 ? "fountain" : "fountain_dry");
+        v.glow.setAlpha((0.25 + 0.5 * k) * (0.85 + 0.15 * Math.sin(t * 3)));
+        if (f.v > 15) {
+          v.g.lineStyle(1.5, 0x80d0ff, 0.25 + 0.15 * Math.sin(t * 2)).strokeCircle(f.x, f.y, ROOMS.fountain.radius);
+          v.g.fillStyle(0x60b0ff, 0.05).fillCircle(f.x, f.y, ROOMS.fountain.radius);
+          if (Math.random() < dt * 10 && this.heroCanSee(f.x, f.y)) {
+            const d = this.add.image(f.x + (Math.random() - 0.5) * 10, f.y - 34, "spark").setTint(0x9fd8ff).setDepth(13).setScale(0.45);
+            this.tweens.add({ targets: d, x: d.x + (Math.random() - 0.5) * 36, y: f.y - 8, alpha: 0.2, duration: 420, ease: "Quad.easeIn", onComplete: () => d.destroy() });
+          }
+        }
+      } else if (f.kind === "altar") {
+        const used = f.v >= 1;
+        v.img.setTexture(used ? "altar_used" : "altar");
+        v.glow.setVisible(!used).setAlpha(0.45 + 0.3 * Math.sin(t * 2.2));
+        if (!used) {
+          const R = ROOMS.altar.radius;
+          v.g.lineStyle(1.5, 0xc070ff, 0.35 + 0.2 * Math.sin(t * 3));
+          for (let i = 0; i < 8; i++) { v.g.beginPath(); v.g.arc(f.x, f.y + 8, R, t * 0.6 + i * Math.PI / 4, t * 0.6 + i * Math.PI / 4 + 0.45); v.g.strokePath(); }
+          if (Math.random() < dt * 5 && this.heroCanSee(f.x, f.y)) this.ember(f.x, f.y - 20, 0xc070ff, 30);
+        }
+      } else if (f.kind === "library" || f.kind === "forge") {
+        // Grimoire / enclume : utilisable une fois par héros (anneau de progression pour soi)
+        const lib = f.kind === "library", RD = ROOMS[f.kind as "library" | "forge"], R = RD.radius;
+        const meP = s.players.get(this.me);
+        const done = this.role === "hero" && meP && (lib ? (meP.usedRooms & 1) : ((meP.usedRooms & 2) || meP.wl >= 2));
+        const col = lib ? 0xb080ff : 0xff9040;
+        v.img.setAlpha(done ? 0.55 : 1);
+        v.glow.setAlpha(done ? 0.15 : 0.4 + 0.25 * Math.sin(t * (lib ? 2 : 5)));
+        if (!done) {
+          v.g.lineStyle(1.5, col, 0.35 + 0.15 * Math.sin(t * 3)).strokeCircle(f.x, f.y, R);
+          v.g.fillStyle(col, 0.05).fillCircle(f.x, f.y, R);
+          const near = this.role === "hero" && meP?.alive && Math.hypot(this.pred.x - f.x, this.pred.y - f.y) < R;
+          const k = near ? Math.min(1, (this.roomProg.get(id) ?? 0) + dt / RD.activate) : 0;
+          this.roomProg.set(id, k);
+          if (k > 0) {
+            v.g.lineStyle(4, 0xffffff, 0.85).beginPath();
+            v.g.arc(f.x, f.y - 6, 30, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); v.g.strokePath();
+          }
+          if (this.heroCanSee(f.x, f.y) && Math.random() < dt * (lib ? 5 : 9)) {
+            if (lib) this.ember(f.x, f.y - 24, 0xc090ff, 36);
+            else this.sparks(f.x + 4, f.y - 12, 0, -1, 0xffb040, 2, 120);
+          }
+        }
+      } else if (f.kind === "prison") {
+        const freed = f.v >= 2, R = ROOMS.prison.radius;
+        v.img.setAlpha(freed ? 0.5 : 1);
+        v.deco[0]?.setVisible(!freed);
+        v.glow.setVisible(!freed).setAlpha(0.3 + 0.1 * Math.sin(t * 2));
+        if (!freed) {
+          v.g.lineStyle(1.5, 0xc0d8f0, 0.3 + 0.15 * Math.sin(t * 2.5)).strokeCircle(f.x, f.y, R);
+          if (f.v > 0) {
+            v.g.lineStyle(5, 0x000000, 0.5).strokeCircle(f.x, f.y - 6, 34);
+            v.g.lineStyle(4, 0x80f0a0, 0.9).beginPath();
+            v.g.arc(f.x, f.y - 6, 34, -Math.PI / 2, -Math.PI / 2 + Math.min(1, f.v) * Math.PI * 2); v.g.strokePath();
+          }
+        }
+      } else {
+        v.glow.setAlpha(0.3 + 0.1 * Math.sin(t * 1.7));
+        if (Math.random() < dt * 3 && this.heroCanSee(f.x, f.y)) {
+          const sp = this.add.image(f.x + (Math.random() - 0.5) * 60, f.y + (Math.random() - 0.5) * 30, "spark").setTint(0xfff2b0).setDepth(13).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2);
+          this.tweens.add({ targets: sp, scale: 0.7, alpha: 0, duration: 500, onComplete: () => sp.destroy() });
+        }
+      }
+    });
+  }
+
+  /** Mur de flammes : crépite (avertissement) puis crache des flammes sur ses 3 cases. */
+  updateFlameView(img: Phaser.GameObjects.Image, t: any, dt: number) {
+    const visible = this.heroCanSee(t.x, t.y);
+    img.setVisible(visible);
+    if (!visible) return;
+    const arming = t.st === TST.ARMING, active = t.st === TST.ACTIVE;
+    img.setTint(arming ? (Math.floor(this.time.now / 90) % 2 ? 0xff9050 : 0xffd0a0) : active ? 0xffc080 : 0xffffff);
+    if (!arming && !active) return;
+    const n = Math.max(1, Math.round(dt * (active ? 110 : 18)));
+    for (let i = 0; i < n; i++) {
+      const along = (Math.random() * 2 - 1) * FLAMES.halfLen * 0.95;
+      const x = t.x + (t.dir === 0 ? along : (Math.random() - 0.5) * 10);
+      const y = t.y + (t.dir === 0 ? (Math.random() - 0.5) * 10 : along);
+      if (!this.grid!.isFloorAt(x, y)) continue;
+      const f = this.add.image(x, y, active ? "flame" : "spark").setDepth(26).setBlendMode(Phaser.BlendModes.ADD)
+        .setScale(active ? 0.8 + Math.random() * 0.8 : 0.5).setTint(active ? 0xffffff : 0xff8030);
+      this.tweens.add({
+        targets: f, y: y - (active ? 22 + Math.random() * 18 : 10), alpha: 0, scale: active ? 0.3 : 0.1,
+        duration: active ? 300 + Math.random() * 200 : 400, onComplete: () => f.destroy(),
+      });
+    }
+  }
+
+  updateHeart(dt: number) {
+    const h = this.state.heart;
+    if (!this.heartImg || !h) return;
+    const beat = 1.3 * (1 + Math.sin(this.time.now / 180) * 0.04);
+    this.heartImg.setScale(beat);
+    if (h.hp < this.heartLastHp) this.heartFlash = this.time.now + 70;
+    if (this.time.now < this.heartFlash) this.heartImg.setTintFill(0xffffff); else this.heartImg.clearTint();
+    this.heartLastHp = h.hp;
+    this.heartImg.setVisible(this.heroCanSee(h.x, h.y) || this.role !== "hero");
+    if (this.heartGlow) {
+      this.heartGlow.setVisible(this.heartImg.visible).setAlpha(0.55 + Math.sin(this.time.now / 180) * 0.25);
+      let shielded = false;
+      this.state.monsters?.forEach((m: any) => { if (isBoss(m.kind)) shielded = true; });
+      this.heartGlow.setTint(shielded ? 0x60b0ff : 0xff3050);
+    }
+    // Onde de choc qui se charge (télégraphe)
+    this.heartRing.clear();
+    let bossUp = false;
+    this.state.monsters?.forEach((m: any) => { if (isBoss(m.kind)) bossUp = true; });
+    if (bossUp) {
+      // bouclier du Gardien : bulle bleutée qui ondule
+      const t = this.time.now / 1000;
+      const r = GAME.heartRadius + 18 + Math.sin(t * 3) * 2;
+      this.heartRing.fillStyle(0x60b8ff, 0.12).fillCircle(h.x, h.y, r);
+      this.heartRing.lineStyle(2, 0x9fd8ff, 0.55 + Math.sin(t * 5) * 0.2).strokeCircle(h.x, h.y, r);
+      for (let i = 0; i < 6; i++) {
+        const a = t * 1.2 + i * Math.PI / 3;
+        this.heartRing.lineStyle(2, 0xd0f0ff, 0.5).beginPath();
+        this.heartRing.arc(h.x, h.y, r, a, a + 0.35); this.heartRing.strokePath();
+      }
+    }
+    if (this.state.phase === "run" && h.pulse < GAME.heartPulseEvery - 0.05) {
+      const prog = 1 - h.pulse / GAME.heartPulseEvery;
+      this.heartRing.lineStyle(2, 0xff3050, 0.2 + 0.5 * prog);
+      this.heartRing.strokeCircle(h.x, h.y, GAME.heartPulseRange);
+      this.heartRing.fillStyle(0xff2040, 0.05 + 0.18 * prog * prog);
+      this.heartRing.fillCircle(h.x, h.y, GAME.heartPulseRange * prog);
+    }
+    void dt;
+  }
+
+  // ── Brouillard de guerre (héros uniquement) ──────────────────
+  updateFog() {
+    if (!this.fog) return;
+    this.fogRim?.setVisible(this.role === "hero");
+    if (this.role !== "hero") { this.fog.setVisible(false); return; }
+    this.fog.setVisible(true);
+    this.fog.clear();
+    this.fog.fill(0x040306, 0.96);
+    this.lightImg.setScale(this.visionK / FOG_K);
+    this.state.players.forEach((p: any, id: string) => {
+      if (!isTeam(p)) return;
+      if (!p.alive && id !== this.me) return;
+      const v = this.heroes.get(id);
+      if (!v) return;
+      this.fog!.erase(this.lightImg, v.rx / FOG_K, v.ry / FOG_K);
+    });
+  }
+
+  // ── Surcouche du Maître du Donjon ────────────────────────────
+  drawOverlay() {
+    const g = this.overlay;
+    g.clear();
+    this.ghost?.setVisible(false);
+    this.hover = null;
+    if (this.role !== "dm") return;
+    const s = this.state;
+    const run = s.phase === "run";
+    // Zone de vision des héros = zone interdite pour les apparitions
+    s.players.forEach((p: any, id: string) => {
+      if (!isTeam(p) || !p.alive) return;
+      const v = this.heroes.get(id);
+      const x = v ? v.rx : p.x, y = v ? v.ry : p.y;
+      if (run) {
+        const R = spawnMinDistNow(s.dark, !!p.relics?.includes?.("lantern")) * DM_T.spawnDist(s.dmTalents);
+        g.fillStyle(0xff3030, 0.07).fillCircle(x, y, R);
+        g.lineStyle(1.5, 0xff5050, 0.5).strokeCircle(x, y, R);
+      }
+    });
+    if (this.entrance) {
+      const e = this.entrance;
+      g.fillStyle(0x3080ff, 0.1).fillRect((e.x - 1) * TILE, (e.y - 1) * TILE, (e.w + 2) * TILE, (e.h + 2) * TILE);
+      g.lineStyle(2, 0x60a0ff, 0.5).strokeRect((e.x - 1) * TILE, (e.y - 1) * TILE, (e.w + 2) * TILE, (e.h + 2) * TILE);
+    }
+    // Pièges : zone de déclenchement
+    s.traps.forEach((t: any) => {
+      if (t.kind === "flames") {
+        const hx = t.dir === 0 ? FLAMES.halfLen : FLAMES.halfWidth, hy = t.dir === 0 ? FLAMES.halfWidth : FLAMES.halfLen;
+        g.lineStyle(1, 0xff8040, 0.45).strokeRect(t.x - hx, t.y - hy, hx * 2, hy * 2);
+      } else g.lineStyle(1, 0xffd060, 0.35).strokeCircle(t.x, t.y, TRAPS[t.kind as TrapKind].radius + HERO.radius);
+    });
+
+    if (this.tool?.a === "order" && !bossOf(s)) this.setTool(null);
+    if (this.tool?.a === "move" && !s.traps.has(this.tool.id)) this.setTool(null);   // le piège tenu a disparu
+    if (!this.tool) { this.updateHover(g); return; }
+    const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    const why = this.placementError(wp.x, wp.y);
+    const col = why ? 0xff4040 : 0x50ff80;
+    const trapTool = this.tool.a === "trap" || this.tool.a === "move";
+    if (this.tool.a === "move") {
+      // fil entre l'ancien emplacement et la main
+      const o = s.traps.get(this.tool.id);
+      g.lineStyle(1.5, 0xc9a0ff, 0.45).lineBetween(o.x, o.y, wp.x, wp.y);
+      g.lineStyle(1.5, 0xc9a0ff, 0.7).strokeRect(o.x - 15, o.y - 15, 30, 30);
+    }
+    if (this.tool.a === "order") {
+      // Ordre au boss : portée autour de lui, trajectoire et point visé
+      const b = bossOf(s), k = Number(this.tool.k);
+      const R = BOSS_ORDER_RANGE * (b.kind === "lich" && k === 1 ? 1.2 : 1);
+      g.lineStyle(2, 0xff5070, 0.5).strokeCircle(b.x, b.y, R);
+      g.fillStyle(0xff3050, 0.05).fillCircle(b.x, b.y, R);
+      g.lineStyle(2, col, 0.8).lineBetween(b.x, b.y, wp.x, wp.y);
+      const rr = b.kind === "spider" ? (k === 0 ? SPIDER.leap.radius : SPIDER.web.radius) : b.kind === "lich" ? (k === 1 ? 22 : 30) : 34;
+      g.lineStyle(2, col, 0.9).strokeCircle(wp.x, wp.y, rr);
+      g.fillStyle(col, 0.18).fillCircle(wp.x, wp.y, rr);
+      return;
+    }
+    let x = wp.x, y = wp.y, r = 14;
+    if (this.tool.a === "mimic") {
+      // tous les coffres piégeables sont entourés ; celui visé s'ouvre sur ses dents
+      s.pickups.forEach((p: any, id: string) => {
+        if (p.kind !== "potion" && !this.mimicIds.has(id)) g.lineStyle(1.5, 0xc9a0ff, 0.5 + 0.2 * Math.sin(this.time.now / 200)).strokeCircle(p.x, p.y, 20);
+      });
+      const c = this.chestAt(x, y);
+      if (c) { g.lineStyle(2, col, 0.9).strokeCircle(c.x, c.y, 22); g.fillStyle(col, 0.18).fillCircle(c.x, c.y, 22); this.showGhost("mon_mimic", c.x, c.y - 4, !!why); }
+      return;
+    }
+    if (this.tool.a === "spell") {
+      if (this.tool.k === "rocks") { r = SPELLS.rocks.radius; g.lineStyle(2, col, 0.9).strokeCircle(x, y, r); }
+      else if (this.tool.k === "curse") {
+        const h = this.curseTarget(x, y);
+        if (h) { x = h.x; y = h.y; }
+        r = 22; g.lineStyle(2, why ? col : 0xc070ff, 0.9).strokeCircle(x, y, r + 4);
+      } else { r = 10; }
+    } else if (trapTool && this.tool.k === "flames") {
+      const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+      x = (tx + 0.5) * TILE; y = (ty + 0.5) * TILE;
+      const d = this.grid && this.grid.isFloor(tx, ty) ? flameDir(this.grid, tx, ty) : 0;
+      const hx = d === 0 ? FLAMES.halfLen : FLAMES.halfWidth, hy = d === 0 ? FLAMES.halfWidth : FLAMES.halfLen;
+      g.lineStyle(2, col, 0.9).strokeRect(x - hx, y - hy, hx * 2, hy * 2);
+      g.fillStyle(col, 0.2).fillRect(x - hx, y - hy, hx * 2, hy * 2);
+      this.showGhost("flames_grate", x, y, !!why, d === 1 ? 90 : 0);
+      return;
+    } else if (trapTool) {
+      x = (Math.floor(x / TILE) + 0.5) * TILE; y = (Math.floor(y / TILE) + 0.5) * TILE;
+      g.lineStyle(2, col, 0.9).strokeRect(x - 14, y - 14, 28, 28);
+      this.showGhost(this.tool.k === "pit" ? "pit_closed" : "spikes_idle", x, y, !!why);
+    } else {
+      r = MONSTERS[this.tool.k as MonsterKind].radius; g.lineStyle(2, col, 0.9).strokeCircle(x, y, r + 2);
+      this.showGhost(`mon_${this.tool.k}`, x, y, !!why);
+    }
+    g.fillStyle(col, 0.2).fillCircle(x, y, r);
+  }
+
+  /** Aperçu translucide de ce que la main s'apprête à poser. */
+  showGhost(key: string, x: number, y: number, bad: boolean, angle = 0) {
+    if (!this.ghost) this.ghost = this.add.image(x, y, key).setDepth(58);
+    const bob = Math.sin(this.time.now / 160) * 1.5;
+    this.ghost.setTexture(key).setPosition(x, y - 3 + bob).setAngle(angle).setVisible(true)
+      .setAlpha(bad ? 0.4 : 0.7).setTint(bad ? 0xff7070 : 0xffffff);
+  }
+
+  /** Main vide : ce qu'elle survole (monstre à gifler, piège à saisir), surligné. */
+  updateHover(g: Phaser.GameObjects.Graphics) {
+    const s = this.state;
+    if (this.dragging || this.possessed || (s.phase !== "prep" && s.phase !== "run")) return;
+    const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    const best: { h: GameScene["hover"]; d: number } = { h: null, d: Infinity };
+    if (s.phase === "run") s.monsters.forEach((m: any, id: string) => {
+      const v = this.monsters.get(id);
+      if (!v || isBoss(m.kind)) return;
+      const r = MONSTERS[m.kind as MonsterKind].radius + 10, d = Math.hypot(v.rx - wp.x, v.ry - wp.y);
+      if (d < r && d < best.d) { best.d = d; best.h = { t: "mon", id, x: v.rx, y: v.ry, r }; }
+    });
+    if (!best.h) s.traps.forEach((t: any, id: string) => {
+      const d = Math.max(Math.abs(t.x - wp.x), Math.abs(t.y - wp.y));
+      if (d < HAND.grabRadius && d < best.d) { best.d = d; best.h = { t: "trap", id, x: t.x, y: t.y, r: 16 }; }
+    });
+    const h = this.hover = best.h;
+    if (!h) return;
+    const pu = 0.5 + 0.5 * Math.sin(this.time.now / 140);
+    if (h.t === "trap") {
+      // coins de saisie autour du piège
+      const a = 15 + pu * 2.5, c = 7;
+      g.lineStyle(2, 0xe0b0ff, 0.95);
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        g.beginPath();
+        g.moveTo(h.x + sx * a, h.y + sy * (a - c)); g.lineTo(h.x + sx * a, h.y + sy * a); g.lineTo(h.x + sx * (a - c), h.y + sy * a);
+        g.strokePath();
+      }
+    } else {
+      const ready = (s.monsters.get(h.id)?.haste ?? 0) <= 0;
+      g.lineStyle(2, ready ? 0xffb060 : 0x8a8a8a, 0.5 + 0.4 * pu).strokeCircle(h.x, h.y, h.r + pu * 2);
+    }
+  }
+
+  /** Clic de la main vide : saisit le piège survolé ou gifle le monstre survolé. Vrai si le clic est consommé. */
+  handClick(p: Phaser.Input.Pointer): boolean {
+    const s = this.state, h = this.hover;
+    if (!h || !this.room) return false;
+    if (h.t === "trap") {
+      const t = s.traps.get(h.id);
+      if (!t) return false;
+      if (t.st === TST.ARMING || t.st === TST.ACTIVE) { this.onError("Ce piège est en train de se déclencher."); return true; }
+      this.setTool({ a: "move", k: t.kind, label: TRAPS[t.kind as TrapKind].name, key: "", id: h.id });
+      this.onHand("grab");
+      play("grab");
+      return true;
+    }
+    const m = s.monsters.get(h.id);
+    if (!m) return false;
+    if (m.haste > 0) { this.onError("Il court déjà aussi vite qu'il peut !"); return true; }
+    const wp = p.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    this.room.send("dm", { a: "slap", id: h.id, x: wp.x, y: wp.y });
+    this.onHand("slap");
+    return true;
+  }
+
+  /** Héros visé par la Malédiction (le plus proche du curseur). */
+  curseTarget(x: number, y: number): { x: number; y: number } | null {
+    let best: any = null, bd: number = SPELLS.curse.pick;
+    this.state.players.forEach((p: any, id: string) => {
+      if (p.role !== "hero" || !p.alive) return;
+      const v = this.heroes.get(id);
+      const hx = v ? v.rx : p.x, hy = v ? v.ry : p.y;
+      const d = Math.hypot(hx - x, hy - y);
+      if (d < bd) { bd = d; best = { x: hx, y: hy }; }
+    });
+    return best;
+  }
+
+  spellError(x: number, y: number): string | null {
+    const s = this.state, t = this.tool!;
+    if (s.phase !== "run") return "Les sorts ne servent qu'une fois les portes ouvertes.";
+    if (spellCd(s, t.k) > 0) return `${t.label} : encore ${Math.ceil(spellCd(s, t.k))} s.`;
+    if (t.k === "curse" && !this.curseTarget(x, y)) return "Vise un héros.";
+    if (t.k === "rocks") {
+      const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+      if (!this.grid!.isFloor(tx, ty)) return "Il faut viser le sol du donjon.";
+      if (this.entrance && tileInRect(tx, ty, this.entrance, 1)) return "Interdit dans la salle d'entrée.";
+    }
+    if (s.mana < toolCost(t, false, s.bossKind, s.dmTalents)) return "Pas assez de mana.";
+    return null;
+  }
+
+  orderError(x: number, y: number): string | null {
+    const s = this.state, t = this.tool!;
+    if (s.phase !== "run") return "Les ordres ne servent qu'une fois le boss réveillé.";
+    const b = bossOf(s);
+    if (!b) return "Le boss dort encore.";
+    const k = Number(t.k), O = BOSS_ORDERS[b.kind as "boss"][k];
+    const cd = orderCd(s, t.k);
+    if (cd > 0) return `${O.name} : encore ${Math.ceil(cd)} s.`;
+    if (b.st !== MST.MOVE) return "Le boss est déjà en pleine attaque.";
+    if (k !== 2) {
+      const d = Math.hypot(x - b.x, y - b.y);
+      if (d > BOSS_ORDER_RANGE * (b.kind === "lich" && k === 1 ? 1.2 : 1)) return "Trop loin du boss.";
+      if (b.kind === "lich" && k === 1 && (!this.grid!.isFloorAt(x, y) || this.grid!.circleHitsWall(x, y, MONSTERS.lich.radius))) return "Il faut viser un sol dégagé.";
+    }
+    if (s.mana < orderCost(s, b.kind, k)) return "Pas assez de mana.";
+    return null;
+  }
+
+  /** Validation côté client (le serveur revérifie tout). */
+  placementError(x: number, y: number): string | null {
+    const s = this.state, g = this.grid;
+    if (!g || !this.tool) return "—";
+    if (this.tool.a === "spell") return this.spellError(x, y);
+    if (this.tool.a === "order") return this.orderError(x, y);
+    if (this.tool.a === "mimic") {
+      const c = this.chestAt(x, y);
+      if (!c) return "Vise un coffre fermé.";
+      if (this.mimicIds.has(c.id)) return "Ce coffre a déjà des dents.";
+      if (this.mimicIds.size >= MIMIC.max) return `Pas plus de ${MIMIC.max} mimiques à la fois.`;
+      x = c.x; y = c.y;
+    }
+    const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+    if (!g.isFloor(tx, ty)) return "Il faut viser le sol du donjon.";
+    if ((this.tool.a === "trap" || this.tool.a === "move") && g.tileAt(tx, ty) !== FLOOR) return "Pas de piège dans l'eau ni dans la lave.";
+    if (this.entrance && tileInRect(tx, ty, this.entrance, 1)) return "Interdit dans la salle d'entrée.";
+    if (Math.hypot(x - s.heart.x, y - s.heart.y) < GAME.heartRadius + 24) return "Trop près du cœur.";
+    const prep = s.phase === "prep";
+    if (this.tool.a === "move") {
+      const o = s.traps.get(this.tool.id);
+      if (!o) return "Ce piège n'existe plus.";
+      if (o.st === TST.ARMING || o.st === TST.ACTIVE) return "Ce piège est en train de se déclencher.";
+      let taken = false;
+      const cx = (tx + 0.5) * TILE, cy = (ty + 0.5) * TILE;
+      s.traps.forEach((t: any) => { if (t !== o && t.x === cx && t.y === cy) taken = true; });
+      if (taken) return "Il y a déjà un piège ici.";
+    }
+    if (!prep) {
+      let close = false;
+      s.players.forEach((p: any) => {
+        const min = this.tool!.a === "trap" || this.tool!.a === "move" || this.tool!.a === "mimic" ? GAME.trapMinDist : spawnMinDistNow(s.dark, !!p.relics?.includes?.("lantern")) * DM_T.spawnDist(s.dmTalents);
+        if (isTeam(p) && p.alive && Math.hypot(p.x - x, p.y - y) < min) close = true;
+      });
+      if (close) return "Trop près des héros : ils te verraient !";
+    }
+    const cost = toolCost(this.tool, prep, s.bossKind, s.dmTalents);
+    if ((prep ? s.gold : s.mana) < cost) return prep ? "Pas assez d'or." : "Pas assez de mana.";
+    return null;
+  }
+
+  placeTool(p: Phaser.Input.Pointer) {
+    const s = this.state;
+    if (!this.tool || (s.phase !== "prep" && s.phase !== "run")) return;
+    const wp = p.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    const err = this.placementError(wp.x, wp.y);
+    if (err) { this.onError(err); return; }
+    const t = this.tool;
+    const chest = t.a === "mimic" ? this.chestAt(wp.x, wp.y) : null;
+    this.room!.send("dm", chest ? { a: "mimic", id: chest.id, x: chest.x, y: chest.y } : { a: t.a, k: t.k, x: wp.x, y: wp.y, id: t.id });
+    this.onHand("place");
+    if (t.a === "spell" || t.a === "order" || t.a === "move" || t.a === "mimic") this.setTool(null);   // un sort = un clic ; un piège déplacé est reposé
+  }
+
+  // ── Effets (messages "fx" du serveur) ────────────────────────
+  floatText(x: number, y: number, text: string, color: string, size = 14, dur = 700) {
+    if (!this.heroCanSee(x, y)) return;
+    const t = this.add.text(x, y, text, {
+      fontFamily: "Segoe UI, system-ui, sans-serif", fontSize: `${size}px`, fontStyle: "bold", color, stroke: "#000", strokeThickness: 4, resolution: 2,
+    }).setOrigin(0.5).setDepth(70).setScale(0.45);
+    t.x += (Math.random() - 0.5) * 10;
+    this.tweens.add({ targets: t, scale: 1, duration: 150, ease: "Back.easeOut" });
+    this.tweens.add({ targets: t, y: y - 28 - size * 0.4, alpha: 0, duration: dur, ease: "Cubic.easeOut", onComplete: () => t.destroy() });
+  }
+
+  /** Étincelles orientées dans la direction du coup. */
+  sparks(x: number, y: number, dx: number, dy: number, color: number, n: number, speed: number) {
+    if (!this.heroCanSee(x, y)) return;
+    const base = dx || dy ? Math.atan2(dy, dx) : Math.random() * Math.PI * 2;
+    const spread = dx || dy ? 0.9 : Math.PI;
+    for (let i = 0; i < n; i++) {
+      const a = base + (Math.random() * 2 - 1) * spread, sp = speed * (0.5 + Math.random() * 0.7);
+      const p = this.add.image(x, y, "spark").setTint(color).setDepth(30).setScale(0.5 + Math.random() * 0.5, 0.35);
+      p.setRotation(a).setBlendMode(Phaser.BlendModes.ADD);
+      this.tweens.add({
+        targets: p, x: x + Math.cos(a) * sp * 0.35, y: y + Math.sin(a) * sp * 0.35, alpha: 0, scaleX: 0.1,
+        duration: 180 + Math.random() * 160, ease: "Cubic.easeOut", onComplete: () => p.destroy(),
+      });
+    }
+  }
+
+  /** Débris qui volent puis retombent quand un monstre meurt, et trace au sol. */
+  debris(x: number, y: number, kind: string) {
+    if (!this.heroCanSee(x, y)) return;
+    const bones = kind === "grunt" || kind === "lich";
+    const n = kind === "brute" || kind === "spider" ? 10 : kind === "spiderling" ? 3 : 7;
+    const col = kind === "archer" ? 0x6d8a55 : kind === "brute" ? 0x5f7a32 : kind === "necro" ? 0x6a3a90 : kind.startsWith("spider") ? 0x45304f : 0xece4d0;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, d = 14 + Math.random() * (kind === "brute" ? 40 : 26);
+      const tx = x + Math.cos(a) * d, ty = y + Math.sin(a) * d * 0.7;
+      const img = this.add.image(x, y, bones ? "bone" : "chunk").setDepth(6).setRotation(Math.random() * 6);
+      if (!bones) img.setTint(col);
+      // petit arc : monte puis retombe
+      this.tweens.add({ targets: img, x: tx, duration: 380, ease: "Quad.easeOut" });
+      this.tweens.add({ targets: img, y: ty - 18, duration: 170, ease: "Quad.easeOut", yoyo: false,
+        onComplete: () => this.tweens.add({ targets: img, y: ty, duration: 210, ease: "Bounce.easeOut" }) });
+      this.tweens.add({ targets: img, angle: img.angle + (Math.random() * 2 - 1) * 360, duration: 380 });
+      this.tweens.add({ targets: img, alpha: 0, delay: 4000 + Math.random() * 1500, duration: 1200, onComplete: () => img.destroy() });
+    }
+    this.decal(x, y, kind === "grunt" || kind === "lich" ? 0x3a3630 : kind.startsWith("spider") ? 0x1e3a14 : 0x2a3a18, kind === "brute" || kind === "spider" ? 1.2 : kind === "spiderling" ? 0.45 : 0.8);
+  }
+
+  /** Gerbe de pierres projetées dans le cône du coup de masse du Gardien. */
+  debrisCone(x: number, y: number, dir: number, r: number) {
+    if (!this.heroCanSee(x, y)) return;
+    for (let i = 0; i < 12; i++) {
+      const a = dir + (Math.random() * 2 - 1) * BOSS.slamHalfArc, d = r * (0.4 + Math.random() * 0.7);
+      const p = this.add.image(x + Math.cos(dir) * 20, y + Math.sin(dir) * 20, "chunk").setTint(0x8a7a6a).setDepth(30).setRotation(Math.random() * 6);
+      this.tweens.add({ targets: p, x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, angle: 360, alpha: 0, duration: 380 + Math.random() * 200, ease: "Quad.easeOut", onComplete: () => p.destroy() });
+    }
+    this.decal(x + Math.cos(dir) * r * 0.5, y + Math.sin(dir) * r * 0.5, 0x2a2018, 1.4);
+  }
+
+  /** Tache au sol qui s'efface lentement. */
+  decal(x: number, y: number, color: number, scale = 1) {
+    const d = this.add.image(x, y + 4, "splat").setDepth(2).setTint(color).setAlpha(0.55)
+      .setScale(scale * (0.8 + Math.random() * 0.3), scale * 0.7).setRotation(Math.random() * 6);
+    this.tweens.add({ targets: d, alpha: 0, delay: 7000, duration: 3000, onComplete: () => d.destroy() });
+  }
+
+  /** Éboulement : zone d'avertissement qui se remplit avant la chute (visible même dans le noir). */
+  rockWarning(x: number, y: number, delay: number) {
+    const R = SPELLS.rocks.radius;
+    const g = this.add.graphics().setDepth(55).setPosition(x, y);
+    this.tweens.addCounter({
+      from: 0, to: 1, duration: delay * 1000,
+      onUpdate: (tw) => {
+        const k = tw.getValue() ?? 0;
+        g.clear();
+        g.fillStyle(0x000000, 0.25 + 0.2 * k).fillCircle(0, 0, R);
+        g.lineStyle(2, 0xffa040, 0.5 + 0.5 * k).strokeCircle(0, 0, R);
+        g.fillStyle(0xff8030, 0.15 + 0.25 * k).fillCircle(0, 0, R * k);
+      },
+      onComplete: () => g.destroy(),
+    });
+    if (this.role === "hero") {
+      const me = this.heroes.get(this.me);
+      if (me && Math.hypot(me.rx - x, me.ry - y) < R + 60) this.shake(delay * 1000, 0.0015);
+    }
+  }
+
+  /** Télégraphes du Gardien : cône (masse), couloir (charge), cercle (onde de choc). */
+  bossTelegraph(g: Phaser.GameObjects.Graphics, x: number, y: number, m: any, def: any, prog: number) {
+    const flick = 0.75 + 0.25 * Math.sin(this.time.now / 45);
+    if (m.kind === "lich") {
+      if (m.atk === BATK.BLINK) {
+        // la Liche se dissout ici et se reforme là-bas
+        g.lineStyle(2, 0x7ff0e0, 0.4 + 0.5 * prog).strokeCircle(m.ax, m.ay, 26 - 10 * prog);
+        g.fillStyle(0x7ff0e0, (0.1 + 0.3 * prog) * flick).fillCircle(m.ax, m.ay, 20 * prog);
+        g.lineStyle(2, 0x7ff0e0, 0.7).strokeCircle(x, y, 34 * (1 - prog) + 8);
+      } else {
+        // salve d'âmes : un trait par projectile, en éventail
+        const enr = m.hp < m.maxHp * 0.5, n = enr ? LICH.volley.nRage : LICH.volley.n, arc = enr ? 1.9 : 1.1;
+        const len = 230;
+        for (let i = 0; i < n; i++) {
+          const a = m.dir - arc / 2 + (arc * i) / (n - 1);
+          g.lineStyle(2, 0x7ff0e0, (0.2 + 0.55 * prog) * flick);
+          g.lineBetween(x + Math.cos(a) * 20, y + Math.sin(a) * 20, x + Math.cos(a) * len, y + Math.sin(a) * len);
+          g.fillStyle(0xd0fff8, 0.9).fillCircle(x + Math.cos(a) * (20 + (len - 20) * prog), y + Math.sin(a) * (20 + (len - 20) * prog), 2.5);
+        }
+        g.fillStyle(0x7ff0e0, 0.15 + 0.3 * prog).fillCircle(x, y - 6, 10 + 8 * prog);
+      }
+      return;
+    }
+    if (m.kind === "spider") {
+      if (m.atk === BATK.LEAP || m.atk === BATK.WEB) {
+        const leap = m.atk === BATK.LEAP;
+        const R = leap ? SPIDER.leap.radius : SPIDER.web.radius, col = leap ? 0xff3040 : 0xeef4ff;
+        g.fillStyle(col, (0.08 + 0.25 * prog) * flick).fillCircle(m.ax, m.ay, R);
+        g.lineStyle(2, col, 0.5 + 0.4 * prog).strokeCircle(m.ax, m.ay, R);
+        g.lineStyle(2, col, 0.8).strokeCircle(m.ax, m.ay, R * prog);
+        // trajectoire en pointillés
+        const d = Math.hypot(m.ax - x, m.ay - y), n = Math.floor(d / 14);
+        for (let i = 1; i < n; i++) if (i % 2) g.fillStyle(col, 0.5 * prog).fillCircle(x + (m.ax - x) * i / n, y + (m.ay - y) * i / n, 2);
+      } else {
+        const r = def.range + def.radius + HERO.radius, a = SPIDER.biteHalfArc;
+        g.fillStyle(0xff2020, (0.12 + 0.3 * prog) * flick);
+        g.slice(x, y, r, m.dir - a, m.dir + a, false).fillPath();
+        g.lineStyle(3, 0xff4040, 0.5 + 0.5 * prog);
+        g.beginPath(); g.arc(x, y, r * prog, m.dir - a, m.dir + a); g.strokePath();
+      }
+      return;
+    }
+    if (m.atk === BATK.CHARGE) {
+      const len = BOSS.charge.speed * BOSS.charge.time;
+      const w = def.radius + HERO.radius;
+      const c = Math.cos(m.dir), s = Math.sin(m.dir), nx = -s * w, ny = c * w;
+      const ex = x + c * len, ey = y + s * len;
+      g.fillStyle(0xff3020, (0.1 + 0.25 * prog) * flick);
+      g.fillPoints([{ x: x + nx, y: y + ny }, { x: ex + nx, y: ey + ny }, { x: ex - nx, y: ey - ny }, { x: x - nx, y: y - ny }], true);
+      g.lineStyle(2, 0xff6040, 0.5 + 0.4 * prog);
+      g.lineBetween(x + nx, y + ny, ex + nx, ey + ny); g.lineBetween(x - nx, y - ny, ex - nx, ey - ny);
+      // chevrons qui avancent
+      for (let i = 0; i < 4; i++) {
+        const d = ((this.time.now / 4 + i * len / 4) % len);
+        const px = x + c * d, py = y + s * d;
+        g.lineStyle(3, 0xffa060, 0.6 * prog);
+        g.lineBetween(px + nx * 0.6 - c * 10, py + ny * 0.6 - s * 10, px, py);
+        g.lineBetween(px - nx * 0.6 - c * 10, py - ny * 0.6 - s * 10, px, py);
+      }
+    } else if (m.atk === BATK.NOVA) {
+      const R = BOSS.nova.radius + HERO.radius;
+      g.fillStyle(0xff7a20, (0.08 + 0.22 * prog) * flick).fillCircle(x, y, R);
+      g.lineStyle(3, 0xffb040, 0.5 + 0.5 * prog).strokeCircle(x, y, R);
+      g.lineStyle(2, 0xffe0a0, 0.8).strokeCircle(x, y, R * prog);
+    } else {
+      const r = def.range + def.radius + HERO.radius, a = BOSS.slamHalfArc;
+      g.fillStyle(0xff2020, (0.12 + 0.3 * prog) * flick);
+      g.slice(x, y, r, m.dir - a, m.dir + a, false).fillPath();
+      g.lineStyle(3, 0xff4040, 0.5 + 0.5 * prog);
+      g.beginPath(); g.arc(x, y, r * prog, m.dir - a, m.dir + a); g.strokePath();
+    }
+  }
+
+  /** Réveil du boss : il jaillit du cœur. */
+  bossAwaken(x: number, y: number, k = "boss") {
+    const h = this.state.heart;
+    const col = k === "lich" ? 0x7ff0e0 : k === "spider" ? 0xb04060 : 0xff5030;
+    this.ring(h.x, h.y, 140, col, 600);
+    this.ring(x, y, 60, k === "boss" ? 0xffa040 : col, 700);
+    this.burst(x, y, col, 30, 260);
+    this.burst(h.x, h.y, 0x9fd8ff, 20, 200);
+    this.decal(x, y, k === "lich" ? 0x0a1a1a : 0x1a0a06, 2.2);
+    if (k === "spider") for (let i = 0; i < 3; i++) this.time.delayedCall(i * 120, () => this.burst(x + (Math.random() - 0.5) * 80, y + (Math.random() - 0.5) * 60, 0x2a1c30, 10, 160));
+    this.shake(600, 0.012);
+    if (k === "lich") this.flash(260, 20, 90, 90);
+    else this.flash(200, 120, 20, 10);
+    play(k === "lich" ? "lichCall" : k === "spider" ? "hiss" : "roar", { x, y }, 1.2);
+    if (k === "spider") play("skitter", { x, y }, 1);
+  }
+
+  rockFall(x: number, y: number) {
+    const R = SPELLS.rocks.radius;
+    for (let i = 0; i < 7; i++) {
+      const a = Math.random() * Math.PI * 2, d = Math.random() * R * 0.8;
+      const tx = x + Math.cos(a) * d, ty = y + Math.sin(a) * d;
+      const rock = this.add.image(tx, ty - 160, "rock").setDepth(56).setScale(0.8 + Math.random() * 0.7).setRotation(Math.random() * 6);
+      this.tweens.add({
+        targets: rock, y: ty, duration: 140 + i * 25, ease: "Quad.easeIn",
+        onComplete: () => {
+          this.burst(tx, ty, 0x8d8690, 5, 120);
+          rock.setDepth(6);
+          this.tweens.add({ targets: rock, alpha: 0, delay: 2500, duration: 800, onComplete: () => rock.destroy() });
+        },
+      });
+    }
+    this.ring(x, y, R, 0xb0a090, 300);
+    this.decal(x, y, 0x2a2520, 1.8);
+    const wv = this.cameras.main.worldView;
+    if (Math.hypot(wv.centerX - x, wv.centerY - y) < 500) this.shake(220, 0.008);
+  }
+
+  burst(x: number, y: number, color: number, n = 10, speed = 120) {
+    if (!this.heroCanSee(x, y)) return;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, sp = speed * (0.4 + Math.random() * 0.8);
+      const p = this.add.image(x, y, "spark").setTint(color).setDepth(30).setScale(0.6 + Math.random() * 0.7);
+      this.tweens.add({
+        targets: p, x: x + Math.cos(a) * sp * 0.4, y: y + Math.sin(a) * sp * 0.4, alpha: 0, scale: 0.1,
+        duration: 300 + Math.random() * 250, onComplete: () => p.destroy(),
+      });
+    }
+  }
+
+  /** Anneau qui se referme sur un point (incarnation). */
+  implode(x: number, y: number, r: number, color: number, dur = 400) {
+    if (!this.heroCanSee(x, y) && this.role === "hero") return;
+    const g = this.add.graphics().setDepth(29).setPosition(x, y).setAlpha(0);
+    g.lineStyle(3, color, 0.9).strokeCircle(0, 0, r);
+    this.tweens.add({ targets: g, scale: 0.1, alpha: 1, duration: dur, ease: "Cubic.easeIn", onComplete: () => g.destroy() });
+  }
+
+  ring(x: number, y: number, r: number, color: number, dur = 350) {
+    if (!this.heroCanSee(x, y) && this.role === "hero") return;
+    const g = this.add.graphics().setDepth(29).setPosition(x, y);
+    g.lineStyle(4, color, 0.9).strokeCircle(0, 0, r);
+    g.setScale(0.2);
+    this.tweens.add({ targets: g, scale: 1, alpha: 0, duration: dur, onComplete: () => g.destroy() });
+  }
+
+  /** Effets visuels des compétences spéciales. */
+  skillFx(m: any) {
+    const v = this.heroes.get(m.id);
+    const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
+    const perks = this.state.players.get(m.id)?.perks;
+    const vol = m.id === this.me ? 1 : 0.8;
+    play({ warrior: "whirl", ranger: "volley", mage: "nova", priest: "holy" }[m.k as string] ?? "swing", { x, y }, vol);
+    switch (m.k) {
+      case "warrior": {
+        const R = whirlRadius(perks);
+        this.ring(x, y, R, 0xffc060, 320);
+        if (v) { v.swingT = 0.14; v.swingAim = m.r; v.finisher = true; }
+        const g = this.add.graphics().setDepth(21).setPosition(x, y);
+        g.fillStyle(0xffb040, 0.35).fillCircle(0, 0, R);
+        this.tweens.add({ targets: g, alpha: 0, angle: 180, duration: 260, onComplete: () => g.destroy() });
+        if (m.id === this.me) this.shake(120, 0.005);
+        break;
+      }
+      case "ranger":
+        this.burst(x + Math.cos(m.r) * 16, y + Math.sin(m.r) * 16, 0x9fdcff, 8, 100);
+        break;
+      case "mage": {
+        const R = novaRadius(perks);
+        this.ring(x, y, R, 0x8fd0ff, 420);
+        const g = this.add.graphics().setDepth(21).setPosition(x, y);
+        g.fillStyle(0xbfe6ff, 0.3).fillCircle(0, 0, R);
+        this.tweens.add({ targets: g, alpha: 0, duration: 450, onComplete: () => g.destroy() });
+        this.burst(x, y, 0xdff4ff, 18, 260);
+        break;
+      }
+      case "priest": {
+        const R = holyRadius(perks);
+        this.ring(x, y, R, 0xffe08a, 500);
+        const g = this.add.graphics().setDepth(21).setPosition(x, y);
+        g.fillStyle(0xfff2b0, 0.28).fillCircle(0, 0, R);
+        this.tweens.add({ targets: g, alpha: 0, duration: 500, onComplete: () => g.destroy() });
+        break;
+      }
+    }
+  }
+
+  fx(m: any) {
+    if (!this.grid) return;
+    const isHero = this.role === "hero";
+    switch (m.t) {
+      case "swing":
+        if (m.id !== this.me) {
+          this.playSwing(m.id, m.r, !!m.f);
+          const v = this.heroes.get(m.id);
+          const atk = v ? classOf(v.cls).attack : "melee";
+          if (v) play(atk === "arrow" ? "arrow" : atk === "fire" ? "fire" : m.f ? "heavySwing" : "swing", { x: v.rx, y: v.ry }, 0.7);
+        }
+        break;
+      case "hit": {
+        const mine = m.o === this.me;
+        const crit = !!m.c;
+        this.floatText(m.x, m.y, String(m.v), crit ? "#ffb040" : mine ? "#ffffff" : "#d8d8d8", crit ? 22 : mine ? 15 : 13, crit ? 850 : 700);
+        if (m.h) {
+          this.burst(m.x, m.y + 8, 0xff4060, crit ? 12 : 6, crit ? 200 : 120);
+          play("heartHit", m, mine ? 1 : 0.6);
+        } else {
+          // étincelles projetées dans le sens du coup
+          this.sparks(m.x, m.y + 6, m.dx ?? 0, m.dy ?? 0, crit ? 0xffc060 : 0xfff2c0, crit ? 12 : 6, crit ? 260 : 170);
+          play(crit ? "crit" : "hit", m, mine ? 1 : 0.55);
+        }
+        if (mine) {
+          this.hitStopUntil = this.time.now + (crit ? 75 : 40);
+          this.shake(crit ? 90 : 45, crit ? 0.0045 : 0.0016);
+        }
+        break;
+      }
+      case "hurt": {
+        // plus le coup est gros (en part des PV max), plus l'impact se voit
+        const hp = this.state.players.get(m.id), hv = this.heroes.get(m.id);
+        const frac = hp ? Math.min(1, m.v / hp.maxHp) : 0.1;
+        this.floatText(m.x, m.y, `-${m.v}`, "#ff5050", 15 + Math.round(frac * 16));
+        this.burst(m.x, m.y + 12, 0xff3838, 4 + Math.round(frac * 16), 110);
+        if (hv) hv.hurtT = 1;
+        if (m.id === this.me) {
+          this.hitFx = Math.max(this.hitFx, 0.35 + frac * 2);
+          this.shake(110 + frac * 280, 0.005 + frac * 0.035);
+          this.punch(1.012 + frac * 0.09);
+          play("hurtMe");
+          this.onHurtMe();
+        } else play("hurt", m, 0.6);
+        break;
+      }
+      case "die": {
+        if (isBoss(m.k)) {
+          const c1 = m.k === "lich" ? 0x7ff0e0 : m.k === "spider" ? 0xc03050 : 0xff8040;
+          const c2 = m.k === "lich" ? 0xe0fffa : m.k === "spider" ? 0x45304f : 0xfff0c0;
+          for (let i = 0; i < 5; i++) this.time.delayedCall(i * 160, () => {
+            this.burst(m.x + (Math.random() - 0.5) * 60, m.y + (Math.random() - 0.5) * 60, i % 2 ? c1 : c2, 18, 240);
+            this.ring(m.x, m.y, 50 + i * 30, c1, 400);
+          });
+          if (m.k === "boss") { this.debris(m.x, m.y, "brute"); this.debris(m.x, m.y, "grunt"); }
+          else { this.debris(m.x, m.y, m.k); this.debris(m.x, m.y, m.k); }
+          if (m.k === "lich") play("wail", m, 1.2);
+          this.decal(m.x, m.y, 0x200806, 2.5);
+          this.shake(700, 0.014);
+          this.flash(300, 255, 220, 160);
+          play("bossDie");
+          break;
+        }
+        const col = m.k === "grunt" ? 0xe4dcc8 : m.k === "archer" ? 0x8fb070 : m.k === "necro" ? 0xb060ff : m.k === "spiderling" ? 0x6a4a78 : 0x6f8a3c;
+        this.burst(m.x, m.y, col, m.k === "spiderling" ? 8 : 16, 180);
+        this.debris(m.x, m.y, m.k);
+        play(m.k === "brute" ? "dieBig" : m.k === "necro" ? "wail" : m.k === "spiderling" ? "splat" : "dieBone", m);
+        if (m.k === "brute" && isHero) this.shake(160, 0.006);
+        break;
+      }
+      case "down":
+        this.burst(m.x, m.y, 0xaa2020, 14, 140);
+        this.decal(m.x, m.y, 0x6a1010, 1.1);
+        if (m.id === this.me) { this.shake(320, 0.014); this.flash(260, 120, 0, 0); }
+        play(m.id === this.me ? "down" : "hurt", m);
+        break;
+      case "lvl": {
+        const v = this.heroes.get(m.id);
+        if (v) { this.floatText(v.rx, v.ry - 34, `NIVEAU ${m.l} !`, "#ffd060", 18, 1200); this.ring(v.rx, v.ry, 40, 0xffd060, 500); }
+        if (m.id === this.me) play("lvl");
+        break;
+      }
+      case "item": {
+        const rar = ITEMS[m.k as keyof typeof ITEMS]?.rarity ?? "common";
+        const col = rar === "epic" ? "#ffb040" : rar === "rare" ? "#80b8ff" : "#ffd060";
+        this.floatText(m.x, m.y - 10, m.n ? `${m.n} (${m.d})` : "+50 PV", m.n ? col : "#ff7090", rar === "common" ? 14 : 16, rar === "common" ? 1400 : 2200);
+        this.burst(m.x, m.y, rar === "epic" ? 0xffb040 : rar === "rare" ? 0x80b8ff : 0xffd060, rar === "common" ? 10 : 22, 140);
+        // l'icône de l'objet jaillit du coffre
+        if (m.n && this.textures.exists(`it_${m.k}`) && this.heroCanSee(m.x, m.y)) {
+          const ic = this.add.image(m.x, m.y - 6, `it_${m.k}`).setDepth(65).setScale(0.1);
+          this.tweens.add({ targets: ic, y: m.y - 46, scale: 0.42, duration: 380, ease: "Back.easeOut" });
+          this.tweens.add({ targets: ic, alpha: 0, delay: 1300, duration: 400, onComplete: () => ic.destroy() });
+          if (rar !== "common") this.ring(m.x, m.y, 40, rar === "epic" ? 0xffb040 : 0x80b8ff, 500);
+        }
+        play(m.k === "potion" ? "potion" : rar === "common" ? "coin" : "rare", m);
+        break;
+      }
+      case "pulse":
+        this.ring(m.x, m.y, GAME.heartPulseRange, 0xff3050, 380);
+        if (isHero) this.shake(150, 0.006);
+        play("pulse", m);
+        break;
+      case "slam": {
+        const def = MONSTERS[m.k as MonsterKind];
+        const x = m.x + Math.cos(m.r) * def.range * 0.7, y = m.y + Math.sin(m.r) * def.range * 0.7;
+        if (m.k === "boss") {
+          const r = def.range + def.radius;
+          this.ring(m.x + Math.cos(m.r) * r * 0.55, m.y + Math.sin(m.r) * r * 0.55, r * 0.7, 0xff7030, 300);
+          this.debrisCone(m.x, m.y, m.r, r);
+          this.shake(220, 0.012);
+          play("bossSlam", m);
+          break;
+        }
+        if (m.k === "spider") {
+          // morsure : crochets qui claquent
+          const r = def.range + def.radius;
+          this.ring(m.x + Math.cos(m.r) * r * 0.6, m.y + Math.sin(m.r) * r * 0.6, r * 0.5, 0xff4060, 220);
+          this.sparks(m.x + Math.cos(m.r) * r * 0.7, m.y + Math.sin(m.r) * r * 0.7, Math.cos(m.r), Math.sin(m.r), 0xffffff, 8, 200);
+          play("crit", m, 0.6); play("hiss", m, 0.4);
+          break;
+        }
+        if (m.k !== "archer") {
+          this.ring(x, y, def.range * 0.6, 0xff9050, 220);
+          this.burst(x, y + 6, 0x8a7a6a, m.k === "brute" ? 8 : 4, 70);   // poussière soulevée par le coup
+          // le sol tremble quand un coup s'abat tout près de son héros
+          const meV = this.heroes.get(this.me);
+          const d = meV ? Math.hypot(meV.rx - x, meV.ry - y) : Infinity;
+          if (isHero && d < 170) this.shake(m.k === "brute" ? 140 : 70, (m.k === "brute" ? 0.007 : 0.003) * (1 - d / 240));
+        }
+        play(m.k === "brute" ? "slam" : m.k === "archer" ? "arrow" : "swing", m, 0.6);
+        break;
+      }
+      case "spikes":
+        this.burst(m.x, m.y, 0xdddddd, 6, 80);
+        play("spikes", m);
+        break;
+      case "hand": this.handShadow(m); break;
+      case "twitch": {
+        // l'indice : un coffre piégé tressaille de temps en temps
+        const img = this.pickups.get(m.id);
+        if (img?.visible) {
+          this.tweens.add({ targets: img, angle: { from: -7, to: 7 }, y: m.y - 2, duration: 70, yoyo: true, repeat: 2, onComplete: () => img.setAngle(0).setY(m.y) });
+          if (isHero) play("click", m, 0.35);
+        }
+        break;
+      }
+      case "mimic": {
+        this.ring(m.x, m.y, 30, 0xc040ff, 360);
+        this.debris(m.x, m.y, "mimic");
+        this.sparks(m.x, m.y - 6, 0, 0, 0xffffff, 10, 200);
+        this.floatText(m.x, m.y - 26, "MIMIQUE !", "#e0a0ff", 17, 900);
+        play("slap", m, 0.9); play("spawn", m, 0.6);
+        if (m.id === this.me) this.shake(260, m.b ? 0.02 : 0.008);
+        break;
+      }
+      case "burn":
+        for (let i = 0; i < 4; i++) this.ember(m.x, m.y + 8, i % 2 ? 0xffc060 : 0xff6a20, 18);
+        break;
+      case "spawn":
+        if (m.k === "mimic") break;
+        this.ring(m.x, m.y, 26, 0x9a5cff, 400);
+        this.burst(m.x, m.y, 0x9a5cff, 10, 90);
+        if (this.heroCanSee(m.x, m.y)) {
+          // colonne de lumière violette d'où sort le monstre
+          const col = this.add.image(m.x, m.y + 10, "spark").setTint(0xb080ff).setOrigin(0.5, 1).setDepth(28).setBlendMode(Phaser.BlendModes.ADD).setScale(3, 0.2).setAlpha(0.8);
+          this.tweens.add({ targets: col, scaleY: 9, scaleX: 0.6, alpha: 0, duration: 380, ease: "Quad.easeOut", onComplete: () => col.destroy() });
+        }
+        play("spawn", m, isHero ? 0.5 : 0.8);
+        break;
+      case "trap":
+        if (!isHero) { this.ring(m.x, m.y, 18, 0xffd060, 300); this.burst(m.x, m.y + 6, 0x8a7a6a, 6, 60); play("trapSet", m); }
+        break;
+      case "trapMove":
+        // la main du Maître a déplacé un piège : poussière à l'ancien endroit, sceau au nouveau
+        if (!isHero) {
+          this.burst(m.ox, m.oy, 0x8a7a6a, 8, 70);
+          this.ring(m.x, m.y, 20, 0xe0b0ff, 320);
+          this.burst(m.x, m.y + 6, 0xc9a0ff, 6, 60);
+          play("drop", m);
+        }
+        break;
+      case "slap": {
+        // gifle du Maître : le monstre s'aplatit, puis file en trombe
+        let hit: MonView | undefined, bd = 40;
+        for (const v of this.monsters.values()) { const d = Math.hypot(v.rx - m.x, v.ry - m.y); if (d < bd) { bd = d; hit = v; } }
+        if (hit) { hit.squash = 1.4; hit.flashUntil = this.time.now + 90; }
+        this.sparks(m.x, m.y - 6, 0, 0, 0xffe0a0, 10, 220);
+        this.ring(m.x, m.y, 22, 0xffb060, 240);
+        this.floatText(m.x, m.y - 22, "CLAC !", "#ffcf80", 15, 600);
+        play("slap", m, isHero ? 0.6 : 1);
+        if (this.role === "dm") this.shake(70, 0.003);
+        break;
+      }
+      case "skill": this.skillFx(m); break;
+      case "heal":
+        this.floatText(m.x, m.y, `+${m.v}`, m.src === "fountain" ? "#8fd8ff" : "#7dff8a", 15, 900);
+        if (m.src === "fountain") { this.burst(m.x, m.y + 16, 0x9fd8ff, 6, 80); if (m.id === this.me) play("fountain"); }
+        else if (m.id === this.me) play("heal");
+        break;
+      case "boom":
+        this.ring(m.x, m.y, m.r ?? 42, 0xff8020, 260);
+        this.burst(m.x, m.y, 0xffa040, 12, 160);
+        this.decal(m.x, m.y, 0x201008, 0.9);
+        play("boom", m, 0.7);
+        break;
+      case "respawn":
+        this.ring(m.x, m.y, 30, 0x60c0ff, 500);
+        play("respawn", m);
+        break;
+      case "revive":
+        this.ring(m.x, m.y, 44, 0xfff2b0, 600);
+        this.burst(m.x, m.y, 0xfff2b0, 16, 160);
+        this.floatText(m.x, m.y - 20, "Relevé !", "#fff2b0", 16, 1200);
+        play("revive", m);
+        break;
+      case "perk": {
+        const v = this.heroes.get(m.id);
+        if (v) this.floatText(v.rx, v.ry - 34, m.n, "#c9a0ff", 15, 1300);
+        if (m.id === this.me) play("perk");
+        break;
+      }
+      // ── Sorts du Maître ──
+      case "dark":
+        play("dark");
+        if (isHero) this.flash(300, 0, 0, 0);
+        break;
+      case "curse": {
+        const v = this.heroes.get(m.id);
+        const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
+        this.ring(x, y, 34, 0xb060ff, 600);
+        this.burst(x, y, 0xb060ff, 14, 120);
+        this.floatText(x, y - 30, "Maudit !", "#d090ff", 17, 1300);
+        play("curse", { x, y });
+        break;
+      }
+      case "cleanse": {
+        this.ring(m.x, m.y, 30, 0xffffff, 500);
+        this.floatText(m.x, m.y - 30, "Purifié", "#ffffff", 14, 1000);
+        play("cleanse", m);
+        break;
+      }
+      case "cast": play("cast", m, 0.8); break;
+      case "raise": {
+        // trait d'énergie du nécromancien vers le squelette qui se relève
+        if (this.heroCanSee(m.x, m.y) || this.heroCanSee(m.fx, m.fy)) {
+          const g = this.add.graphics().setDepth(27);
+          g.lineStyle(3, 0xb060ff, 0.8).lineBetween(m.fx, m.fy, m.x, m.y);
+          this.tweens.add({ targets: g, alpha: 0, duration: 400, onComplete: () => g.destroy() });
+        }
+        this.ring(m.x, m.y, 28, 0xb060ff, 450);
+        this.burst(m.x, m.y, 0xece4d0, 10, 120);
+        play("raise", m);
+        break;
+      }
+      // ── Gardien du cœur ──
+      case "boss": this.bossAwaken(m.x, m.y, m.k); break;
+      case "bossRage": {
+        const col = m.k === "lich" ? 0x7ff0e0 : m.k === "spider" ? 0xff3040 : 0xff3010;
+        this.ring(m.x, m.y, 70, col, 500);
+        this.burst(m.x, m.y, col, 24, 220);
+        this.shake(300, 0.008);
+        play(m.k === "lich" ? "lichCall" : m.k === "spider" ? "hiss" : "roar", m, 0.9);
+        break;
+      }
+      // ── Liche ──
+      case "blink":
+        this.burst(m.x, m.y, 0x7ff0e0, 16, 180); this.ring(m.x, m.y, 40, 0x7ff0e0, 300);
+        this.burst(m.tx, m.ty, 0xd0fff8, 16, 180); this.ring(m.tx, m.ty, 40, 0x7ff0e0, 400);
+        play("blink", { x: m.tx, y: m.ty });
+        break;
+      case "volley":
+        this.burst(m.x + Math.cos(m.r) * 16, m.y + Math.sin(m.r) * 16, 0x7ff0e0, 12, 160);
+        play("soulVolley", m);
+        break;
+      // ── Reine araignée ──
+      case "leap":
+        this.burst(m.x, m.y + 10, 0x8a7a6a, 10, 120);
+        play("leap", m);
+        break;
+      case "land": {
+        this.ring(m.x, m.y, m.r, 0xff4050, 320);
+        this.burst(m.x, m.y + 6, 0x8a7a6a, 18, 220);
+        this.decal(m.x, m.y, 0x201810, 1.6);
+        const me = this.heroes.get(this.me);
+        if (isHero && me && Math.hypot(me.rx - m.x, me.ry - m.y) < 320) this.shake(220, 0.01);
+        play("land", m);
+        break;
+      }
+      case "spit": play("spit", m); break;
+      case "web":
+        this.burst(m.x, m.y, 0xeef4ff, 14, 160);
+        play("splat", m);
+        break;
+      case "brood":
+        if (this.heroCanSee(m.x, m.y) || this.heroCanSee(m.fx, m.fy)) {
+          const g = this.add.graphics().setDepth(27);
+          g.lineStyle(2, 0xeef4ff, 0.6).lineBetween(m.fx, m.fy, m.x, m.y);
+          this.tweens.add({ targets: g, alpha: 0, duration: 500, onComplete: () => g.destroy() });
+        }
+        this.burst(m.x, m.y, 0x6a4a78, 10, 120);
+        play("skitter", m);
+        break;
+      // ── Salles spéciales ──
+      case "pact": {
+        const v = this.heroes.get(m.id);
+        const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
+        this.ring(m.x, m.y, 60, 0xb060ff, 700);
+        this.ring(x, y, 34, 0xff4060, 600);
+        this.burst(m.x, m.y - 10, 0xc070ff, 24, 200);
+        this.floatText(x, y - 34, `Pacte : +${Math.round((ROOMS.altar.dmgMult - 1) * 100)} % dégâts, maudit`, "#e0a0ff", 15, 1800);
+        if (m.id === this.me) this.flash(300, 90, 20, 120);
+        play("pact", m);
+        break;
+      }
+      // ── Objets rares, grimoire, forge, prison ──
+      case "zap": {
+        const p: number[] = m.p ?? [];
+        const g = this.add.graphics().setDepth(31).setBlendMode(Phaser.BlendModes.ADD);
+        for (const [w, col, a] of [[5, 0x6080ff, 0.5], [2, 0xf0f4ff, 1]] as const) {
+          g.lineStyle(w, col, a).beginPath();
+          for (let i = 0; i + 3 < p.length; i += 2) {
+            const x0 = p[i], y0 = p[i + 1], x1 = p[i + 2], y1 = p[i + 3];
+            g.moveTo(x0, y0);
+            for (let k = 1; k < 4; k++) g.lineTo(x0 + (x1 - x0) * k / 4 + (Math.random() - 0.5) * 14, y0 + (y1 - y0) * k / 4 + (Math.random() - 0.5) * 14);
+            g.lineTo(x1, y1);
+          }
+          g.strokePath();
+        }
+        this.tweens.add({ targets: g, alpha: 0, duration: 260, onComplete: () => g.destroy() });
+        for (let i = 2; i + 1 < p.length; i += 2) this.burst(p[i], p[i + 1], 0xc0d0ff, 5, 90);
+        play("zap", { x: p[0], y: p[1] });
+        break;
+      }
+      case "freeze": this.burst(m.x, m.y, 0xbfe8ff, 10, 90); play("freeze", m, 0.7); break;
+      case "block": {
+        const v = this.heroes.get(m.id);
+        const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
+        this.ring(x, y, 26, 0xffe08a, 300);
+        this.burst(x, y - 6, 0xfff0b0, 10, 140);
+        this.floatText(x, y - 30, "Bloqué !", "#ffe08a", 14);
+        play("block", { x, y });
+        break;
+      }
+      case "phoenix": {
+        const v = this.heroes.get(m.id);
+        const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
+        this.ring(x, y, 70, 0xff9030, 600);
+        this.burst(x, y, 0xffb040, 30, 260);
+        for (let i = 0; i < 14; i++) this.time.delayedCall(i * 40, () => this.ember(x, y, i % 2 ? 0xffd060 : 0xff6020, 40));
+        this.floatText(x, y - 36, "Renaissance !", "#ffb040", 18, 1400);
+        if (m.id === this.me) this.flash(350, 255, 160, 60);
+        play("phoenix", { x, y });
+        break;
+      }
+      case "soul":
+        this.burst(m.x, m.y, 0x9a60ff, 12, 120);
+        if (this.role === "dm") { this.floatText(m.x, m.y - 30, `+${m.v} mana`, "#c0a0ff", 16, 1200); play("soul", m); }
+        break;
+      case "meteorWarn": {
+        const g = this.add.graphics().setDepth(55).setPosition(m.x, m.y);
+        this.tweens.addCounter({
+          from: 0, to: 1, duration: m.d * 1000,
+          onUpdate: (tw) => {
+            const k = tw.getValue() ?? 0;
+            g.clear();
+            g.lineStyle(2, 0xffa040, 0.5 + 0.5 * k).strokeCircle(0, 0, m.r);
+            g.fillStyle(0xff7020, 0.1 + 0.25 * k).fillCircle(0, 0, m.r * k);
+          },
+          onComplete: () => g.destroy(),
+        });
+        // le rocher enflammé tombe en diagonale
+        const rock = this.add.image(m.x - 120, m.y - 220, "flame").setDepth(56).setScale(2.2).setBlendMode(Phaser.BlendModes.ADD);
+        this.tweens.add({ targets: rock, x: m.x, y: m.y, duration: m.d * 1000, ease: "Quad.easeIn", onComplete: () => rock.destroy() });
+        play("meteor", m);
+        break;
+      }
+      case "meteor":
+        this.ring(m.x, m.y, m.r, 0xff8020, 380);
+        this.burst(m.x, m.y, 0xff9030, 28, 280);
+        this.decal(m.x, m.y, 0x201008, 2.2);
+        if (this.heroCanSee(m.x, m.y)) this.shake(220, 0.01);
+        play("boom", m, 1); play("land", m, 0.6);
+        break;
+      case "ward":
+        this.ring(m.x, m.y, m.r, 0xffe08a, 500);
+        this.ring(m.x, m.y, m.r * 0.5, 0xffffff, 400);
+        this.burst(m.x, m.y, 0xfff0b0, 18, 200);
+        play("ward", m);
+        break;
+      case "tome": {
+        const v = this.heroes.get(m.id);
+        if (v) this.burst(v.rx, v.ry - 10, m.k === "meteor" ? 0xff9040 : m.k === "chain" ? 0x90b0ff : 0xffe08a, 8, 90);
+        play("tome", m, 0.8);
+        break;
+      }
+      case "fizzle":
+        if (m.id === this.me) { this.floatText(m.x, m.y - 30, "Aucune cible", "#c0c0d0", 13); play("error"); }
+        break;
+      case "read": {
+        const v = this.heroes.get(m.id);
+        const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
+        this.ring(m.x, m.y, 40, 0xb080ff, 500);
+        for (let i = 0; i < 10; i++) this.time.delayedCall(i * 50, () => this.ember(m.x, m.y - 20, 0xc090ff, 40));
+        this.floatText(x, y - 34, `Grimoire : ${m.n} [F]`, "#d0b0ff", 15, 1800);
+        play("read", m);
+        break;
+      }
+      case "forge": {
+        const v = this.heroes.get(m.id);
+        const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
+        this.sparks(m.x, m.y - 12, 0, -1, 0xffb040, 20, 260);
+        this.ring(m.x, m.y, 36, 0xff9040, 400);
+        this.floatText(x, y - 34, `Arme forgée +${m.l} !`, "#ffb060", 16, 1600);
+        if (this.heroCanSee(m.x, m.y)) this.shake(120, 0.004);
+        play("anvil", m);
+        break;
+      }
+      case "free":
+        this.ring(m.x, m.y, 60, 0x80f0a0, 600);
+        this.burst(m.x, m.y, 0xa0f0b0, 20, 200);
+        this.floatText(m.x, m.y - 40, "Un chevalier rejoint les héros !", "#a8f0b8", 15, 2000);
+        play("chains", m);
+        break;
+      case "dmlvl": play("dmlvl", undefined, this.role === "dm" ? 1 : 0.5); break;
+      case "talent": if (this.role === "dm") play("talent"); break;
+      case "possess":
+        if (m.on) {
+          // des anneaux se referment sur le boss, puis l'onde repart
+          for (let i = 0; i < 3; i++) this.time.delayedCall(i * 130, () => this.implode(m.x, m.y, 150 - i * 30, 0xff5ad0, 420));
+          this.time.delayedCall(480, () => { this.ring(m.x, m.y, 90, 0xff5ad0, 500); this.burst(m.x, m.y, 0xd070ff, 26, 240); });
+          for (let i = 0; i < 12; i++) this.time.delayedCall(i * 45, () => this.ember(m.x, m.y - 6, i % 2 ? 0xff5ad0 : 0xb070ff, 60));
+          if (isHero && this.heroCanSee(m.x, m.y)) { this.shake(260, 0.006); this.flash(220, 120, 40, 160); }
+          play("possess", m);
+        } else {
+          this.ring(m.x, m.y, 60, 0xb070ff, 500);
+          this.burst(m.x, m.y, 0xd070ff, 12, 140);
+          play("release", m);
+        }
+        break;
+      case "elite":
+        this.ring(m.x, m.y, 34, 0xffd060, 450);
+        play("elite", m);
+        break;
+      case "order":
+        if (this.role === "dm") {
+          this.ring(m.x, m.y, 30, 0xff5070, 400);
+          play("order");
+        }
+        break;
+      case "bossWind": play("bossWind", m, 0.8); break;
+      case "charge":
+        this.ring(m.x, m.y, 36, 0xffa060, 250);
+        play("charge", m);
+        break;
+      case "bossWall":
+        this.burst(m.x, m.y, 0x9a8a7a, 18, 200);
+        this.ring(m.x, m.y, 50, 0xb0a090, 300);
+        if (isHero) this.shake(250, 0.01);
+        play("wallHit", m);
+        break;
+      case "bossNova":
+        this.ring(m.x, m.y, m.r, 0xff8020, 380);
+        this.ring(m.x, m.y, m.r * 0.6, 0xffd080, 300);
+        this.burst(m.x, m.y, 0xff9030, 26, 300);
+        this.decal(m.x, m.y, 0x201008, 2.6);
+        this.shake(280, 0.012);
+        play("boom", m, 1); play("bossSlam", m, 0.8);
+        break;
+      case "shield":
+        this.ring(m.x, m.y, GAME.heartRadius + 18, 0x9fd8ff, 260);
+        this.burst(m.x, m.y - 10, 0xbfe8ff, 6, 120);
+        play("shield", m);
+        break;
+      case "flame": play("flame", m, 0.7); break;
+      case "pitcreak": play("creak", m); break;
+      case "fall":
+        this.burst(m.x, m.y, 0x3a2a1a, 12, 100);
+        play("fall", m);
+        if (m.id === this.me) this.flash(250, 0, 0, 0);
+        break;
+      case "rockwarn": this.rockWarning(m.x, m.y, m.d); play("rumble", m); break;
+      case "rocks": this.rockFall(m.x, m.y); play("rocks", m); break;
+      case "go":
+        play("go"); startAmbience(); startMusic(0);
+        this.punch(1.22, 900);   // les portes s'ouvrent : la caméra recule d'un coup
+        this.flash(350, 255, 230, 180);
+        break;
+      case "end": {
+        stopAmbience(); stopMusic();
+        const won = (this.role === "dm") === (m.w === "dm");
+        if (this.role !== "none") play(won ? "win" : "lose");
+        break;
+      }
+    }
+    void ARROW;
+  }
+}

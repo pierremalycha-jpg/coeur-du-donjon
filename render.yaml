@@ -1,0 +1,8 @@
+# Hébergement sur Render (https://render.com) : « New + » → « Blueprint »,
+# puis choisir le dépôt GitHub du jeu. Render construit le Dockerfile.
+services:
+  - type: web
+    name: coeur-du-donjon
+    runtime: docker
+    plan: free
+    healthCheckPath: /health

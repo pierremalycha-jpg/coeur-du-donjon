@@ -1,0 +1,172 @@
+// État synchronisé automatiquement vers tous les clients (delta binaire).
+import { schema, t, type SchemaType } from "@colyseus/schema";
+
+export const Player = schema({
+  name: t.string().default(""),
+  role: t.string().default("none"),       // none | hero | dm | ally (chevalier libéré, sans client)
+  cls: t.string().default("warrior"),     // warrior | ranger | mage | priest
+  color: t.uint8().default(0),
+  connected: t.boolean().default(true),
+  // mouvement (doit correspondre à HeroMotion)
+  x: t.number().default(0),
+  y: t.number().default(0),
+  dashT: t.number().default(0),
+  dashCd: t.number().default(0),
+  dashDx: t.number().default(0),
+  dashDy: t.number().default(0),
+  kbx: t.number().default(0),
+  kby: t.number().default(0),
+  speed: t.number().default(0),
+  slow: t.float32().default(0),           // s de ralentissement (toile)
+  lastSeq: t.uint32().default(0),
+  // combat / progression
+  aim: t.float32().default(0),
+  alive: t.boolean().default(true),
+  respawn: t.float32().default(0),
+  hp: t.number().default(0),
+  maxHp: t.number().default(0),
+  level: t.uint8().default(1),
+  xp: t.number().default(0),
+  xpNext: t.number().default(0),
+  dmgBonus: t.number().default(0),
+  hpBonus: t.number().default(0),
+  invuln: t.float32().default(0),
+  skillCd: t.float32().default(0),
+  dmgMult: t.float32().default(1),
+  perks: t.map("uint8"),                  // amélioration → nombre de cumuls
+  choices: t.array("string"),             // 3 améliorations proposées
+  picks: t.uint8().default(0),            // niveaux gagnés en attente de choix
+  kills: t.uint16().default(0),
+  cursed: t.float32().default(0),       // s restantes de Malédiction
+  // objets rares et salles
+  weapon: t.string().default(""),          // arme rare équipée (ItemKind) ou ""
+  wl: t.uint8().default(0),                // niveau de forge de l'arme (0–2)
+  relics: t.array("string"),               // reliques (ItemKind)
+  ward: t.float32().default(0),            // Égide : s avant que le bouclier revienne (0 = prêt)
+  tome: t.string().default(""),            // sort de grimoire (TomeKind) ou ""
+  tomeN: t.uint8().default(0),             // charges restantes du grimoire
+  tomeCd: t.float32().default(0),
+  usedRooms: t.uint8().default(0),         // 1 = bibliothèque lue, 2 = arme forgée
+  // renommée du Maître (profil envoyé par le client, revalidé par le serveur)
+  dmRank: t.uint8().default(0),            // rang (indice dans DM_RANKS)
+  dmStart: t.array("string"),              // talents de départ choisis
+}, "Player");
+export type Player = SchemaType<typeof Player>;
+
+export const Monster = schema({
+  kind: t.string().default("grunt"),
+  x: t.number().default(0),
+  y: t.number().default(0),
+  hp: t.number().default(0),
+  maxHp: t.number().default(0),
+  dir: t.float32().default(0),
+  st: t.uint8().default(0),
+  stT: t.float32().default(0),
+  frozen: t.float32().default(0),         // ralenti par la Nova de givre
+  burn: t.float32().default(0),           // s restantes de brûlure (Lame ardente)
+  atk: t.uint8().default(0),              // boss : attaque en préparation (BATK)
+  ax: t.float32().default(0),             // boss : point visé (bond, toile, téléportation)
+  ay: t.float32().default(0),
+  elite: t.boolean().default(false),      // monstre d'élite (talent du Maître)
+  haste: t.float32().default(0),          // s de frénésie (giflé par le Maître)
+}, "Monster");
+export type Monster = SchemaType<typeof Monster>;
+
+export const Trap = schema({
+  kind: t.string().default("spikes"),
+  x: t.number().default(0),
+  y: t.number().default(0),
+  st: t.uint8().default(0),
+  dir: t.uint8().default(0),              // mur de flammes : 0 horizontal, 1 vertical
+}, "Trap");
+export type Trap = SchemaType<typeof Trap>;
+
+export const Projectile = schema({
+  kind: t.string().default("e_arrow"),    // e_arrow (monstre) | h_arrow | fire (héros)
+  x: t.number().default(0),
+  y: t.number().default(0),
+  vx: t.number().default(0),
+  vy: t.number().default(0),
+}, "Projectile");
+export type Projectile = SchemaType<typeof Projectile>;
+
+/** Zone temporaire au sol (toile d'araignée…). */
+export const Zone = schema({
+  kind: t.string().default("web"),
+  x: t.number().default(0),
+  y: t.number().default(0),
+  r: t.float32().default(0),
+  t: t.float32().default(0),              // s restantes
+}, "Zone");
+export type Zone = SchemaType<typeof Zone>;
+
+/** Salle spéciale : fontaine, autel, trésor (rect de la salle en tuiles). */
+export const Feature = schema({
+  kind: t.string().default("fountain"),
+  x: t.number().default(0),
+  y: t.number().default(0),
+  v: t.float32().default(0),              // fontaine : eau restante ; autel : 1 = utilisé ; prison : progression 0–1, 2 = libéré
+  rx: t.uint16().default(0), ry: t.uint16().default(0), rw: t.uint16().default(0), rh: t.uint16().default(0),
+}, "Feature");
+export type Feature = SchemaType<typeof Feature>;
+
+export const Pickup = schema({
+  kind: t.string().default("potion"),     // potion | chest
+  x: t.number().default(0),
+  y: t.number().default(0),
+}, "Pickup");
+export type Pickup = SchemaType<typeof Pickup>;
+
+export const Heart = schema({
+  x: t.number().default(0),
+  y: t.number().default(0),
+  hp: t.number().default(0),
+  maxHp: t.number().default(0),
+  pulse: t.float32().default(0),          // temps avant la prochaine onde
+}, "Heart");
+export type Heart = SchemaType<typeof Heart>;
+
+export const GameState = schema({
+  phase: t.string().default("lobby"),
+  timer: t.float32().default(0),
+  winner: t.string().default(""),
+  mapW: t.uint16().default(0),
+  mapH: t.uint16().default(0),
+  tiles: t.string().default(""),
+  seed: t.uint32().default(0),
+  entranceX: t.number().default(0),
+  entranceY: t.number().default(0),
+  entranceRoom: t.array("number"),        // x, y, w, h (en tuiles)
+  mana: t.float32().default(0),
+  manaMax: t.float32().default(0),
+  gold: t.number().default(0),
+  dark: t.float32().default(0),            // s restantes de Ténèbres
+  cdDark: t.float32().default(0),          // recharges des sorts du Maître
+  cdCurse: t.float32().default(0),
+  cdRocks: t.float32().default(0),
+  cdOrder0: t.float32().default(0),        // recharges des ordres au boss
+  cdOrder1: t.float32().default(0),
+  cdOrder2: t.float32().default(0),
+  bossKind: t.string().default("boss"),     // boss choisi par le Maître
+  biomePick: t.string().default("random"), // lieu choisi par le Maître dans le salon (« random » = au hasard)
+  biome: t.string().default("crypt"),      // lieu de la partie en cours
+  possessed: t.boolean().default(false),   // le Maître incarne son boss
+  dmKos: t.uint16().default(0),            // héros mis K.O. pendant la partie
+  dmRenown: t.uint16().default(0),         // renommée gagnée par le Maître à la fin de la partie
+  // progression du Maître
+  dmLevel: t.uint8().default(1),
+  dmXp: t.float32().default(0),
+  dmXpNext: t.float32().default(0),
+  dmTalents: t.map("uint8"),              // talent → rangs
+  dmChoices: t.array("string"),           // 3 talents proposés
+  dmPicks: t.uint8().default(0),          // niveaux en attente de choix
+  features: t.map(Feature),
+  zones: t.map(Zone),
+  players: t.map(Player),
+  monsters: t.map(Monster),
+  traps: t.map(Trap),
+  projectiles: t.map(Projectile),
+  pickups: t.map(Pickup),
+  heart: Heart,
+}, "GameState");
+export type GameState = SchemaType<typeof GameState>;
