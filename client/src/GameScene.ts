@@ -22,6 +22,8 @@ import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbien
 import type { FloorStyle } from "./pixelart";
 import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
+import { camBounds, camCenter, inView, installIso, iso, isoLift, isoMark, pickDist, pointerWorld, screenDirToWorld, toIso, viewCenter } from "./iso";
+import { IsoWalls, isoGate, makeIsoMap } from "./isomap";
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
 export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave" | "champ" | "throw"; k: string; label: string; key: string; id?: string }
@@ -155,6 +157,7 @@ export class GameScene extends Phaser.Scene {
   feats = new Map<string, FeatView>();
   /** Grilles de la chambre du cœur (une image par tuile fermée) et dernière carte reçue. */
   gateImgs = new Map<number, Phaser.GameObjects.Image>();
+  isoGates = new Map<number, Phaser.GameObjects.Image>();   // les mêmes herses, debout, pour la vue isométrique
   lastTiles = "";
   cullT = 0;
   heartImg?: Phaser.GameObjects.Image;
@@ -228,6 +231,11 @@ export class GameScene extends Phaser.Scene {
 
   /** Vue à la première personne du héros local (voir fpsmode.ts). */
   fps = new FpsMode(this);
+  /** Vue isométrique du Maître : sol redessiné en losanges, murs en blocs (voir iso.ts). */
+  isoMap?: Phaser.GameObjects.Image;
+  isoWalls?: IsoWalls;
+  isoProps: Phaser.GameObjects.Image[] = [];
+  isoSrc: { grid: Grid; upright: MapDecor["upright"]; seed: number } | null = null;
   /** Objets éphémères à montrer aussi en vue à la première personne (position au sol, hauteur en tuiles). */
   fpsExtras: { img: Phaser.GameObjects.Image; gx: number; gy: number; z?: () => number; size?: number }[] = [];
 
@@ -312,6 +320,7 @@ export class GameScene extends Phaser.Scene {
     this.fxp = installPostFx(this, this.cameras.main);
     this.applyFx();
     this.fps.install();
+    installIso(this);
     // un changement des réglages d'effets remet la réduction automatique à zéro : le joueur vient de dire ce qu'il veut voir
     let fxKey = `${settings.glow}${settings.toon}${settings.fxAuto}`;
     onSettings(() => {
@@ -394,13 +403,13 @@ export class GameScene extends Phaser.Scene {
   /** Monstre le plus proche du curseur (tolérance plus large quand la vue est dézoomée). */
   monsterUnderPointer(): string {
     const s = this.state, cam = this.cameras.main;
-    const wp = this.input.activePointer.positionToCamera(cam) as Phaser.Math.Vector2;
+    const wp = pointerWorld(this.input.activePointer, cam);
     let best = "", bd = Infinity;
     s.monsters?.forEach((m: any, id: string) => {
       const v = this.monsters.get(id);
       const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
       const r = MONSTERS[m.kind as MonsterKind]?.radius ?? 12;
-      const d = Math.hypot(wp.x - x, wp.y - y - 4);
+      const d = iso.on ? pickDist(this.input.activePointer, cam, x, y, r + 2) : Math.hypot(wp.x - x, wp.y - y - 4);
       if (d < r + 10 / cam.zoom + 6 && d < bd) { bd = d; best = id; }
     });
     return best;
@@ -410,7 +419,7 @@ export class GameScene extends Phaser.Scene {
   orderAtPointer(t: Tool) {
     const b = bossOf(this.state);
     if (!b) return;
-    const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    const wp = pointerWorld(this.input.activePointer, this.cameras.main);
     const prev = this.tool;
     this.tool = t;
     let x = wp.x, y = wp.y;
@@ -432,10 +441,12 @@ export class GameScene extends Phaser.Scene {
     const v = id ? this.monsters.get(id) : undefined;
     if (!b || !v) return;
     const k = this.keys;
-    const mx = (k.d.isDown || k.right.isDown ? 1 : 0) - (k.a.isDown || k.q.isDown || k.left.isDown ? 1 : 0);
-    const my = (k.s.isDown || k.down.isDown ? 1 : 0) - (k.w.isDown || k.z.isDown || k.up.isDown ? 1 : 0);
+    let mx = (k.d.isDown || k.right.isDown ? 1 : 0) - (k.a.isDown || k.q.isDown || k.left.isDown ? 1 : 0);
+    let my = (k.s.isDown || k.down.isDown ? 1 : 0) - (k.w.isDown || k.z.isDown || k.up.isDown ? 1 : 0);
+    // en isométrique, Z monte à l'écran : on tourne la direction de 45° vers le monde
+    if (iso.on && (mx || my)) { const n = Math.hypot(mx, my), w = screenDirToWorld(mx / n, my / n); mx = w.x; my = w.y; }
     const ptr = this.input.activePointer;
-    const wp = ptr.positionToCamera(cam) as Phaser.Math.Vector2;
+    const wp = pointerWorld(ptr, cam);
     const aim = Math.atan2(wp.y - v.ry, wp.x - v.rx);
     this.binAcc += dt;
     if (this.binAcc >= 1 / 30) {
@@ -445,7 +456,8 @@ export class GameScene extends Phaser.Scene {
     // caméra centrée sur le boss (légère avance vers la souris)
     // le panneau du Maître occupe le bas de l'écran : on remonte le boss d'autant
     const hud = (document.getElementById("dm-hud")?.offsetHeight ?? 0) / 2 / cam.zoom;
-    const tx = v.rx + Math.cos(aim) * 40 - cam.width / 2, ty = v.ry + hud + Math.sin(aim) * 40 - cam.height / 2;
+    const c = iso.on ? toIso(v.rx + Math.cos(aim) * 40, v.ry + Math.sin(aim) * 40) : { x: v.rx + Math.cos(aim) * 40, y: v.ry + Math.sin(aim) * 40 };
+    const tx = c.x - cam.width / 2, ty = c.y + hud - cam.height / 2;
     const kk = lerpK(dt, 8);
     cam.scrollX += (tx - cam.scrollX) * kk; cam.scrollY += (ty - cam.scrollY) * kk;
     // viseur : direction et portée de l'attaque de base
@@ -472,6 +484,7 @@ export class GameScene extends Phaser.Scene {
       this.exitLabel = this.add.text(s.exitX - 4, s.exitY - 46, "Sortie du donjon", {
         fontFamily: PIXEL_FONT, fontSize: "11px", color: "#ffe8b0", stroke: "#000", strokeThickness: 3, resolution: 2,
       }).setOrigin(0.5).setDepth(61);
+      isoLift(this.exitLabel, s.exitY);
     }
     const special: { style: FloorStyle; rect: Rect }[] = [];
     s.features?.forEach((f: any) => { if (f.kind !== "lever") special.push({ style: f.kind as FloorStyle, rect: { x: f.rx, y: f.ry, w: f.rw, h: f.rh } }); });
@@ -526,8 +539,11 @@ export class GameScene extends Phaser.Scene {
     const W = s.mapW * TILE, H = s.mapH * TILE;
     this.textures.get("map").setFilter(Phaser.Textures.FilterMode.NEAREST); // tuiles nettes au zoom
     this.mapImg = this.add.image(0, 0, "map").setOrigin(0).setDepth(0);
+    // le décor isométrique n'est construit que si le Maître passe en vue isométrique (voir buildIso)
+    this.isoSrc = { grid: openGrid, upright: decor.upright, seed: s.seed };
+    this.isoState = null;
     this.heartGlow = this.add.image(s.heart.x, s.heart.y - 14, "glow").setDepth(9).setBlendMode(Phaser.BlendModes.ADD).setTint(0xff3050).setScale(2.4);
-    this.heartImg = this.add.image(s.heart.x, s.heart.y - 10, "heart").setDepth(10);
+    this.heartImg = isoLift(this.add.image(s.heart.x, s.heart.y - 10, "heart").setDepth(10), s.heart.y);
     this.heartLastHp = s.heart.hp;
     this.lastTiles = s.tiles;
     if (!this.textures.exists("gate")) {
@@ -555,7 +571,7 @@ export class GameScene extends Phaser.Scene {
     this.fogRim = rim;
 
     const cam = this.cameras.main;
-    cam.setBounds(-200, -200, W + 400, H + 400);
+    this.syncIso();
     this.pending = [];
     this.smoothX = this.smoothY = 0;
     const p = s.players.get(this.me);
@@ -566,9 +582,49 @@ export class GameScene extends Phaser.Scene {
     } else {
       cam.stopFollow();
       cam.setZoom(Phaser.Math.Clamp(Math.min(this.scale.width / W, this.scale.height / H) * 1.6, 0.4, 1));
-      cam.centerOn(s.heart.x * 0.5 + s.entranceX * 0.5, s.heart.y * 0.5 + s.entranceY * 0.5);
+      camCenter(cam, s.heart.x * 0.5 + s.entranceX * 0.5, s.heart.y * 0.5 + s.entranceY * 0.5);
     }
     cam.fadeIn(600, 0, 0, 0);
+  }
+
+  isoState: boolean | null = null;
+  /** Active ou coupe la vue isométrique (Maître seulement, selon le réglage), en gardant le même endroit à l'écran. */
+  syncIso() {
+    const want = this.role === "dm" && settings.dmView === "iso" && !!this.grid;
+    if (want === this.isoState) return;
+    const cam = this.cameras.main;
+    const c = this.isoState === null ? null : viewCenter(cam);
+    if (want) this.buildIso();
+    this.isoState = want; iso.on = want;
+    this.mapImg?.setVisible(!want); this.isoMap?.setVisible(want); this.isoWalls?.setVisible(want);
+    for (const p of this.isoProps) p.setVisible(want);
+    for (const g of this.gateImgs.values()) g.setVisible(!want);
+    for (const g of this.isoGates.values()) g.setVisible(want);
+    if (this.grid) camBounds(cam, this.grid.w * TILE, this.grid.h * TILE);
+    if (c) camCenter(cam, c.x, c.y);
+  }
+
+  /** Sol en losanges, murs en blocs, décors debout et herses de la vue isométrique (une fois par carte). */
+  buildIso() {
+    const src = this.isoSrc;
+    if (!src || this.isoMap || !this.grid) return;
+    const im = makeIsoMap(this, src.grid);
+    this.isoMap = isoMark(this.add.image(im.x, im.y, "isomap").setOrigin(0).setScale(im.scale).setDepth(0), "pre");
+    this.isoWalls = new IsoWalls(this, src.grid, this.biome, src.seed);
+    // décors debout de la carte (crânes, cristaux, torches) : redressés
+    this.isoProps = src.upright.map((u) => isoMark(this.add.image(u.x, u.y, u.key).setOrigin(0.5, u.torch ? 1.55 : 1).setDepth(14), "up"));
+    for (const i of this.gateImgs.keys()) this.isoGates.set(i, isoGate(this, this.grid, i % this.grid.w, Math.floor(i / this.grid.w)));
+  }
+
+  /** Ce que les murs ne doivent pas cacher : les héros, le curseur, le monstre incarné. */
+  isoWatch() {
+    const out: { x: number; y: number; r?: number }[] = [];
+    for (const v of this.heroes.values()) if (v.c.visible) out.push({ x: v.rx, y: v.ry });
+    const ptr = this.input.activePointer;
+    if (!this.possessed && ptr.x > 0) { const w = pointerWorld(ptr, this.cameras.main); out.push({ x: w.x, y: w.y, r: 1.3 }); }
+    const id = this.state?.possessId, v = id ? this.monsters.get(id) : undefined;
+    if (this.possessed && v) out.push({ x: v.rx, y: v.ry, r: 1.2 });
+    return out;
   }
 
   heroZoom() { return Phaser.Math.Clamp(this.scale.height / 600, 1, 2.2); }
@@ -579,10 +635,9 @@ export class GameScene extends Phaser.Scene {
     this.cullT -= dt;
     if (this.cullT <= 0) {
       this.cullT = 0.25;
-      const wv = this.cameras.main.worldView, m = 160;
-      const inView = (x: number, y: number) => x > wv.x - m && x < wv.right + m && y > wv.y - m && y < wv.bottom + m;
-      for (const g of this.torchGlows) g.setVisible(inView(g.x, g.y));
-      for (const t of this.terrainFx) { const v = inView(t.img.x, t.img.y); t.img.setVisible(v); t.glow?.setVisible(v); }
+      const cam = this.cameras.main, m = 160;
+      for (const g of this.torchGlows) g.setVisible(inView(cam, g.x, g.y, m));
+      for (const t of this.terrainFx) { const v = inView(cam, t.img.x + TILE / 2, t.img.y + TILE / 2, m); t.img.setVisible(v); t.glow?.setVisible(v); }
     }
     const cam = this.cameras.main, w = cam.width, h = cam.height, z = cam.zoom, now = this.time.now;
     // Parallaxe : chaque plan couvre l'écran ; plus il est loin, moins il suit la caméra et le zoom
@@ -616,8 +671,8 @@ export class GameScene extends Phaser.Scene {
     this.decorT -= dt;
     if (this.decorT <= 0 && this.decorFx.length) {
       this.decorT = 0.07;
-      const e = this.decorFx[Math.floor(Math.random() * this.decorFx.length)], wv = cam.worldView;
-      if (e.x > wv.x - 20 && e.x < wv.right + 20 && e.y > wv.y - 20 && e.y < wv.bottom + 20 && this.heroCanSee(e.x, e.y)) {
+      const e = this.decorFx[Math.floor(Math.random() * this.decorFx.length)];
+      if (inView(cam, e.x, e.y, 20) && this.heroCanSee(e.x, e.y)) {
         if (e.kind === "drip") {
           const d = this.add.image(e.x, e.y - 8, "spark").setTint(0x8fe080).setDepth(6).setScale(0.5, 0.9);
           this.tweens.add({ targets: d, y: e.y + 12, duration: 380, ease: "Quad.easeIn", onComplete: () => { d.destroy(); this.ring(e.x, e.y + 13, 5, 0x8fe080, 260); } });
@@ -743,6 +798,10 @@ export class GameScene extends Phaser.Scene {
   clearWorld(keepLock = false) {
     this.fps.deactivate(keepLock);
     this.mapImg?.destroy(); this.mapImg = undefined;
+    this.isoMap?.destroy(); this.isoMap = undefined;
+    this.isoWalls?.destroy(); this.isoWalls = undefined;
+    this.isoProps.forEach((p) => p.destroy()); this.isoProps = [];
+    this.isoSrc = null;
     this.fog?.destroy(); this.fog = undefined;
     this.fogRim?.destroy(); this.fogRim = undefined;
     this.heartImg?.destroy(); this.heartImg = undefined;
@@ -750,6 +809,7 @@ export class GameScene extends Phaser.Scene {
     this.exitG?.destroy(); this.exitG = undefined; this.exitGlow?.destroy(); this.exitGlow = undefined;
     this.exitLabel?.destroy(); this.exitLabel = undefined; this.exitDist = null;
     this.gateImgs.forEach((g) => g.destroy()); this.gateImgs.clear(); this.lastTiles = "";
+    this.isoGates.forEach((g) => g.destroy()); this.isoGates.clear();
     this.torchGlows.forEach((g) => g.destroy()); this.torchGlows = [];
     this.parallax.forEach((l) => l.ts.destroy()); this.parallax = [];
     this.terrainFx.forEach((t) => { t.img.destroy(); t.glow?.destroy(); }); this.terrainFx = [];
@@ -799,6 +859,8 @@ export class GameScene extends Phaser.Scene {
         if (this.grid.tiles[i] === GATE) continue;
         this.gateImgs.delete(i);
         this.tweens.add({ targets: img, y: img.y - TILE, alpha: 0, duration: 900, ease: "Quad.easeIn", onComplete: () => img.destroy() });
+        const ig = this.isoGates.get(i);
+        if (ig) { this.isoGates.delete(i); this.tweens.add({ targets: ig, y: ig.y - TILE * 1.4, alpha: 0, duration: 900, ease: "Quad.easeIn", onComplete: () => ig.destroy() }); }
       }
     }
 
@@ -827,9 +889,9 @@ export class GameScene extends Phaser.Scene {
     if (this.role === "hero" && meP) this.updateLocalHero(dt, meP);
     else if (!this.possessed) this.updateFreeCamera(dt);
 
-    const wv = this.cameras.main.worldView;
+    const vc = viewCenter(this.cameras.main);
     if (this.fps.active) setListener(this.pred.x, this.pred.y, this.fps.yaw);
-    else setListener(wv.centerX, wv.centerY);
+    else setListener(vc.x, vc.y);
     const lantern = !!meP?.relics?.includes?.("lantern");
     const targetK = (lantern ? RELIC.lanternVision : 1) * (s.dark > 0 ? (lantern ? RELIC.lanternDark : SPELLS.dark.vision) : 1);
     this.visionK += (targetK - this.visionK) * lerpK(dt, 3);
@@ -847,6 +909,8 @@ export class GameScene extends Phaser.Scene {
     this.updateFog();
     this.drawOverlay();
     if (this.possessed) this.updatePossess(dt);
+    this.syncIso();
+    if (iso.on) this.isoWalls?.update(dt, this.cameras.main, this.isoWatch());
     this.fpsExtras = this.fpsExtras.filter((e) => e.img.active);
     this.fps.frame(dt);
   }
@@ -859,8 +923,8 @@ export class GameScene extends Phaser.Scene {
     let lvl = s.timer < 45 ? 1 : 0;
     s.monsters.forEach((m: any) => { if (isBoss(m.kind)) lvl = Math.max(lvl, m.hp < m.maxHp * 0.5 ? 2 : 1); });
     startMusic(lvl); setMusicLevel(lvl);
-    const wv = this.cameras.main.worldView;
-    const d = Math.hypot(s.heart.x - wv.centerX, s.heart.y - wv.centerY);
+    const vc = viewCenter(this.cameras.main);
+    const d = Math.hypot(s.heart.x - vc.x, s.heart.y - vc.y);
     this.beatT -= dt;
     if (this.beatT <= 0) {
       const urgent = s.timer < 30 || s.heart.hp < s.heart.maxHp * 0.3;
@@ -897,7 +961,7 @@ export class GameScene extends Phaser.Scene {
     let mx = (k.d.isDown || k.right.isDown ? 1 : 0) - (k.a.isDown || k.q.isDown || k.left.isDown ? 1 : 0);
     let my = (k.s.isDown || k.down.isDown ? 1 : 0) - (k.w.isDown || k.z.isDown || k.up.isDown ? 1 : 0);
     const ptr = this.input.activePointer;
-    const wp = ptr.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    const wp = pointerWorld(ptr, this.cameras.main);
     const view = this.heroes.get(this.me);
     const hx = view ? view.rx : this.pred.x, hy = view ? view.ry : this.pred.y;
     let aim = Math.atan2(wp.y - hy, wp.x - hx);
@@ -1007,7 +1071,7 @@ export class GameScene extends Phaser.Scene {
       const local = id === this.me && this.role === "hero";
       if (local && this.fps.active) aim = this.fps.yaw;
       else if (local) {
-        const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+        const wp = pointerWorld(this.input.activePointer, this.cameras.main);
         aim = Math.atan2(wp.y - v.ry, wp.x - v.rx);
       }
       // ── Orientation : le héros regarde là où il marche ; il ne se tourne vers
@@ -1233,7 +1297,7 @@ export class GameScene extends Phaser.Scene {
     const pulse = Math.sin(this.time.now / 260 + v.born);
     v.rx = m.x; v.ry = m.y;
     const blink = Math.floor(this.time.now / 700 + v.born) % 5 === 0;
-    v.img.setTexture(`lair_${m.sub}${blink ? "_1" : ""}`).setPosition(m.x, m.y - 6).setDepth(12);
+    isoLift(v.img.setTexture(`lair_${m.sub}${blink ? "_1" : ""}`).setPosition(m.x, m.y - 6).setDepth(12), m.y);
     if (m.hp < v.lastHp) { v.flashUntil = this.time.now + 70; v.squash = 1; }
     v.squash = Math.max(0, v.squash - dt * 7);
     v.lastHp = m.hp;
@@ -1301,6 +1365,7 @@ export class GameScene extends Phaser.Scene {
       const lg = Math.sin(v.lunge * Math.PI) * (boss ? 10 : 7);
       let dx = -Math.cos(m.dir) * back + Math.cos(v.lungeDir) * lg + shake;
       let dy = -Math.sin(m.dir) * back + Math.sin(v.lungeDir) * lg;
+      const dyGround = dy;   // le reste de dy est une hauteur (lévitation, rebond, saut)
       if (m.kind === "lich") dy += -5 + Math.sin(this.time.now / 320) * 2.5;   // lévite
       else if (!m.kind.startsWith("spider")) {
         // petit rebond à chaque pas, respiration au repos (déphasée d'un monstre à l'autre)
@@ -1314,6 +1379,7 @@ export class GameScene extends Phaser.Scene {
         dy -= air;
       }
       v.img.setPosition(v.rx + dx, v.ry + dy).setDepth(air > 4 ? 40 : 15);
+      isoLift(v.img, v.ry + dyGround);
 
       if (m.hp < v.lastHp) { v.flashUntil = this.time.now + 70; v.squash = 1; }
       v.squash = Math.max(0, v.squash - dt * 7);
@@ -1614,7 +1680,7 @@ export class GameScene extends Phaser.Scene {
           g.lineStyle(2, 0x1a1620, 1).strokeRect(6, 14, 20, 12);
           g.generateTexture("lever_base", 32, 32); g.destroy();
         }
-        const img = this.add.image(f.x, f.y - (treasure ? 0 : 6), treasure ? "gold" : icon ? `it_${f.kind}` : f.kind === "lever" ? "lever_base" : f.kind).setDepth(treasure ? 3 : 12);
+        const img = isoLift(this.add.image(f.x, f.y - (treasure ? 0 : 6), treasure ? "gold" : icon ? `it_${f.kind}` : f.kind === "lever" ? "lever_base" : f.kind).setDepth(treasure ? 3 : 12), f.y);
         if (f.kind === "lever") img.setScale(1.5);
         if (icon) img.setScale(f.kind === "prison" ? 0.56 : 0.48);
         const GLOW: Record<string, number> = { fountain: 0x60c0ff, altar: 0xb060ff, library: 0xa070ff, forge: 0xff8030, prison: 0x9fb8d0, lever: 0xffd040 };
@@ -1637,6 +1703,7 @@ export class GameScene extends Phaser.Scene {
         const label = this.add.text(f.x, f.y - 40, name, {
           fontFamily: PIXEL_FONT, fontSize: "11px", color: "#e8dcc0", stroke: "#000", strokeThickness: 3, resolution: 2,
         }).setOrigin(0.5).setDepth(61);
+        isoLift(label, f.y);
         v = { img, glow, g, label, deco };
         this.feats.set(id, v);
       }
@@ -1850,7 +1917,7 @@ export class GameScene extends Phaser.Scene {
       // caisse dans la main : portée du lancer, arc de la trajectoire et zone d'impact
       const pr = s.props?.get(this.tool.id);
       if (!pr) { this.setTool(null); return; }
-      const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+      const wp = pointerWorld(this.input.activePointer, this.cameras.main);
       const why = this.placementError(wp.x, wp.y), col = why ? 0xff4040 : 0x50ff80;
       const B = pr.kind === "barrel" ? CRATE.barrel : CRATE.crate;
       g.lineStyle(1.5, 0xc9a0ff, 0.4).strokeCircle(pr.x, pr.y, CRATE.range);
@@ -1864,7 +1931,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     if (!this.tool) { this.updateHover(g); return; }
-    const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    const wp = pointerWorld(this.input.activePointer, this.cameras.main);
     const why = this.placementError(wp.x, wp.y);
     const col = why ? 0xff4040 : 0x50ff80;
     const trapTool = this.tool.a === "trap" || this.tool.a === "move";
@@ -1976,18 +2043,18 @@ export class GameScene extends Phaser.Scene {
   updateHover(g: Phaser.GameObjects.Graphics) {
     const s = this.state;
     if (this.dragging || this.possessed || (s.phase !== "prep" && s.phase !== "run")) return;
-    const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    const wp = pointerWorld(this.input.activePointer, this.cameras.main);
     const best: { h: GameScene["hover"]; d: number } = { h: null, d: Infinity };
     if (s.phase === "run") s.monsters.forEach((m: any, id: string) => {
       const v = this.monsters.get(id);
       if (!v || isBoss(m.kind) || m.kind === "lair") return;
-      const r = MONSTERS[m.kind as MonsterKind].radius + 10, d = Math.hypot(v.rx - wp.x, v.ry - wp.y);
+      const r = MONSTERS[m.kind as MonsterKind].radius + 10, d = iso.on ? pickDist(this.input.activePointer, this.cameras.main, v.rx, v.ry, r - 6) : Math.hypot(v.rx - wp.x, v.ry - wp.y);
       if (d < r && d < best.d) { best.d = d; best.h = { t: "mon", id, x: v.rx, y: v.ry, r }; }
     });
     // caisses et tonneaux au sol : la main peut les saisir (une fois les portes ouvertes)
     if (s.phase === "run") s.props?.forEach((pr: any, id: string) => {
       if (pr.st !== 0) return;
-      const d = Math.hypot(pr.x - wp.x, pr.y - wp.y);
+      const d = iso.on ? pickDist(this.input.activePointer, this.cameras.main, pr.x, pr.y, 10) : Math.hypot(pr.x - wp.x, pr.y - wp.y);
       if (d < 16 && d < best.d) { best.d = d; best.h = { t: "prop", id, x: pr.x, y: pr.y, r: 16 }; }
     });
     if (!best.h) s.traps.forEach((t: any, id: string) => {
@@ -2037,7 +2104,7 @@ export class GameScene extends Phaser.Scene {
     const m = s.monsters.get(h.id);
     if (!m) return false;
     if (m.haste > 0) { this.onError("Il court déjà aussi vite qu'il peut !"); return true; }
-    const wp = p.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    const wp = pointerWorld(p, this.cameras.main);
     this.room.send("dm", { a: "slap", id: h.id, x: wp.x, y: wp.y });
     this.onHand("slap");
     return true;
@@ -2170,7 +2237,7 @@ export class GameScene extends Phaser.Scene {
   placeTool(p: Phaser.Input.Pointer) {
     const s = this.state;
     if (!this.tool || (s.phase !== "prep" && s.phase !== "run")) return;
-    const wp = p.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    const wp = pointerWorld(p, this.cameras.main);
     const err = this.placementError(wp.x, wp.y);
     if (err) { this.onError(err); return; }
     const t = this.tool;
@@ -2189,6 +2256,7 @@ export class GameScene extends Phaser.Scene {
       fontFamily: PIXEL_FONT, fontSize: `${size}px`, fontStyle: "bold", color, stroke: "#000", strokeThickness: 4, resolution: 2,
     }).setOrigin(0.5).setDepth(70).setScale(0.45);
     t.x += (Math.random() - 0.5) * 10;
+    isoLift(t, y);   // le texte monte droit à l'écran
     this.tweens.add({ targets: t, scale: 1, duration: 150, ease: "Back.easeOut" });
     this.tweens.add({ targets: t, y: y - 28 - size * 0.4, alpha: 0, duration: dur, ease: "Cubic.easeOut", onComplete: () => t.destroy() });
   }
@@ -2322,6 +2390,7 @@ export class GameScene extends Phaser.Scene {
       const wob = pr.st === 1 ? Math.sin(this.time.now / 90) * 2 : 0;
       const ix = v.rx, iy = v.ry;
       v.img.setPosition(ix + wob, iy - v.z).setDepth(v.z > 4 ? 41 : 7);
+      isoLift(v.img, iy);
       v.img.setRotation(pr.st === 2 ? v.img.rotation + dt * 9 : pr.st === 1 ? Math.sin(this.time.now / 160) * 0.15 : 0);
       // tenue par la main : lueur violette (les héros voient qu'elle va partir)
       if (pr.st === 1) v.img.setTint(Math.floor(this.time.now / 120) % 2 ? 0xd8b8ff : 0xffffff); else v.img.clearTint();
@@ -2461,8 +2530,8 @@ export class GameScene extends Phaser.Scene {
     }
     this.ring(x, y, R, 0xb0a090, 300);
     this.decal(x, y, 0x2a2520, 1.8);
-    const wv = this.cameras.main.worldView;
-    if (Math.hypot(wv.centerX - x, wv.centerY - y) < 500) this.shake(220, 0.008);
+    const vc = viewCenter(this.cameras.main);
+    if (Math.hypot(vc.x - x, vc.y - y) < 500) this.shake(220, 0.008);
   }
 
   burst(x: number, y: number, color: number, n = 10, speed = 120) {

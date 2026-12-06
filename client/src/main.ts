@@ -162,7 +162,9 @@ function renderSettings() {
   }
   for (const [k, id] of CHECKS) $<HTMLInputElement>(id).checked = settings[k] as boolean;
   $<HTMLInputElement>("set-fps").checked = settings.heroView === "fps";
+  $<HTMLInputElement>("set-iso").checked = settings.dmView === "iso";
 }
+$<HTMLInputElement>("set-iso").onchange = (e) => setSetting("dmView", (e.target as HTMLInputElement).checked ? "iso" : "top");
 $<HTMLInputElement>("set-fps").onchange = (e) => setSetting("heroView", (e.target as HTMLInputElement).checked ? "fps" : "top");
 for (const [k, id] of RANGES) $<HTMLInputElement>(id).oninput = (e) => setSetting(k, Number((e.target as HTMLInputElement).value) / 100 as never);
 for (const [k, id] of CHECKS) $<HTMLInputElement>(id).onchange = (e) => setSetting(k, (e.target as HTMLInputElement).checked as never);

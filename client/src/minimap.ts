@@ -10,6 +10,7 @@ import { HERO_COLORS, TILE, isBoss, isChamp, CHAMP_INFO, type ChampKind } from "
 import { FLOOR, GATE, LAVA, WALL, WATER } from "../../shared/dungeon";
 import { LAIR_TINT, type GameScene } from "./GameScene";
 import "./minimap.css";
+import { camCenter, camPan, viewCorners } from "./iso";
 
 const PX = 4;   // pixels de canevas par tuile (les points restent nets une fois réduits)
 const hex = (c: number) => "#" + c.toString(16).padStart(6, "0");
@@ -117,8 +118,8 @@ export function installMinimap(scene: GameScene) {
     const r = cv.getBoundingClientRect();
     const x = ((e.clientX - r.left) / r.width) * w * TILE, y = ((e.clientY - r.top) / r.height) * h * TILE;
     const cam = scene.cameras.main;
-    if (smooth) cam.pan(x, y, 350, "Sine.easeInOut", true);
-    else { cam.panEffect.reset(); cam.centerOn(x, y); }
+    if (smooth) camPan(cam, x, y, 350);
+    else { cam.panEffect.reset(); camCenter(cam, x, y); }
   };
   cv.addEventListener("pointerdown", (e) => {
     e.stopPropagation();
@@ -225,9 +226,10 @@ export function installMinimap(scene: GameScene) {
     });
     // champ de la caméra
     if (scene.fps.active) return;
-    const wv = scene.cameras.main.worldView;
+    // (un losange en vue isométrique)
+    const vc = viewCorners(scene.cameras.main);
     ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,.75)";
-    ctx.strokeRect(P(wv.x), P(wv.y), P(wv.width), P(wv.height));
+    ctx.beginPath(); vc.forEach((c, i) => (i ? ctx.lineTo(P(c.x), P(c.y)) : ctx.moveTo(P(c.x), P(c.y)))); ctx.closePath(); ctx.stroke();
   }
 
   let last = 0;

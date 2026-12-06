@@ -260,6 +260,23 @@ export interface MapDecor {
   lights: { x: number; y: number; tint: number; scale: number; alpha: number; flicker: boolean }[];
   emitters: { x: number; y: number; kind: "drip" | "ember" | "spore" }[];
   terrain: { x: number; y: number; lava: boolean }[];
+  /** Décors debout (crânes, cristaux, stalagmites…) et torches : la vue isométrique les redresse. */
+  upright: { x: number; y: number; key: string; torch?: boolean }[];
+}
+
+/** Texture (×2) d'un décor pixel art, partagée entre décors identiques. */
+const propKeys = new Map<string, string>();
+function propTex(scene: Phaser.Scene, img: PixImage | HTMLCanvasElement): string {
+  const cv = img instanceof HTMLCanvasElement ? img : toCanvas(img);
+  const sig = cv.toDataURL();
+  let key = propKeys.get(sig);
+  if (!key || !scene.textures.exists(key)) {
+    key = `prop_${propKeys.size}`;
+    propKeys.set(sig, key);
+    canvasTex(scene, key, cv.width * 2, cv.height * 2, (c) => blit(c, cv, 0, 0, 2));
+    scene.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
+  }
+  return key;
 }
 
 /**
@@ -272,7 +289,7 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
   const rnd = mulberry32(seed ^ 0x9e3779b9);
   const W = g.w * TILE, H = g.h * TILE;
   const ts = tileSet(biome), L = LOOKS[biome];
-  const out: MapDecor = { lights: [], emitters: [], terrain: [] };
+  const out: MapDecor = { lights: [], emitters: [], terrain: [], upright: [] };
   const torches: { x: number; y: number }[] = [];
   /** Mur dessiné : il touche le sol (les murs enfouis ne sont pas dessinés). */
   const nearWall = (tx: number, ty: number) => {
@@ -318,6 +335,7 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
             if (r < L.torch.rate && !torches.some((t) => Math.abs(t.x - x) < TILE * 4 && Math.abs(t.y - y) < TILE * 2)) {
               c.drawImage(ts.torch, x + 9, y + 6, ts.torch.width * 2, ts.torch.height * 2);
               torches.push({ x, y });
+              out.upright.push({ x: x + TILE / 2, y: y + TILE, key: propTex(scene, ts.torch), torch: true });
               out.lights.push({ x: x + TILE / 2, y: y + 12, tint: L.torch.tint, scale: 1.6, alpha: 1, flicker: true });
             } else if (biome === "sewers" && r > 0.9) {
               blit(c, WALL_PIPE, x + 6, y + 8, 2);
@@ -340,7 +358,9 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
           });
         }
       }
-    // Décors : seulement sur le sol ordinaire, jamais sous un coffre
+    // Décors : seulement sur le sol ordinaire, jamais sous un coffre.
+    // Les décors debout sont posés après la copie « map_flat » (sol seul, pour la vue isométrique).
+    const standing: { img: PixImage; x: number; y: number }[] = [];
     for (let ty = 0; ty < g.h; ty++)
       for (let tx = 0; tx < g.w; tx++) {
         if (g.tileAt(tx, ty) !== FLOOR || blocked.has(ty * g.w + tx) || styleOf(tx, ty) !== "stone") continue;
@@ -360,11 +380,14 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
         const pw = prop.img.w * 2, ph = prop.img.h * 2;
         const px = Math.round(x + (TILE - pw) / 2 + (prop.flat ? 0 : (rnd() - 0.5) * 8));
         const py = Math.round(prop.flat ? y + (TILE - ph) / 2 : y + TILE - 5 - ph + (up ? -6 : 0));
-        blit(c, prop.img, px, py, 2);
+        if (prop.flat) blit(c, prop.img, px, py, 2);
+        else { standing.push({ img: prop.img, x: px, y: py }); out.upright.push({ x: px + pw / 2, y: py + ph, key: propTex(scene, prop.img) }); }
         const cx = px + pw / 2, cy = py + ph / 2;
         if (prop.light) out.lights.push({ x: cx, y: cy, ...prop.light, flicker: false });
         if (prop.fx) out.emitters.push({ x: cx, y: cy, kind: prop.fx });
       }
+    canvasTex(scene, "map_flat", W, H, (f) => f.drawImage(c.canvas, 0, 0));
+    for (const st of standing) blit(c, st.img, st.x, st.y, 2);
   });
   return out;
 }
