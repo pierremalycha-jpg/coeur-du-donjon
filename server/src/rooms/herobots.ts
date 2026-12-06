@@ -1,0 +1,173 @@
+// ─────────────────────────────────────────────────────────────
+//  Héros-bots du mode solo : une équipe pilotée par le serveur,
+//  pour que le Maître du Donjon puisse s'entraîner sans joueurs.
+//  Reprend la logique de tools/bots.ts (explorer, ouvrir les coffres,
+//  actionner les leviers, puis attaquer le cœur), mais tourne dans la
+//  room : les bots fabriquent des entrées comme un vrai client.
+// ─────────────────────────────────────────────────────────────
+import { CLASSES, GAME, TILE, type HeroClass } from "../../../shared/constants";
+import { Grid, bfs, lineOfSight } from "../../../shared/dungeon";
+import type { HeroInput } from "../../../shared/movement";
+import type { GameState, Player } from "./schema";
+
+/** Ce dont les bots ont besoin de la room (sans dépendre de toute la classe). */
+export interface BotHost {
+  state: GameState;
+  grid: Grid | null;
+  hs: Map<string, { queue: HeroInput[] }>;
+  pickPerk(id: string, perk: unknown): void;
+}
+
+/** Les bots ouvrent les coffres proches pendant les premières secondes, puis ne pensent plus qu'aux leviers et au cœur. */
+const EXPLORE_TIME = 110;
+
+interface Brain { seq: number; lastX: number; lastY: number; stuckT: number; jitterT: number; jx: number; jy: number; pickT: number }
+
+export class HeroBots {
+  ids = new Set<string>();
+  brains = new Map<string, Brain>();
+  private tiles = "";
+  private grid: Grid | null = null;
+  private heartDist: Int32Array | null = null;
+  private wpId = "";
+  private wpLever = false;
+  private wpField: Int32Array | null = null;
+  private wpAge = 0;
+  private t = 0;
+
+  constructor(private host: BotHost) {}
+
+  add(id: string) { this.ids.add(id); this.brains.set(id, { seq: 0, lastX: 0, lastY: 0, stuckT: 0, jitterT: 0, jx: 0, jy: 0, pickT: 0 }); }
+  remove(id: string) { this.ids.delete(id); this.brains.delete(id); }
+  clear() { this.ids.clear(); this.brains.clear(); }
+  /** Nouvelle partie : on oublie la carte précédente. */
+  reset() { this.tiles = ""; this.grid = null; this.heartDist = null; this.wpId = ""; this.wpField = null; this.t = 0; }
+
+  private refresh() {
+    const s = this.host.state;
+    if (s.tiles === this.tiles && this.grid) return;
+    this.tiles = s.tiles;
+    this.grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
+    this.heartDist = bfs(this.grid, [{ tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) }]);
+    this.wpId = ""; this.wpField = null;
+  }
+
+  private alive(): Player[] {
+    const out: Player[] = [];
+    this.host.state.players.forEach((p) => { if (p.role === "hero" && p.alive) out.push(p); });
+    return out;
+  }
+
+  /** Objectif commun de l'équipe : coffre le plus proche (en début de partie), levier, puis le cœur. */
+  private field(): { f: Int32Array; lever: { x: number; y: number } | null } {
+    const s = this.host.state, g = this.grid!;
+    const done = this.wpId && (this.wpLever ? (s.features.get(this.wpId)?.v ?? 2) >= 2 : !s.pickups.has(this.wpId));
+    // on garde la cible un moment, sauf si elle est atteinte (évite d'hésiter entre deux coffres)
+    if (this.wpId && !done && this.wpField && this.wpAge < 40) {
+      const f = s.features.get(this.wpId);
+      return { f: this.wpField, lever: this.wpLever && f ? { x: f.x, y: f.y } : null };
+    }
+    this.wpId = ""; this.wpField = null; this.wpAge = 0;
+    const team = this.alive();
+    if (!team.length) return { f: this.heartDist!, lever: null };
+    const cx = team.reduce((a, p) => a + p.x, 0) / team.length, cy = team.reduce((a, p) => a + p.y, 0) / team.length;
+    let best: { id: string; x: number; y: number; lever: boolean } | null = null, bd = Infinity;
+    if (GAME.runTime - s.timer < EXPLORE_TIME) s.pickups.forEach((p, id) => {
+      if (p.kind === "potion") return;
+      const d = Math.hypot(p.x - cx, p.y - cy);
+      if (d < bd) { bd = d; best = { id, x: p.x, y: p.y, lever: false }; }
+    });
+    // un levier compte comme plus proche qu'un coffre : c'est l'objectif
+    s.features.forEach((f, id) => {
+      if (f.kind !== "lever" || f.v >= 2) return;
+      const d = Math.hypot(f.x - cx, f.y - cy) * 0.7;
+      if (d < bd) { bd = d; best = { id, x: f.x, y: f.y, lever: true }; }
+    });
+    if (!best) return { f: this.heartDist!, lever: null };
+    const b = best as { id: string; x: number; y: number; lever: boolean };
+    this.wpId = b.id; this.wpLever = b.lever;
+    this.wpField = bfs(g, [{ tx: Math.floor(b.x / TILE), ty: Math.floor(b.y / TILE) }]);
+    return { f: this.wpField, lever: b.lever ? { x: b.x, y: b.y } : null };
+  }
+
+  /** Appelé à chaque tick de simulation, avant le traitement des entrées des héros. */
+  tick(dt: number) {
+    const s = this.host.state;
+    if (!this.ids.size || !s.tiles || !s.heart) return;
+    this.refresh();
+    const g = this.grid!;
+    const run = s.phase === "run";
+    this.t += dt;
+    this.wpAge += dt;
+    const { f: field, lever } = run ? this.field() : { f: this.heartDist!, lever: null };
+    for (const id of this.ids) {
+      const p = s.players.get(id), h = this.host.hs.get(id), b = this.brains.get(id);
+      if (!p || !h || !b) continue;
+      const inp: HeroInput = { s: ++b.seq, mx: 0, my: 0, d: 0, a: 0, k: 0, q: 0, r: p.aim };
+      if (!run || !p.alive) { h.queue.push(inp); continue; }
+      // amélioration : la première proposée (souvent celle de sa classe)
+      b.pickT -= dt;
+      if (p.picks > 0 && p.choices.length && b.pickT <= 0) { b.pickT = 0.6; this.host.pickPerk(id, p.choices[0]); }
+
+      const ranged = p.cls === "ranger" || p.cls === "mage";
+      // cible : le monstre visible le plus proche
+      let target: { x: number; y: number } | null = null, td = ranged ? 250 : 95;
+      s.monsters.forEach((m) => {
+        const d = Math.hypot(m.x - p.x, m.y - p.y);
+        if (d < td && lineOfSight(g, p.x, p.y, m.x, m.y)) { td = d; target = m; }
+      });
+      const dh = Math.hypot(s.heart.x - p.x, s.heart.y - p.y);
+      const toHeart = field === this.heartDist;
+      let hitHeart = false;
+      if (!target && toHeart && dh < (ranged ? 200 : 80) && lineOfSight(g, p.x, p.y, s.heart.x, s.heart.y)) { target = s.heart; hitHeart = true; }
+
+      // déplacement : on descend le champ de distances vers l'objectif
+      const tx = Math.floor(p.x / TILE), ty = Math.floor(p.y / TILE);
+      const atLever = !!lever && Math.hypot(lever.x - p.x, lever.y - p.y) < 22;
+      const moving = toHeart ? dh > (ranged ? 150 : 50) : !atLever;
+      let mx = 0, my = 0;
+      if (moving) {
+        let best = field[ty * g.w + tx], bx = tx, by = ty;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (dx && dy && (!g.isFloor(tx + dx, ty) || !g.isFloor(tx, ty + dy))) continue;
+          const v = field[(ty + dy) * g.w + tx + dx];
+          if (v >= 0 && (best < 0 || v < best)) { best = v; bx = tx + dx; by = ty + dy; }
+        }
+        mx = (bx + 0.5) * TILE - p.x; my = (by + 0.5) * TILE - p.y;
+        // on attend un peu les autres si on est loin devant (l'équipe reste groupée)
+        const l = Math.hypot(mx, my) || 1; mx /= l; my /= l;
+      }
+      // coincé (contre un monstre, un coin de mur) : quelques pas de côté
+      b.stuckT = moving && Math.hypot(p.x - b.lastX, p.y - b.lastY) < 0.3 ? b.stuckT + dt : Math.max(0, b.stuckT - dt);
+      b.lastX = p.x; b.lastY = p.y;
+      if (b.stuckT > 0.8 && b.jitterT <= 0) { const a = Math.random() * Math.PI * 2; b.jx = Math.cos(a); b.jy = Math.sin(a); b.jitterT = 0.45; b.stuckT = 0; }
+      if (b.jitterT > 0) { b.jitterT -= dt; mx = b.jx; my = b.jy; }
+
+      const tgt = target as { x: number; y: number } | null;
+      const aim = tgt ? Math.atan2(tgt.y - p.y, tgt.x - p.x) : (mx || my ? Math.atan2(my, mx) : p.aim);
+      if (tgt && !hitHeart) {
+        if (ranged) { mx *= 0; my *= 0; if (td < 70) { mx = -Math.cos(aim) * 0.8; my = -Math.sin(aim) * 0.8; } }   // recule devant la mêlée
+        else if (td > 40) { mx = Math.cos(aim); my = Math.sin(aim); }                                              // fonce au contact
+        else { mx *= 0.3; my *= 0.3; }
+      }
+      // compétence : quand des monstres sont proches (prêtre : quand l'équipe est blessée)
+      let k = 0;
+      if (p.skillCd <= 0) {
+        if (p.cls === "priest") k = this.alive().some((o) => o.hp < o.maxHp * 0.6 && Math.hypot(o.x - p.x, o.y - p.y) < 160) ? 1 : 0;
+        else k = tgt && !hitHeart && td < (p.cls === "ranger" ? 220 : 100) ? 1 : 0;
+      }
+      const q = p.tomeN > 0 && tgt && !hitHeart && Math.random() < 0.02 ? 1 : 0;
+      // esquive de temps en temps quand un monstre colle de trop près
+      const d = tgt && !hitHeart && td < 45 && Math.random() < 0.02 ? 1 : 0;
+      inp.mx = mx; inp.my = my; inp.a = tgt ? 1 : 0; inp.k = k; inp.q = q; inp.d = d; inp.r = aim;
+      h.queue.push(inp);
+    }
+  }
+}
+
+/** Composition de l'équipe de bots selon leur nombre. */
+export function botClasses(n: number): HeroClass[] {
+  const order: HeroClass[] = ["warrior", "ranger", "priest", "mage"];
+  return order.slice(0, Math.max(1, Math.min(GAME.maxHeroes, n)));
+}
+export const botName = (cls: HeroClass) => `${CLASSES[cls].name} (bot)`;

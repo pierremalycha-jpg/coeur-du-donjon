@@ -7,6 +7,7 @@ export const Player = schema({
   cls: t.string().default("warrior"),     // warrior | ranger | mage | priest
   color: t.uint8().default(0),
   connected: t.boolean().default(true),
+  bot: t.boolean().default(false),        // héros-bot du mode solo (piloté par le serveur)
   // mouvement (doit correspondre à HeroMotion)
   x: t.number().default(0),
   y: t.number().default(0),

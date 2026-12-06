@@ -1,0 +1,39 @@
+/* Minimap : en haut à droite, sous le bouton de menu ; Tab l'agrandit au centre de l'écran. */
+#minimap {
+  --ratio: 1.333;
+  position: absolute; top: 56px; right: 10px; z-index: 30;
+  width: 216px; aspect-ratio: var(--ratio);
+  display: none; pointer-events: auto;
+  background: rgba(6, 5, 9, .82); border: 2px solid #3d3242; border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .55);
+}
+#minimap.on { display: block; }
+#minimap canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; border-radius: 4px; cursor: zoom-in; }
+#minimap[data-role="dm"] canvas { cursor: crosshair; }
+#minimap .mm-key {
+  position: absolute; left: 4px; bottom: 4px; font-size: 10px; line-height: 1; padding: 2px 4px;
+  color: #cfc6bb; background: rgba(0, 0, 0, .6); border: 1px solid #3d3242; border-radius: 3px; pointer-events: none;
+}
+#minimap.big {
+  top: 50%; left: 50%; right: auto; transform: translate(-50%, -52%); z-index: 60;
+  width: min(86vw, calc(78vh * var(--ratio)));
+  border-color: #6a5a40; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .72), 0 8px 30px rgba(0, 0, 0, .7);
+}
+#minimap.big canvas { cursor: default; }
+#minimap.big[data-role="dm"] canvas { cursor: crosshair; }
+#minimap.big .mm-key { display: none; }
+#minimap .mm-legend {
+  position: absolute; left: 0; right: 0; top: 100%; margin-top: 8px; display: none;
+  justify-content: center; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; color: #e8dfd2; text-shadow: 0 1px 2px #000;
+}
+#minimap.big .mm-legend { display: flex; }
+#minimap .mm-legend .hint { color: #a39a8f; }
+#minimap .lg { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; border: 1.5px solid #000; }
+#minimap .lg.me { border-radius: 50%; background: #4fc3f7; border-color: #fff; }
+#minimap .lg.hero { border-radius: 50%; background: #ffb74d; }
+#minimap .lg.mon { border-radius: 50%; background: #a35cff; }
+#minimap .lg.chest { background: #e8b65a; }
+#minimap .lg.mimic { background: #b06bff; }
+#minimap .lg.lever { border-radius: 50%; background: transparent; border: 2.5px solid #ffd65a; }
+#minimap .lg.heart { background: #ff3048; transform: rotate(45deg) scale(.85); }
+@media (max-height: 640px) { #minimap:not(.big) { width: 170px; } }
