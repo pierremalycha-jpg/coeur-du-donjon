@@ -8,9 +8,12 @@ import { CLASS_IDS, GAME, HERO_COLORS, TILE, type Biome, type HeroClass } from "
 import { FLOOR, Grid, LAVA, WATER, mulberry32, tileInRect, type Rect } from "../../shared/dungeon";
 import { LOOKS, PARALLAX_SIZE, WALL_PIPE, biomeFloor, biomeTorch, biomeWallFace, biomeWallTop, parallaxTextures, pickProp, terrainFrames, terrainTile } from "./biomes";
 import {
-  HEART_PAL, HERO_DIRS, ITEMS, LAIR_GLOW, MON, PAL, TORCH, floorTile, heroGrid, lairGrid, rasterize, teamPalette, type HeroDir,
+  HEART_PAL, HERO_DIRS, ITEMS, LAIR_GLOW, MON, PAL, TORCH, floorTile, lairGrid, rasterize, type HeroDir,
   type FloorStyle, type PixImage,
 } from "./pixelart";
+import { heroHD } from "./hdheroes";
+import { monHD } from "./hdmonsters";
+import { heldWeaponHD } from "./weapons";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -56,16 +59,17 @@ export const MON_FRAMES = 2;
 
 export function makeTextures(scene: Phaser.Scene) {
   // Héros : une texture par classe, couleur d'équipe et image de marche
+  // (dessin détaillé à l'échelle 1 : même taille de texture que l'ancienne grille ×2, deux fois plus de détail)
   CLASS_IDS.forEach((cls) => HERO_COLORS.forEach((col, i) => {
-    const pal = teamPalette(col);
     // une texture par orientation (face, dos, profil) et image de marche
     for (const d of HERO_DIRS) for (let f = 0; f < HERO_FRAMES; f++) {
-      pixTex(scene, heroTexKey(`hero_${cls}_${i}`, d, f), rasterize(heroGrid(cls, f, d), pal, { shadow: 0.9 }));
+      pixTex(scene, heroTexKey(`hero_${cls}_${i}`, d, f), heroHD(cls, f, d, col), 1);
     }
   }));
-  // Monstres (2 images d'animation chacun)
+  // Monstres (2 images d'animation chacun), version détaillée quand elle existe
   for (const k of Object.keys(MON)) MON[k].forEach((g, f) => {
-    pixTex(scene, `mon_${k}${f ? `_${f}` : ""}`, rasterize(g, PAL, { shadow: 0.8 }));
+    const hd = monHD(k, f);
+    pixTex(scene, `mon_${k}${f ? `_${f}` : ""}`, hd ?? rasterize(g, PAL, { shadow: 0.8 }), hd ? 1 : 2);
   });
   // Repaires du Maître : une texture par espèce produite (2 images : les yeux clignent)
   for (const [k, [hi, lo]] of Object.entries(LAIR_GLOW)) for (let f = 0; f < 2; f++) {
@@ -74,6 +78,9 @@ export function makeTextures(scene: Phaser.Scene) {
   // Objets, pièges, armes, projectiles
   const flat = new Set(["spikes_idle", "spikes_on", "pit_closed", "pit_open", "flames_grate"]);
   for (const k of Object.keys(ITEMS)) {
+    // armes tenues en main : version détaillée
+    const hd = k.startsWith("w_") ? heldWeaponHD(k.slice(2)) : null;
+    if (hd) { pixTex(scene, k, hd, 1); continue; }
     pixTex(scene, k, rasterize(ITEMS[k], k === "heart" ? HEART_PAL : PAL, { outline: !flat.has(k), shadow: k === "chest" ? 0.9 : 0 }));
   }
   pixTex(scene, "torch", rasterize(TORCH));
@@ -143,10 +150,10 @@ export function makeTextures(scene: Phaser.Scene) {
 
 /** Icône de classe pour le salon (canvas DOM). */
 export function classIcon(cls: HeroClass, color: number): HTMLCanvasElement {
-  const img = rasterize(heroGrid(cls, 0), teamPalette(color), { shadow: 0.9 });
+  const img = heroHD(cls, 0, "down", color);
   const cv = document.createElement("canvas");
-  cv.width = img.w * 3; cv.height = img.h * 3;
-  blit(cv.getContext("2d")!, img, 0, 0, 3);
+  cv.width = img.w * 2; cv.height = img.h * 2;
+  blit(cv.getContext("2d")!, img, 0, 0, 2);
   cv.style.imageRendering = "pixelated";
   return cv;
 }
@@ -165,10 +172,18 @@ export function paletteIcon(kind: string): HTMLCanvasElement {
     // repaire : le tertre en fond, le monstre produit devant
     const k = kind.slice(5), g = LAIR_GLOW[k];
     if (g) blit(c, rasterize(lairGrid(0), { ...PAL, "@": g[0], "%": g[1] }), -2, 6, 2);
-    if (MON[k]) blit(c, rasterize(MON[k][0], PAL), 22, 14, 1.6);
+    if (MON[k]) { const m = monHD(k, 0); if (m) { c.imageSmoothingEnabled = false; c.drawImage(toCanvas(m), 20, 12, m.w * 0.8, m.h * 0.8); } else blit(c, rasterize(MON[k][0], PAL), 22, 14, 1.6); }
     return cv;
   }
-  if (MON[kind]) return pix(rasterize(MON[kind][0], PAL)), cv;
+  if (MON[kind]) {
+    // version détaillée, réduite pour tenir dans l'icône si besoin
+    const m = monHD(kind, 0);
+    if (!m) return pix(rasterize(MON[kind][0], PAL)), cv;
+    const k = Math.min(1, 46 / Math.max(m.w, m.h));
+    c.imageSmoothingEnabled = k < 1;
+    c.drawImage(toCanvas(m), Math.floor((48 - m.w * k) / 2), Math.floor((48 - m.h * k) / 2), m.w * k, m.h * k);
+    return cv;
+  }
   if (kind === "spikes") return pix(rasterize(ITEMS.spikes_on, PAL, { outline: false })), cv;
   if (kind === "pit") return pix(rasterize(ITEMS.pit_open, PAL, { outline: false })), cv;
   if (kind === "dark") {
