@@ -9,7 +9,7 @@ import {
   holyRadius, meleeReach, novaRadius, whirlRadius, SPELLS, spawnMinDistNow, FLAMES, type MonsterKind, type SpellKind, type TrapKind,
   ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, isBiome, type Biome, type TomeKind,
 } from "../../shared/constants";
-import { FLOOR, Grid, LAVA, WATER, flameDir, tileInRect, type Rect } from "../../shared/dungeon";
+import { FLOOR, GATE, Grid, LAVA, WATER, flameDir, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
 import { HERO_FRAMES, MON_FRAMES, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
 import { LOOKS } from "./biomes";
@@ -115,6 +115,10 @@ export class GameScene extends Phaser.Scene {
   pickups = new Map<string, Phaser.GameObjects.Image>();
   zones = new Map<string, Phaser.GameObjects.Image>();
   feats = new Map<string, FeatView>();
+  /** Grilles de la chambre du cœur (une image par tuile fermée) et dernière carte reçue. */
+  gateImgs = new Map<number, Phaser.GameObjects.Image>();
+  lastTiles = "";
+  cullT = 0;
   heartImg?: Phaser.GameObjects.Image;
   heartGlow?: Phaser.GameObjects.Image;
   torchGlows: Phaser.GameObjects.Image[] = [];
@@ -376,12 +380,14 @@ export class GameScene extends Phaser.Scene {
     const er = s.entranceRoom;
     this.entrance = er && er.length === 4 ? { x: er[0], y: er[1], w: er[2], h: er[3] } : null;
     const special: { style: FloorStyle; rect: Rect }[] = [];
-    s.features?.forEach((f: any) => special.push({ style: f.kind as FloorStyle, rect: { x: f.rx, y: f.ry, w: f.rw, h: f.rh } }));
+    s.features?.forEach((f: any) => { if (f.kind !== "lever") special.push({ style: f.kind as FloorStyle, rect: { x: f.rx, y: f.ry, w: f.rw, h: f.rh } }); });
     this.biome = isBiome(s.biome) ? s.biome : "crypt";
     const look = LOOKS[this.biome];
     const blocked = new Set<number>();
     s.pickups?.forEach((p: any) => blocked.add(Math.floor(p.y / TILE) * s.mapW + Math.floor(p.x / TILE)));
-    const decor = makeMapTexture(this, this.grid, s.seed, this.entrance,
+    // la carte est dessinée grilles levées (sol dessous) ; les grilles sont des images posées par-dessus
+    const openGrid = new Grid(this.grid.w, this.grid.h, this.grid.tiles.map((t) => (t === GATE ? FLOOR : t)));
+    const decor = makeMapTexture(this, openGrid, s.seed, this.entrance,
       { tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) }, special, this.biome, blocked);
     // lumières du lieu : torches qui vacillent, cristaux et lave qui pulsent doucement
     for (const l of decor.lights) {
@@ -428,6 +434,22 @@ export class GameScene extends Phaser.Scene {
     this.heartGlow = this.add.image(s.heart.x, s.heart.y - 14, "glow").setDepth(9).setBlendMode(Phaser.BlendModes.ADD).setTint(0xff3050).setScale(2.4);
     this.heartImg = this.add.image(s.heart.x, s.heart.y - 10, "heart").setDepth(10);
     this.heartLastHp = s.heart.hp;
+    this.lastTiles = s.tiles;
+    if (!this.textures.exists("gate")) {
+      // herse : barreaux de fer sur fond sombre
+      const g = this.make.graphics({ x: 0, y: 0 }, false);
+      g.fillStyle(0x0c0a10, 0.55).fillRect(0, 0, TILE, TILE);
+      g.fillStyle(0x3a3a46, 1); for (let i = 0; i < 4; i++) g.fillRect(3 + i * 8, 0, 3, TILE);
+      g.fillStyle(0x6a6a7a, 1); for (let i = 0; i < 4; i++) g.fillRect(3 + i * 8, 0, 1, TILE);
+      g.fillStyle(0x2a2a34, 1).fillRect(0, 9, TILE, 3).fillRect(0, 22, TILE, 3);
+      g.fillStyle(0xff3a5a, 0.9); for (let i = 0; i < 4; i++) g.fillTriangle(2 + i * 8, TILE, 7 + i * 8, TILE, 4.5 + i * 8, TILE - 5);
+      g.generateTexture("gate", TILE, TILE); g.destroy();
+    }
+    this.grid.tiles.forEach((t, i) => {
+      if (t !== GATE) return;
+      const x = (i % this.grid!.w) * TILE, y = Math.floor(i / this.grid!.w) * TILE;
+      this.gateImgs.set(i, this.add.image(x, y, "gate").setOrigin(0).setDepth(8));
+    });
     // brouillard au quart de la résolution : 16 fois moins de pixels à repeindre à chaque image, et des bords doux
     this.fog = this.add.renderTexture(0, 0, Math.ceil(W / FOG_K), Math.ceil(H / FOG_K)).setOrigin(0).setScale(FOG_K).setDepth(50);
 
@@ -458,6 +480,15 @@ export class GameScene extends Phaser.Scene {
 
   /** Parallaxe, reflets de l'eau et de la lave, petits effets des décors, lumières des héros. */
   updateAmbience(dt: number) {
+    // carte vaste : on ne dessine que les lueurs et les reflets proches de l'écran
+    this.cullT -= dt;
+    if (this.cullT <= 0) {
+      this.cullT = 0.25;
+      const wv = this.cameras.main.worldView, m = 160;
+      const inView = (x: number, y: number) => x > wv.x - m && x < wv.right + m && y > wv.y - m && y < wv.bottom + m;
+      for (const g of this.torchGlows) g.setVisible(inView(g.x, g.y));
+      for (const t of this.terrainFx) { const v = inView(t.img.x, t.img.y); t.img.setVisible(v); t.glow?.setVisible(v); }
+    }
     const cam = this.cameras.main, w = cam.width, h = cam.height, z = cam.zoom, now = this.time.now;
     // Parallaxe : chaque plan couvre l'écran ; plus il est loin, moins il suit la caméra et le zoom
     const cx = cam.scrollX + w / 2, cy = cam.scrollY + h / 2;
@@ -604,6 +635,7 @@ export class GameScene extends Phaser.Scene {
     this.fogRim?.destroy(); this.fogRim = undefined;
     this.heartImg?.destroy(); this.heartImg = undefined;
     this.heartGlow?.destroy(); this.heartGlow = undefined;
+    this.gateImgs.forEach((g) => g.destroy()); this.gateImgs.clear(); this.lastTiles = "";
     this.torchGlows.forEach((g) => g.destroy()); this.torchGlows = [];
     this.parallax.forEach((l) => l.ts.destroy()); this.parallax = [];
     this.terrainFx.forEach((t) => { t.img.destroy(); t.glow?.destroy(); }); this.terrainFx = [];
@@ -641,6 +673,16 @@ export class GameScene extends Phaser.Scene {
       else this.clearWorld();
     }
     if (!this.grid) return;
+    if (s.tiles && s.tiles !== this.lastTiles) {
+      // les grilles se sont levées : nouvelle grille de collision, les herses remontent
+      this.lastTiles = s.tiles;
+      this.grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
+      for (const [i, img] of [...this.gateImgs]) {
+        if (this.grid.tiles[i] === GATE) continue;
+        this.gateImgs.delete(i);
+        this.tweens.add({ targets: img, y: img.y - TILE, alpha: 0, duration: 900, ease: "Quad.easeIn", onComplete: () => img.destroy() });
+      }
+    }
 
     const poss = this.role === "dm" && !!s.possessed;
     if (poss !== this.possessed) {
@@ -1253,9 +1295,20 @@ export class GameScene extends Phaser.Scene {
       if (!v) {
         const treasure = f.kind === "treasure";
         const icon = f.kind === "library" || f.kind === "forge" || f.kind === "prison";
-        const img = this.add.image(f.x, f.y - (treasure ? 0 : 6), treasure ? "gold" : icon ? `it_${f.kind}` : f.kind).setDepth(treasure ? 3 : 12);
+        if (f.kind === "lever" && !this.textures.exists("lever_base")) {
+          // socle de pierre et fente ; la manette est dessinée à part (elle bascule)
+          const g = this.make.graphics({ x: 0, y: 0 }, false);
+          g.fillStyle(0x000000, 0.35).fillEllipse(16, 27, 28, 8);
+          g.fillStyle(0x4a4450, 1).fillRect(6, 14, 20, 12);
+          g.fillStyle(0x6c6474, 1).fillRect(6, 14, 20, 3);
+          g.fillStyle(0x1a1620, 1).fillRect(14, 15, 4, 9);
+          g.lineStyle(2, 0x1a1620, 1).strokeRect(6, 14, 20, 12);
+          g.generateTexture("lever_base", 32, 32); g.destroy();
+        }
+        const img = this.add.image(f.x, f.y - (treasure ? 0 : 6), treasure ? "gold" : icon ? `it_${f.kind}` : f.kind === "lever" ? "lever_base" : f.kind).setDepth(treasure ? 3 : 12);
+        if (f.kind === "lever") img.setScale(1.5);
         if (icon) img.setScale(f.kind === "prison" ? 0.56 : 0.48);
-        const GLOW: Record<string, number> = { fountain: 0x60c0ff, altar: 0xb060ff, library: 0xa070ff, forge: 0xff8030, prison: 0x9fb8d0 };
+        const GLOW: Record<string, number> = { fountain: 0x60c0ff, altar: 0xb060ff, library: 0xa070ff, forge: 0xff8030, prison: 0x9fb8d0, lever: 0xffd040 };
         const glow = this.add.image(f.x, f.y - 10, "glow").setDepth(11).setBlendMode(Phaser.BlendModes.ADD)
           .setTint(GLOW[f.kind] ?? 0xffd060).setScale(treasure ? 3.2 : 2.2);
         const g = this.add.graphics().setDepth(2);
@@ -1270,7 +1323,7 @@ export class GameScene extends Phaser.Scene {
             deco.push(this.add.image(tx * TILE, ty * TILE, "gold").setDepth(3).setScale(0.7 + Math.random() * 0.4).setFlipX(Math.random() < 0.5));
           }
         }
-        const NAMES: Record<string, string> = { fountain: "Fontaine de soin", altar: "Autel maudit", treasure: "Salle au trésor", library: "Bibliothèque", forge: "Forge", prison: "Prison" };
+        const NAMES: Record<string, string> = { fountain: "Fontaine de soin", altar: "Autel maudit", treasure: "Salle au trésor", library: "Bibliothèque", forge: "Forge", prison: "Prison", lever: "Levier" };
         const name = NAMES[f.kind] ?? f.kind;
         const label = this.add.text(f.x, f.y - 40, name, {
           fontFamily: "Segoe UI, system-ui, sans-serif", fontSize: "11px", color: "#e8dcc0", stroke: "#000", strokeThickness: 3, resolution: 2,
@@ -1324,6 +1377,24 @@ export class GameScene extends Phaser.Scene {
           if (this.heroCanSee(f.x, f.y) && Math.random() < dt * (lib ? 5 : 9)) {
             if (lib) this.ember(f.x, f.y - 24, 0xc090ff, 36);
             else this.sparks(f.x + 4, f.y - 12, 0, -1, 0xffb040, 2, 120);
+          }
+        }
+      } else if (f.kind === "lever") {
+        // Levier : manette qui bascule ; tant qu'il n'est pas actionné, une lueur dorée perce le brouillard
+        const pulled = f.v >= 2, R = ROOMS.lever.radius, k = pulled ? 1 : Math.min(1, f.v);
+        const a = -0.9 + 1.8 * k, hx = f.x, hy = f.y + 6;
+        v.g.setDepth(12.5);
+        v.g.lineStyle(4, 0x2a2430, 1).lineBetween(hx, hy, hx + Math.sin(a) * 26, hy - Math.cos(a) * 26);
+        v.g.lineStyle(2, 0xb8b0c0, 1).lineBetween(hx, hy, hx + Math.sin(a) * 25, hy - Math.cos(a) * 25);
+        v.g.fillStyle(pulled ? 0x60e080 : 0xe04040, 1).fillCircle(hx + Math.sin(a) * 26, hy - Math.cos(a) * 26, 5);
+        v.glow.setDepth(pulled ? 11 : 51).setTint(pulled ? 0x60e080 : 0xffd040)
+          .setAlpha(pulled ? 0.25 : 0.35 + 0.25 * Math.sin(t * 3)).setScale(pulled ? 1.6 : 2.6 + 0.3 * Math.sin(t * 3));
+        if (!pulled) {
+          v.g.lineStyle(1.5, 0xffd040, 0.3 + 0.15 * Math.sin(t * 2.5)).strokeCircle(f.x, f.y, R);
+          if (f.v > 0) {
+            v.g.lineStyle(5, 0x000000, 0.5).strokeCircle(f.x, f.y - 6, 34);
+            v.g.lineStyle(4, 0xffd040, 0.9).beginPath();
+            v.g.arc(f.x, f.y - 6, 34, -Math.PI / 2, -Math.PI / 2 + Math.min(1, f.v) * Math.PI * 2); v.g.strokePath();
           }
         }
       } else if (f.kind === "prison") {
@@ -2373,6 +2444,18 @@ export class GameScene extends Phaser.Scene {
         play("anvil", m);
         break;
       }
+      case "lever":
+        this.ring(m.x, m.y, 50, 0xffd040, 500);
+        this.sparks(m.x, m.y - 10, 0, -1, 0xffd040, 16, 220);
+        this.floatText(m.x, m.y - 44, `Levier ${m.n}/${m.of}`, "#ffe080", 16, 1800);
+        if (this.heroCanSee(m.x, m.y)) this.shake(140, 0.004);
+        play("anvil", m);
+        break;
+      case "gates":
+        this.ring(m.x, m.y, 120, 0xff4060, 900);
+        this.shake(380, 0.008);
+        play("chains", m);
+        break;
       case "free":
         this.ring(m.x, m.y, 60, 0x80f0a0, 600);
         this.burst(m.x, m.y, 0xa0f0b0, 20, 200);

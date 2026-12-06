@@ -4,8 +4,8 @@
 // ─────────────────────────────────────────────────────────────
 
 export const TILE = 32;
-export const MAP_W = 72;
-export const MAP_H = 52;
+export const MAP_W = 128;   // carte 3,3 fois plus vaste qu'au début (72 × 52)
+export const MAP_H = 96;
 
 /** Pas fixe de simulation des entrées héros (client et serveur). */
 export const INPUT_DT = 1 / 60;
@@ -16,33 +16,33 @@ export const PATCH_RATE_MS = 1000 / 30;
 
 export const GAME = {
   maxHeroes: 4,
-  prepTime: 35,           // s — phase de préparation du Maître du Donjon
+  prepTime: 45,           // s — phase de préparation du Maître du Donjon
   runTime: 240,           // s — temps imparti aux héros
   endTime: 12,            // s — écran de fin avant retour au salon
-  heartHp: 2600,             // PV du cœur pour 1 héros
-  heartHpPerExtraHero: 0.6,  // +60 % par héros supplémentaire
+  heartHp: 8500,             // PV du cœur pour 1 héros
+  heartHpPerExtraHero: 0.8,  // +80 % par héros supplémentaire
   manaPerExtraHero: 0.35,    // +35 % de régénération de mana par héros supplémentaire
   heartRadius: 26,
   heartPulseEvery: 5,     // s — onde de choc défensive du cœur
   heartPulseRange: 4.5 * TILE,
-  heartPulseDmg: 20,
+  heartPulseDmg: 28,
   heartPulseKnock: 520,
-  manaStart: 40,
+  manaStart: 60,
   manaMax: 120,
   soulMana: 18,           // mana gagné par le Maître à chaque héros mis K.O.
   panicRegen: 1.4,        // régénération ×1,4 quand le cœur est sous 50 %
-  manaRegenStart: 3,      // mana/s en début de partie
+  manaRegenStart: 4,      // mana/s en début de partie
   manaRegenEnd: 6.5,      // mana/s en fin de partie (le MJ monte en puissance)
-  prepGold: 220,
+  prepGold: 350,
   heroVision: 7 * TILE,
   spawnMinDist: 7.5 * TILE, // le MJ ne peut pas faire apparaître dans la vision des héros
   trapMinDist: 4 * TILE,
-  maxMonsters: 35,
+  maxMonsters: 50,
   potionDropChance: 0.2,
 };
 
 /** Salles spéciales placées par la génération du donjon. */
-export type FeatureKind = "fountain" | "altar" | "treasure" | "library" | "forge" | "prison";
+export type FeatureKind = "fountain" | "altar" | "treasure" | "library" | "forge" | "prison" | "lever";
 export const ROOMS = {
   // Fontaine de soin : soigne les héros proches, puis se tarit (se remplit lentement)
   fountain: { radius: 1.7 * TILE, heal: 14, capacity: 260, refill: 2.5 },
@@ -56,6 +56,8 @@ export const ROOMS = {
   forge: { radius: 1.2 * TILE, activate: 1.5 },
   // Prison : rester 2,5 s près de la cage libère un chevalier qui combat aux côtés des héros
   prison: { radius: 1.5 * TILE, activate: 2.5, guards: ["grunt", "archer", "grunt"] as const },
+  // Leviers : la chambre du cœur reste fermée par des grilles tant que les héros ne les ont pas tous actionnés
+  lever: { radius: 1.3 * TILE, activate: 1.5, count: 3 },
 };
 
 /** Chevalier libéré de la prison (allié contrôlé par le serveur). */
@@ -90,8 +92,8 @@ export const HERO = {
   comboMult: 1.7,
   comboKnock: 520,
   respawn: 6,
-  xpBase: 80,
-  xpPerLevel: 45,
+  xpBase: 170,
+  xpPerLevel: 100,
   shareXp: 0.5,             // part d'XP donnée aux autres héros
 };
 
@@ -173,7 +175,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
   // Le nécromancien n'attaque pas : il garde ses distances et relève des squelettes.
   // Le frapper pendant son incantation (cercle violet) l'interrompt.
   // Boss : jamais posé par le Maître, il se réveille quand le cœur tombe à 50 %
-  boss: { name: "Gardien du cœur", hp: 1700, speed: 70, radius: 24, dmg: 30, range: 58, windup: 0.85, recover: 0.8, xp: 300, cost: 0, prepCost: 0, knock: 620, aggro: 99 * TILE },
+  boss: { name: "Gardien du cœur", hp: 2200, speed: 70, radius: 24, dmg: 30, range: 58, windup: 0.85, recover: 0.8, xp: 300, cost: 0, prepCost: 0, knock: 620, aggro: 99 * TILE },
   lich: { name: "Liche", hp: 1000, speed: 62, radius: 18, dmg: 14, range: 8 * TILE, windup: 0.8, recover: 0.55, xp: 300, cost: 0, prepCost: 0, knock: 160, aggro: 99 * TILE },
   spider: { name: "Reine araignée", hp: 1600, speed: 96, radius: 22, dmg: 24, range: 40, windup: 0.5, recover: 0.6, xp: 300, cost: 0, prepCost: 0, knock: 420, aggro: 99 * TILE },
   // petite araignée pondue par la Reine (jamais posée par le Maître)
@@ -185,7 +187,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
 
 export const BOSS = {
   wakeAt: 0.5,              // fraction des PV du cœur qui réveille le Gardien
-  hpPerExtraHero: 0.75,
+  hpPerExtraHero: 1.0,
   enragedSpeed: 100,        // sous 50 % de PV : plus rapide, nova et invocations
   slamHalfArc: Math.PI * 0.45,
   charge: { windup: 0.75, speed: 540, time: 0.55, dmg: 26, knock: 680, minDist: 3 * TILE, maxDist: 9 * TILE },

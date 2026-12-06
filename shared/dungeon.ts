@@ -2,13 +2,15 @@
 //  Génération procédurale du donjon + utilitaires de grille.
 //  Déterministe à partir d'une graine (seed).
 // ─────────────────────────────────────────────────────────────
-import { BIOME_IDS, MAP_H, MAP_W, TILE, type Biome, type FeatureKind } from "./constants";
+import { BIOME_IDS, MAP_H, MAP_W, ROOMS, TILE, type Biome, type FeatureKind } from "./constants";
 
 export const WALL = 0;
 export const FLOOR = 1;
 /** Terrains praticables particuliers : l'eau ralentit les héros, la lave les brûle. */
 export const WATER = 2;
 export const LAVA = 3;
+/** Grille fermée devant la chambre du cœur : un mur tant que les leviers ne sont pas tous actionnés. */
+export const GATE = 4;
 
 export interface Rect { x: number; y: number; w: number; h: number }
 
@@ -20,8 +22,10 @@ export interface Dungeon {
   entrance: number;   // index de la salle d'entrée
   heartRoom: number;  // index de la salle du cœur
   chests: { tx: number; ty: number }[];
-  /** Salles spéciales : fontaine de soin, autel du pacte, salle au trésor. */
+  /** Salles spéciales : fontaine de soin, autel du pacte, salle au trésor, leviers. */
   special: { kind: FeatureKind; room: number }[];
+  /** Grilles de la chambre du cœur : index de tuile et terrain d'origine (rendu à l'ouverture). */
+  gates: { i: number; t: number }[];
   biome: Biome;
 }
 
@@ -42,7 +46,7 @@ export class Grid {
 
   static fromString(w: number, h: number, s: string) {
     const t = new Uint8Array(w * h);
-    for (let i = 0; i < t.length; i++) { const c = s.charCodeAt(i) - 48; t[i] = c >= 1 && c <= 3 ? c : WALL; }
+    for (let i = 0; i < t.length; i++) { const c = s.charCodeAt(i) - 48; t[i] = c >= 1 && c <= 4 ? c : WALL; }
     return new Grid(w, h, t);
   }
   toString() {
@@ -52,7 +56,8 @@ export class Grid {
   }
   isFloor(tx: number, ty: number) {
     if (tx < 0 || ty < 0 || tx >= this.w || ty >= this.h) return false;
-    return this.tiles[ty * this.w + tx] !== WALL;
+    const t = this.tiles[ty * this.w + tx];
+    return t !== WALL && t !== GATE;
   }
   /** Type de terrain d'une tuile (WALL hors de la carte). */
   tileAt(tx: number, ty: number) {
@@ -129,8 +134,18 @@ export const biomeOfSeed = (seed: number): Biome => BIOME_IDS[(seed >>> 3) % BIO
 /**
  * Génère un donjon : salles rectangulaires reliées par des couloirs de 3 tuiles.
  * Le plan (salles, couloirs, coffres) ne dépend que de la graine ; le lieu y ajoute son terrain.
+ * Si les grilles de la chambre du cœur coupaient une autre salle du reste du donjon,
+ * on retire un autre plan (dérivé de la même graine : le résultat reste déterministe).
  */
 export function generateDungeon(seed: number, biome: Biome = biomeOfSeed(seed)): Dungeon {
+  for (let k = 0; k < 20; k++) {
+    const d = generatePlan((seed + Math.imul(k, 0x9e3779b1)) >>> 0, biome);
+    if (d) return d;
+  }
+  return generatePlan(seed, biome, true)!;
+}
+
+function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null {
   const rnd = mulberry32(seed);
   const ri = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
   const w = MAP_W, h = MAP_H;
@@ -138,7 +153,7 @@ export function generateDungeon(seed: number, biome: Biome = biomeOfSeed(seed)):
   const rooms: Rect[] = [];
 
   // 1) Placement des salles sans chevauchement
-  for (let tries = 0; tries < 400 && rooms.length < 13; tries++) {
+  for (let tries = 0; tries < 4000 && rooms.length < 40; tries++) {
     const rw = ri(7, 13), rh = ri(6, 10);
     const r = { x: ri(2, w - rw - 2), y: ri(2, h - rh - 2), w: rw, h: rh };
     const overlaps = rooms.some(o =>
@@ -169,7 +184,8 @@ export function generateDungeon(seed: number, biome: Biome = biomeOfSeed(seed)):
     edges.push(best);
     inTree.add(best[1]);
   }
-  for (let k = 0; k < 3; k++) {
+  // peu de boucles : le donjon reste un dédale où l'on revient sur ses pas
+  for (let k = 0; k < 4; k++) {
     const a = ri(0, rooms.length - 1), b = ri(0, rooms.length - 1);
     if (a !== b) edges.push([a, b]);
   }
@@ -179,7 +195,15 @@ export function generateDungeon(seed: number, biome: Biome = biomeOfSeed(seed)):
     if (tx > 0 && ty > 0 && tx < w - 1 && ty < h - 1) corr[ty * w + tx] = Math.max(corr[ty * w + tx], axis ? 2 : 1);
   };
   const carveCorridor = (a: number, b: number) => {
-    const A = centers[a], B = centers[b];
+    const A0 = centers[a], B0 = centers[b];
+    // couloir sinueux : souvent un détour par un point intermédiaire (deux coudes de plus)
+    if (rnd() < 0.65) {
+      const M = { tx: ri(Math.max(3, Math.min(A0.tx, B0.tx) - 6), Math.min(w - 4, Math.max(A0.tx, B0.tx) + 6)),
+                  ty: ri(Math.max(3, Math.min(A0.ty, B0.ty) - 6), Math.min(h - 4, Math.max(A0.ty, B0.ty) + 6)) };
+      carveLeg(A0, M); carveLeg(M, B0);
+    } else carveLeg(A0, B0);
+  };
+  const carveLeg = (A: { tx: number; ty: number }, B: { tx: number; ty: number }) => {
     const horizFirst = rnd() < 0.5;
     const hLine = (y: number, x0: number, x1: number) => {
       for (let x = Math.min(x0, x1) - 1; x <= Math.max(x0, x1) + 1; x++)
@@ -193,6 +217,15 @@ export function generateDungeon(seed: number, biome: Biome = biomeOfSeed(seed)):
     else { vLine(A.tx, A.ty, B.ty); hLine(B.ty, A.tx, B.tx); }
   };
   for (const [a, b] of edges) carveCorridor(a, b);
+  // culs-de-sac : des couloirs qui ne mènent qu'à une petite alcôve
+  for (let k = 0; k < 14; k++) {
+    const c = centers[ri(0, rooms.length - 1)];
+    const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][ri(0, 3)];
+    const len = ri(10, 20);
+    const E = { tx: Math.max(3, Math.min(w - 4, c.tx + dx * len)), ty: Math.max(3, Math.min(h - 4, c.ty + dy * len)) };
+    carveLeg(c, E);
+    for (let y = E.ty - 1; y <= E.ty + 1; y++) for (let x = E.tx - 1; x <= E.tx + 1; x++) carve(x, y);
+  }
 
   // 3) Entrée = salle la plus à gauche ; cœur = salle la plus éloignée (BFS)
   let entrance = 0;
@@ -220,7 +253,40 @@ export function generateDungeon(seed: number, biome: Biome = biomeOfSeed(seed)):
   if (others.length > 2) special.push({ kind: "prison", room: take(Math.floor(others.length * (0.5 + 0.5 * rnd()))).i });
   if (others.length > 2) special.push({ kind: "library", room: take(Math.floor(rnd() * others.length)).i });
   if (others.length > 2) special.push({ kind: "forge", room: take(Math.floor(rnd() * others.length)).i });
+  // Leviers : dans des salles éloignées du cœur et les unes des autres (tirage du plus éloigné)
+  {
+    const cand = others.filter((o) => o.d > 0).map((o) => o.i);
+    const picked: number[] = [heartRoom];
+    const cd = (i: number) => roomCenter(rooms[i]);
+    for (let k = 0; k < ROOMS.lever.count && cand.length; k++) {
+      let best = -1, bd = -1;
+      cand.forEach((i, j) => {
+        const dmin = Math.min(...picked.map((q) => Math.hypot(cd(i).tx - cd(q).tx, cd(i).ty - cd(q).ty)));
+        if (dmin > bd) { bd = dmin; best = j; }
+      });
+      const i = cand.splice(best, 1)[0];
+      others.splice(others.findIndex((o) => o.i === i), 1);
+      picked.push(i);
+      special.push({ kind: "lever", room: i });
+    }
+  }
   const isSpecial = (i: number) => special.some((sp) => sp.room === i);
+
+  // Grilles : toutes les tuiles praticables juste autour de la chambre du cœur
+  const hr = rooms[heartRoom];
+  const ring: number[] = [];
+  for (let y = hr.y - 1; y <= hr.y + hr.h; y++) for (let x = hr.x - 1; x <= hr.x + hr.w; x++) {
+    if (tileInRect(x, y, hr)) continue;
+    if (x > 0 && y > 0 && x < w - 1 && y < h - 1 && tiles[y * w + x] !== WALL) ring.push(y * w + x);
+  }
+  // les grilles ne doivent isoler que la chambre du cœur
+  if (!force) {
+    const closed = tiles.slice();
+    for (const i of ring) closed[i] = WALL;
+    const reach = bfs(new Grid(w, h, closed), [roomCenter(rooms[entrance])]);
+    if (rooms.some((r, i) => i !== heartRoom && reach[roomCenter(r).ty * w + roomCenter(r).tx] < 0)) return null;
+    if (reach[roomCenter(hr).ty * w + roomCenter(hr).tx] >= 0) return null;
+  }
 
   // 5) Terrain du lieu (tirages à part : le plan reste le même d'un lieu à l'autre)
   applyBiome(biome, mulberry32(seed ^ 0x5bd1e995), { w, h, tiles, rooms, corr, plain: (i) => i !== entrance && i !== heartRoom && !isSpecial(i) });
@@ -249,7 +315,9 @@ export function generateDungeon(seed: number, biome: Biome = biomeOfSeed(seed)):
       for (let y = c.ty - rad; y <= c.ty + rad; y++) for (let x = c.tx - rad; x <= c.tx + rad; x++)
         if (x > 0 && y > 0 && x < w - 1 && y < h - 1 && tiles[y * w + x] === LAVA) tiles[y * w + x] = FLOOR;
   }
-  return { w, h, tiles, rooms, entrance, heartRoom, chests, special, biome };
+  const gates = ring.map((i) => ({ i, t: tiles[i] === WALL ? FLOOR : tiles[i] }));
+  for (const g of gates) tiles[g.i] = GATE;
+  return { w, h, tiles, rooms, entrance, heartRoom, chests, special, gates, biome };
 }
 
 interface BiomeCtx { w: number; h: number; tiles: Uint8Array; rooms: Rect[]; corr: Uint8Array; plain: (room: number) => boolean }
