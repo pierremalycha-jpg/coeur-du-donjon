@@ -1068,3 +1068,45 @@ Object.assign(ITEMS, {
     "..jjjjjjjjjjjjjjjjjjjj..",
   ],
 } as Record<string, Grid>);
+
+// ── Repaires du Maître ────────────────────────────────────────
+/** Lueur d'un repaire selon l'espèce qu'il produit : [vive, sourde]. */
+export const LAIR_GLOW: Record<string, [string, string]> = {
+  grunt: ["#f4ecd0", "#8a8068"],
+  archer: ["#b8f070", "#4c7a2c"],
+  brute: ["#ffb040", "#a0501c"],
+  necro: ["#d090ff", "#6a3aa0"],
+};
+/**
+ * Repaire : un tertre de roche percé d'une gueule sombre d'où luisent des yeux.
+ * « @ » = lueur vive, « % » = lueur sourde (palette selon l'espèce). Image 1 : les yeux clignent.
+ */
+export function lairGrid(frame: number): Grid {
+  const W = 26, H = 19, cx = 12.5, rows: string[] = [];
+  const eyes = frame ? [[10, 12], [15, 12], [8, 15], [17, 15]] : [[10, 12], [15, 12]];
+  for (let y = 0; y < H; y++) {
+    let r = "";
+    for (let x = 0; x < W; x++) {
+      const nx = (x - cx) / 12.5, ny = (y - 18) / 17;
+      if (nx * nx + ny * ny > 1) {
+        // os épars au pied du tertre
+        r += (y === 18 && (x === 1 || x === 24)) || (y === 17 && (x === 0 || x === 25)) ? "u" : ".";
+        continue;
+      }
+      const mx = (x - cx) / 6, my = (y - 18.5) / 10;
+      const maw = mx * mx + my * my;
+      if (maw <= 1) {
+        const eye = eyes.some(([ex, ey]) => (x === ex || x === ex + 1) && y === ey);
+        if (eye) { r += "@"; continue; }
+        r += maw > 0.72 ? (y > 15 ? "@" : "%") : y > 16 ? "%" : "k";
+        continue;
+      }
+      // roche : sommet éclairé, flancs, base sombre, quelques taches
+      const speck = (x * 7 + y * 13) % 11 === 0;
+      const top = ny < -0.72, base = y > 15;
+      r += speck ? "C" : base ? "j" : top ? "C" : (x + y) % 5 === 0 ? "j" : "c";
+    }
+    rows.push(r);
+  }
+  return rows;
+}

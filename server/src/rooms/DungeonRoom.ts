@@ -8,7 +8,7 @@ import {
   ARROW, CLASSES, GAME, HERO, HERO_PROJ, ITEMS, MAP_H, MAP_W, MONSTERS, MST, PATCH_RATE_MS, SERVER_TICK_MS, SKILLS, TILE, TRAPS, TST,
   PERKS, atkCdFor, auraRadius, classOf, heroDamage, heroMaxHp, holyRadius, manaRegenAt, meleeReach, novaRadius,
   perkCount, skillCdFor, splashRadius, whirlRadius, xpForLevel, SPELLS, spawnMinDistNow, NECRO, FLAMES, BOSS, BATK, LICH, SPIDER, ROOMS, DM_MONSTERS, isBoss,
-  HAND, MIMIC, TERRAIN, INVASION, packSize, invasionMax, isBiome, DM_PROG, dmXpForLevel, TALENTS, TALENT_IDS, DM_T, ELITE, POSSESS, dmRankOf, dmStartValid, renownFor,
+  HAND, MIMIC, TERRAIN, INVASION, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, lairCap, isLairKind, packSize, invasionMax, isBiome, DM_PROG, dmXpForLevel, TALENTS, TALENT_IDS, DM_T, ELITE, POSSESS, dmRankOf, dmStartValid, renownFor,
   ALLY, TOME, TOME_IDS, TOMES, WEAPON, RELIC, LOOT, COMMON_ITEMS, WEAPON_ITEMS, RELIC_ITEMS, BOSS_ORDERS, BOSS_ORDER_RANGE, effMult,
   type ItemKind, type MonsterKind, type Role, type TomeKind,
 } from "../../../shared/constants";
@@ -26,6 +26,8 @@ interface MonScratch {
   blinkCd?: number; webCd?: number;
   burnDps?: number; burnBy?: string; burnT?: number; burnAcc?: number;   // brûlure de la Lame ardente
   order?: boolean;                       // l'attaque en cours a été ordonnée par le Maître
+  lair?: string;                         // rejeton : id du repaire qui l'a produit
+  brood?: number;                        // repaire : s avant la prochaine fournée
 }
 interface TrapScratch { t: number; hit: Set<string>; tick: number }
 interface ProjScratch {
@@ -152,6 +154,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.invasion === "number") this.state.invasion = m.invasion;
       if (typeof m?.cdWave === "number") this.state.cdWave = m.cdWave;
       if (typeof m?.barricade === "number") this.state.barricade = m.barricade;
+      if (typeof m?.lairHp === "number") this.state.monsters.forEach((mo) => { if (mo.kind === "lair") mo.hp = Math.min(mo.maxHp, m.lairHp); });
       if (m?.spawn && m.spawn.k in MONSTERS && isNum(m.spawn.x) && isNum(m.spawn.y)) this.spawnMonster(m.spawn.k, m.spawn.x, m.spawn.y, false);
     });
   }
@@ -486,7 +489,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (tooClose) return err("Trop près des héros : ils te verraient !");
     }
 
+    if (m.a === "lair") return this.placeLair(m.k, m.x, m.y, tx, ty, isPrep, err);
     if (m.a === "spawn") {
+      // Pose à l'unité : remplacée par les repaires, gardée pour les tests automatiques
+      if (process.env.CDD_TEST !== "1") return err("Pose plutôt un repaire.");
       const kind = m.k as MonsterKind;
       const def = MONSTERS[kind];
       if (!def || !DM_MONSTERS.includes(kind)) return;
@@ -573,6 +579,79 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
   }
 
+  /** Repaire : un nid immobile qui produit des monstres d'une espèce, de plus en plus vite avec le niveau du Maître. */
+  placeLair(k: unknown, x: number, y: number, tx: number, ty: number, isPrep: boolean, err: (m: string) => void) {
+    const s = this.state;
+    if (!isLairKind(k)) return;
+    const tier = lairTier(s.dmLevel);
+    let n = 0, near = false;
+    s.monsters.forEach((m) => { if (m.kind === "lair") { n++; if (Math.hypot(m.x - x, m.y - y) < LAIR.minGap) near = true; } });
+    if (n >= LAIR.max[tier]) return err(`Pas plus de ${LAIR.max[tier]} repaires au rang ${LAIR_ROMAN[tier]}${tier < 3 ? " (monte de niveau pour en avoir plus)" : ""}.`);
+    if (near) return err("Trop près d'un autre repaire.");
+    if (this.grid!.tileAt(tx, ty) !== FLOOR) return err("Un repaire se creuse dans la roche sèche.");
+    if (s.monsters.size >= GAME.maxMonsters) return err("Trop de monstres en jeu.");
+    const def = LAIR_KINDS[k];
+    if (!this.pay(this.dmCost(isPrep ? def.prepCost : def.cost), isPrep)) return err(isPrep ? "Pas assez d'or." : "Pas assez de mana.");
+    const cx = (tx + 0.5) * TILE, cy = (ty + 0.5) * TILE;
+    const id = this.spawnMonster("lair", cx, cy, false);
+    const mo = s.monsters.get(id)!;
+    mo.sub = k;
+    mo.hp = mo.maxHp = this.lairHp(tier);
+    const sc = this.ms.get(id)!;
+    sc.brood = isPrep ? LAIR.startDelay : LAIR.startDelay + 1;   // premier rejeton peu après l'ouverture
+    this.handFx(cx, cy, "place");
+  }
+
+  lairHp(tier: number) {
+    return Math.round(MONSTERS.lair.hp * (1 + LAIR.hpPerExtraHero * Math.max(0, this.countRole("hero") - 1)) * LAIR.hp[tier]);
+  }
+
+  /** Production des repaires. */
+  updateLairs(dt: number) {
+    const s = this.state;
+    const tier = lairTier(s.dmLevel);
+    const kids = new Map<string, number>();
+    this.ms.forEach((sc) => { if (sc.lair) kids.set(sc.lair, (kids.get(sc.lair) ?? 0) + 1); });
+    s.monsters.forEach((m, id) => {
+      if (m.kind !== "lair" || !isLairKind(m.sub)) return;
+      const sc = this.ms.get(id);
+      if (!sc) return;
+      sc.brood = (sc.brood ?? 0) - dt;
+      if (sc.brood > 0) return;
+      const def = LAIR_KINDS[m.sub];
+      sc.brood = def.every * LAIR.every[tier];
+      let alive = kids.get(id) ?? 0;
+      const cap = lairCap(m.sub, tier);
+      let made = 0;
+      for (let i = 0; i < LAIR.burst[tier] && alive < cap && s.monsters.size < GAME.maxMonsters; i++) {
+        let x = m.x, y = m.y;
+        for (let k = 0; k < 8; k++) {
+          const a = Math.random() * Math.PI * 2, r = 18 + Math.random() * 14;
+          const nx = m.x + Math.cos(a) * r, ny = m.y + Math.sin(a) * r;
+          if (!this.grid!.circleHitsWall(nx, ny, MONSTERS[m.sub].radius)) { x = nx; y = ny; break; }
+        }
+        const mid = this.spawnMonster(m.sub, x, y, false, true);
+        const ksc = this.ms.get(mid)!;
+        ksc.lair = id; ksc.stun = 0.5;
+        const mo = s.monsters.get(mid)!;
+        if (Math.random() < DM_T.elite(s.dmTalents) + LAIR.elite[tier]) { mo.elite = true; mo.hp = mo.maxHp = Math.round(mo.maxHp * ELITE.hp); }
+        alive++; made++;
+      }
+      if (made) { this.broadcast("fx", { t: "nest", x: m.x, y: m.y, n: made, k: m.sub }); this.dmXp(LAIR.xpSpawn * made); }
+    });
+  }
+
+  /** Le Maître monte de rang : ses repaires grossissent (PV relevés d'autant). */
+  upgradeLairs(tier: number) {
+    const hp = this.lairHp(tier);
+    let n = 0;
+    this.state.monsters.forEach((m) => {
+      if (m.kind !== "lair") return;
+      m.hp = Math.round(m.hp * hp / Math.max(1, m.maxHp)); m.maxHp = hp; n++;
+    });
+    this.broadcast("fx", { t: "lairtier", r: tier, n });
+  }
+
   /** L'ombre de la main du Maître : les héros proches la devinent quand il agit (voir HAND.seenRange). */
   handFx(x: number, y: number, g: "place" | "grab" | "slap" | "cast", ox?: number, oy?: number) {
     if (this.state.phase !== "run") return;
@@ -593,6 +672,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const m = typeof id === "string" ? s.monsters.get(id) : undefined, sc = typeof id === "string" ? this.ms.get(id) : undefined;
     if (!m || !sc) return;
     if (isBoss(m.kind)) return err("On ne gifle pas son boss : incarne-le plutôt (E).");
+    if (m.kind === "lair") return err("Un repaire ne se gifle pas.");
     if (m.haste > 0) return err("Il court déjà aussi vite qu'il peut !");
     m.haste = HAND.slapHaste;
     m.hp = Math.max(1, m.hp - Math.round(m.maxHp * HAND.slapHp));
@@ -726,7 +806,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     return true;
   }
 
-  spawnMonster(kind: MonsterKind, x: number, y: number, aggro: boolean) {
+  spawnMonster(kind: MonsterKind, x: number, y: number, aggro: boolean, quiet = false) {
     const def = MONSTERS[kind];
     const id = this.newId("m");
     const mo = new Monster();
@@ -734,7 +814,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     mo.hp = mo.maxHp = isBoss(kind) ? def.hp : Math.round(def.hp * DM_T.monHp(this.state.dmTalents));
     this.state.monsters.set(id, mo);
     this.ms.set(id, { aggro, kbx: 0, kby: 0, stun: aggro ? 0.6 : 0, atkCd: 0.5, lock: 0 });
-    this.broadcast("fx", { t: "spawn", x, y, k: kind });
+    if (!quiet) this.broadcast("fx", { t: "spawn", x, y, k: kind });
     return id;
   }
 
@@ -760,6 +840,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.updateHeroes(dt, true);
         this.updateAllies(dt);
         this.updateFlow(dt);
+        this.updateLairs(dt);
         this.updateMonsters(dt);
         this.updateProjectiles(dt);
         this.updateZones(dt);
@@ -1306,7 +1387,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (proc && attacker?.weapon) this.weaponProc(killer, attacker, mid, m, sc, dmg);
     const vamp = attacker ? perkCount(attacker.perks, "vampire") : 0;
     if (attacker && vamp && attacker.alive && attacker.cursed <= 0) attacker.hp = Math.min(attacker.maxHp, attacker.hp + 2 * vamp);
-    const resist = isBoss(m.kind) ? 0.08 : m.kind === "brute" ? 0.35 : m.kind === "scout" ? INVASION.knockResist : 1;
+    const resist = m.kind === "lair" ? 0 : isBoss(m.kind) ? 0.08 : m.kind === "brute" ? 0.35 : m.kind === "scout" ? INVASION.knockResist : 1;
     sc.kbx += kx * knock * resist;
     sc.kby += ky * knock * resist;
     // Les petits monstres sont interrompus, l'ogre seulement par un coup final
@@ -1326,6 +1407,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.broadcast("fx", { t: "die", x: m.x, y: m.y, k: m.kind });
     if (m.kind === "grunt") this.corpses.push({ x: m.x, y: m.y, t: NECRO.corpseLife });
     const killerP = this.state.players.get(killer);
+    if (m.kind === "lair") this.broadcast("fx", { t: "lairdown", x: m.x, y: m.y, k: m.sub });
     if (killerP) {
       killerP.kills++;
       this.state.players.forEach((p, id) => {
@@ -1345,7 +1427,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.addChest(m.x, m.y, Math.random() < 0.3 ? pick(WEAPON_ITEMS) : pick(COMMON_ITEMS), false);
       return;
     }
-    if (Math.random() < GAME.potionDropChance) {
+    if (m.kind === "lair" || Math.random() < GAME.potionDropChance) {   // un repaire détruit lâche toujours une potion
       const pk = new Pickup();
       pk.kind = "potion"; pk.x = m.x; pk.y = m.y;
       this.state.pickups.set(this.newId("p"), pk);
@@ -1531,6 +1613,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const heroes: [string, Player][] = [];
     s.players.forEach((p, id) => { if ((p.role === "hero" || p.role === "ally") && p.alive) heroes.push([id, p]); });
     const list = [...s.monsters.entries()];
+    const huntR = LAIR.hunt[lairTier(s.dmLevel)];
 
     for (const [mid, m] of list) {
       const sc = this.ms.get(mid);
@@ -1555,12 +1638,18 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (m.haste > 0) m.haste = Math.max(0, m.haste - dt);
       const speed = def.speed * (m.frozen > 0 ? SKILLS.slowFactor : 1) * (m.haste > 0 ? HAND.slapSpeed : 1);
 
+      if (m.kind === "lair") { sc.kbx = sc.kby = 0; continue; }   // immobile : ni IA ni recul
       let target: Player | null = null, td = Infinity;
       for (const [, h] of heroes) {
         const d = Math.hypot(h.x - m.x, h.y - m.y);
         if (d < td) { td = d; target = h; }
       }
       if (!sc.aggro && target && td < def.aggro && lineOfSight(g, m.x, m.y, target.x, target.y)) sc.aggro = true;
+      // Rejeton d'un repaire : part chasser les héros quand ils sont à portée de chemin (plus loin à chaque rang)
+      if (!sc.aggro && sc.lair && huntR > 0) {
+        const f = this.flow[Math.floor(m.y / TILE) * g.w + Math.floor(m.x / TILE)];
+        if (f >= 0 && f <= huntR) sc.aggro = true;
+      }
 
       let vx = 0, vy = 0;
       if (m.kind === "scout") {
@@ -1617,10 +1706,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // Séparation monstres / monstres et monstres / héros
     for (let i = 0; i < list.length; i++) {
       const [, a] = list[i];
-      if (!s.monsters.has(list[i][0])) continue;
+      if (!s.monsters.has(list[i][0]) || a.kind === "lair") continue;
       const ra = MONSTERS[a.kind as MonsterKind].radius;
       for (let j = i + 1; j < list.length; j++) {
         const [, b] = list[j];
+        if (b.kind === "lair") continue;
         const rb = MONSTERS[b.kind as MonsterKind].radius;
         const dx = b.x - a.x, dy = b.y - a.y;
         const d = Math.hypot(dx, dy) || 0.01;
@@ -2219,6 +2309,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       s.dmPicks++;
       if (s.dmChoices.length === 0) this.rollTalents();
       this.broadcast("fx", { t: "dmlvl", l: s.dmLevel });
+      if (lairTier(s.dmLevel) !== lairTier(s.dmLevel - 1)) this.upgradeLairs(lairTier(s.dmLevel));
     }
     if (s.dmLevel >= DM_PROG.maxLevel) s.dmXp = s.dmXpNext;
   }
@@ -2260,6 +2351,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const mid = id || this.bossId;
     const m = mid ? s.monsters.get(mid) : undefined;
     if (!m) return c.send("err", { m: id ? "Ce monstre n'existe plus." : "Survole un monstre et appuie sur E pour l'incarner (ton boss dort encore)." });
+    if (m.kind === "lair") return c.send("err", { m: "Un repaire ne bouge pas : incarne plutôt un de ses rejetons." });
     if (s.possessed && s.possessId === mid) return;
     if (s.possessed) this.release();
     s.possessed = true; s.possessId = mid;

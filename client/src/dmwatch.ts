@@ -81,6 +81,10 @@ export function installDmWatch(scene: GameScene) {
         if (m.k === "potion") break;
         log(`${heroName(m.id)} ouvre un coffre${m.n ? ` : <b>${esc(m.n)}</b>` : ""}`, heroColor(m.id), at);
         break;
+      case "lairdown":
+        announce("Un repaire est tombé !", "Les héros l'ont détruit : pose-en un autre plus loin", "warn", at);
+        log("Les héros ont détruit un repaire", "#ff783c", at);
+        break;
       case "mimic": log(`Ta mimique mord ${heroName(m.id)} !`, "#b06bff", at); break;
       case "down": {
         const p = state()?.players.get(m.id);

@@ -141,3 +141,7 @@ body #minimap.big { box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .55), 0 8px 30px rgb
 /* grande carte : même cadre doré que les panneaux */
 body #minimap.big { border: 3px solid var(--rim); box-shadow: 0 0 0 1px #000, 0 0 0 100vmax rgba(0, 0, 0, .6), 0 8px 30px rgba(0, 0, 0, .7); transform: translate(-50%, -56%); }
 body #minimap.big { width: min(80vw, calc(64vh * var(--ratio))); transform: translate(-50%, -60%); }
+
+/* Repaires : compteur et rang au-dessus du premier repaire */
+#palette .slot .lair-badge { position: absolute; left: 0; bottom: calc(100% + 4px); white-space: nowrap; z-index: 4; pointer-events: none;
+  font: 700 11px/1 var(--font); color: #f0dca8; text-shadow: 0 1px 2px #000, 0 0 3px #000; letter-spacing: .02em; }

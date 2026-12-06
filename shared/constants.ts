@@ -37,7 +37,7 @@ export const GAME = {
   heroVision: 7 * TILE,
   spawnMinDist: 7.5 * TILE, // le MJ ne peut pas faire apparaître dans la vision des héros
   trapMinDist: 4 * TILE,
-  maxMonsters: 50,
+  maxMonsters: 110,       // plafond, repaires et rejetons compris (performances réseau et affichage)
   potionDropChance: 0.2,
 };
 
@@ -161,7 +161,7 @@ export const HERO_PROJ = {
   fire: { speed: 380, radius: 8, life: 1.1, splash: 42 },
 };
 
-export type MonsterKind = "grunt" | "archer" | "brute" | "necro" | "boss" | "lich" | "spider" | "spiderling" | "mimic" | "scout";
+export type MonsterKind = "grunt" | "archer" | "brute" | "necro" | "boss" | "lich" | "spider" | "spiderling" | "mimic" | "scout" | "lair";
 export interface MonsterDef {
   name: string; hp: number; speed: number; radius: number; dmg: number;
   range: number; windup: number; recover: number; xp: number;
@@ -184,6 +184,8 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
   mimic: { name: "Mimique", hp: 110, speed: 128, radius: 13, dmg: 18, range: 30, windup: 0.35, recover: 0.6, xp: 60, cost: 0, prepCost: 0, knock: 300, aggro: 10 * TILE },
   // Pillard : lâché en meute par le Maître (« Invasion »), il n'attaque pas et court vers la sortie du donjon
   scout: { name: "Pillard", hp: 80, speed: 132, radius: 10, dmg: 0, range: 0, windup: 1, recover: 1, xp: 12, cost: 0, prepCost: 0, knock: 0, aggro: 0 },
+  // Repaire : posé par le Maître, immobile, il produit des monstres d'une espèce (voir LAIR). Les héros peuvent le détruire.
+  lair: { name: "Repaire", hp: 500, speed: 0, radius: 20, dmg: 0, range: 0, windup: 1, recover: 1, xp: 90, cost: 0, prepCost: 0, knock: 0, aggro: 0 },
   necro: { name: "Nécromancien", hp: 60, speed: 82, radius: 12, dmg: 0, range: 7 * TILE, windup: 1.1, recover: 0.8, xp: 60, cost: 50, prepCost: 60, knock: 0, aggro: 10 * TILE },
 };
 
@@ -429,7 +431,7 @@ export const DM_PROG = {
   xpDmg: 1,          // XP par point de dégâts infligé aux héros
   xpKo: 25,          // XP par héros mis K.O.
   xpHeart: 0.05,     // XP par point de dégâts subi par le cœur (le Maître apprend de ses revers)
-  xpPassive: 0.5,    // XP par seconde de partie
+  xpPassive: 6,      // XP par seconde de partie (les repaires doivent atteindre le rang IV en fin de partie)
   maxLevel: 10,
 };
 /** XP pour passer du niveau l au suivant. */
@@ -504,6 +506,38 @@ export const INVASION = {
 export const packSize = (nHeroes: number) => INVASION.packBase + INVASION.packPerHero * Math.max(0, nHeroes - 1);
 /** Pillards évadés qui font gagner le Maître (4 héros : 18, 1 héros : 6). */
 export const invasionMax = (nHeroes: number) => INVASION.maxPacks * packSize(nHeroes);
+
+// ── Repaires : le Maître ne pose plus ses monstres un par un ─────
+// Un repaire produit en continu des monstres d'une espèce. Il grandit avec le niveau du Maître (rangs I à IV) :
+// plus rapide, plus nombreux, des rejetons qui chassent les héros de plus en plus loin. Les héros peuvent le détruire.
+export interface LairKindDef { every: number; cap: number; cost: number; prepCost: number }
+export const LAIR_KINDS: Record<"grunt" | "archer" | "brute" | "necro", LairKindDef> = {
+  grunt: { every: 6, cap: 5, cost: 45, prepCost: 70 },
+  archer: { every: 8, cap: 3, cost: 55, prepCost: 85 },
+  brute: { every: 14, cap: 2, cost: 70, prepCost: 105 },
+  necro: { every: 18, cap: 2, cost: 75, prepCost: 115 },
+};
+export const LAIR = {
+  hpPerExtraHero: 0.5,   // PV +50 % par héros supplémentaire
+  minGap: 5 * TILE,      // distance minimale entre deux repaires
+  startDelay: 3,         // s après l'ouverture des portes avant les premiers rejetons
+  // par rang (index 0 = rang I) :
+  tierAt: [1, 4, 7, 10],             // niveau du Maître qui débloque le rang
+  every: [1, 0.75, 0.55, 0.4],       // × intervalle de production
+  cap: [1, 1.6, 2.4, 3.4],           // × rejetons vivants par repaire
+  burst: [1, 2, 3, 4],               // rejetons par fournée
+  hunt: [0, 14, 30, 999],            // tuiles : distance (chemin) à laquelle les rejetons partent chasser les héros
+  hp: [1, 1.25, 1.5, 1.9],           // × PV du repaire
+  elite: [0, 0, 0.1, 0.2],           // chance d'élite en plus du talent
+  max: [3, 4, 6, 8],                 // repaires en même temps
+  xpSpawn: 2,                        // XP du Maître par rejeton produit
+};
+export const LAIR_ROMAN = ["I", "II", "III", "IV"];
+/** Rang des repaires (0–3) selon le niveau du Maître. */
+export const lairTier = (dmLevel: number) => { let t = 0; LAIR.tierAt.forEach((l, i) => { if (dmLevel >= l) t = i; }); return t; };
+export const isLairKind = (k: unknown): k is keyof typeof LAIR_KINDS => typeof k === "string" && Object.hasOwn(LAIR_KINDS, k);
+/** Rejetons vivants au plus pour un repaire de cette espèce et de ce rang. */
+export const lairCap = (k: keyof typeof LAIR_KINDS, tier: number) => Math.round(LAIR_KINDS[k].cap * LAIR.cap[tier]);
 
 // ── Main du Maître : saisir un piège, gifler un monstre ─────────
 export const HAND = {

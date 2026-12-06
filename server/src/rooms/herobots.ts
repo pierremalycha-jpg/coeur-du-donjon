@@ -146,6 +146,12 @@ export class HeroBots {
         const d = Math.hypot(m.x - p.x, m.y - p.y);
         if (d < scoutR && (!target || d < td) && lineOfSight(g, p.x, p.y, m.x, m.y)) { td = d; target = m; }
       });
+      // un repaire visible tout près : on le casse avant qu'il ne recrache des monstres
+      if (!target) s.monsters.forEach((m) => {
+        if (m.kind !== "lair") return;
+        const d = Math.hypot(m.x - p.x, m.y - p.y);
+        if (d < (ranged ? 260 : 170) && (!target || d < td) && lineOfSight(g, p.x, p.y, m.x, m.y)) { td = d; target = m; }
+      });
       if (!target) s.monsters.forEach((m) => {
         const d = Math.hypot(m.x - p.x, m.y - p.y);
         if (d < td && lineOfSight(g, p.x, p.y, m.x, m.y)) { td = d; target = m; }
