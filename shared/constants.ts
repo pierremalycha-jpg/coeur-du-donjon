@@ -75,6 +75,34 @@ export const ROOMS = {
   lever: { radius: 1.3 * TILE, activate: 1.5, count: 3 },
 };
 /**
+ * Formes de salles du générateur (chacune sert une mécanique, cf. shared/dungeon.ts).
+ * bridge : salles coupées par un gouffre, choisies parmi des salles dont halls grandes salles (hallW × hallH)
+ *   posées au milieu de la carte (count par carte, sur la route d'un levier entre window
+ *   du trajet, puis windowWide sur toute route d'objectif) ; côté long ≥ minLong, gouffre de width
+ *   tuiles, chaque rive ≥ minHalf ; deux ponts si l'autre côté fait ≥ twoBridges, sinon un pont et un
+ *   détour au plus detour fois plus long ; deux salles du pont à spread tuiles au moins l'une de l'autre.
+ * cloister : îlot de roche central (anneau de ring tuiles), jamais sur la route d'un levier.
+ * colonnade : deux rangées de piliers espacés de 2 tuiles, au plus share des salles.
+ * doorShare : part des salles ordinaires dont les entrées deviennent des portes de 2 tuiles (doorDepth de goulet).
+ * loopNeck : longueur des goulots posés sur les boucles (2 tuiles de large), à neckArenaGap tuiles des arènes au moins.
+ * alcoveKept : part des culs-de-sac creusés (chacun garde un coffre) ; wingShare : salles en L ou en croix.
+ */
+export const LAYOUT = {
+  bridge: { halls: 8, hallW: [13, 15] as [number, number], hallH: [11, 12] as [number, number], count: [2, 3] as [number, number], window: [0.35, 0.75] as [number, number], windowWide: [0.2, 0.9] as [number, number],
+    minLong: 11, width: [2, 3] as [number, number], minHalf: 4, twoBridges: 10, detour: 1.4, spread: 22 },
+  cloister: { count: [1, 2] as [number, number], min: [11, 9] as [number, number], ring: 3 },
+  colonnade: { share: 0.15, min: [10, 8] as [number, number] },
+  doorShare: 0.25, doorDepth: 3,
+  loopNeck: [3, 5] as [number, number], neckArenaGap: 6,
+  alcoveKept: 0.5, wingShare: 0.2,
+};
+/**
+ * Chute dans un gouffre : un héros projeté au bord par un recul fort (Bourrasque, coup d'Ogre,
+ * charge, caisse…) tombe : il perd une part de ses PV max et se relève sur la terre ferme la plus
+ * proche, sonné (ralenti). Jamais en marchant ni en esquivant. minKnock en px/s.
+ */
+export const FALL = { minKnock: 300, dmg: 0.3, stun: 1.5 };
+/**
  * Arènes des leviers : grandes salles (une par quart de carte) où se dressent les leviers,
  * ceinturées de goulets. neck = profondeur du goulet (tuiles) devant chaque entrée,
  * margin = dégagement minimal entre une arène et les autres salles,

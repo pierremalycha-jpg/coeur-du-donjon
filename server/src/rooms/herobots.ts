@@ -6,7 +6,7 @@
 //  room : les bots fabriquent des entrées comme un vrai client.
 // ─────────────────────────────────────────────────────────────
 import { CLASSES, GAME, HERO_PROJ, MONSTERS, TILE, paceOf, type HeroClass } from "../../../shared/constants";
-import { Grid, bfs, lineOfSight } from "../../../shared/dungeon";
+import { Grid, bfs, lineOfSight, lineOfWalk } from "../../../shared/dungeon";
 import type { HeroInput } from "../../../shared/movement";
 import type { GameState, Player } from "./schema";
 
@@ -137,6 +137,8 @@ export class HeroBots {
       if (p.picks > 0 && p.choices.length && b.pickT <= 0) { b.pickT = 0.6; this.host.pickPerk(id, p.choices[0]); }
 
       const ranged = p.cls === "ranger" || p.cls === "mage";
+      // un tireur vise par-dessus un gouffre ; la mêlée ne poursuit que ce qu'elle peut atteindre à pied
+      const see = ranged ? lineOfSight : lineOfWalk;
       // cible : le monstre visible le plus proche
       let target: { x: number; y: number } | null = null, td = ranged ? 250 : 95;
       // les pillards passent avant tout (un garde les voit de plus loin)
@@ -144,17 +146,17 @@ export class HeroBots {
       s.monsters.forEach((m) => {
         if (m.kind !== "scout") return;
         const d = Math.hypot(m.x - p.x, m.y - p.y);
-        if (d < scoutR && (!target || d < td) && lineOfSight(g, p.x, p.y, m.x, m.y)) { td = d; target = m; }
+        if (d < scoutR && (!target || d < td) && see(g, p.x, p.y, m.x, m.y)) { td = d; target = m; }
       });
       // un repaire visible tout près : on le casse avant qu'il ne recrache des monstres
       if (!target) s.monsters.forEach((m) => {
         if (m.kind !== "lair") return;
         const d = Math.hypot(m.x - p.x, m.y - p.y);
-        if (d < (ranged ? 260 : 170) && (!target || d < td) && lineOfSight(g, p.x, p.y, m.x, m.y)) { td = d; target = m; }
+        if (d < (ranged ? 260 : 170) && (!target || d < td) && see(g, p.x, p.y, m.x, m.y)) { td = d; target = m; }
       });
       if (!target) s.monsters.forEach((m) => {
         const d = Math.hypot(m.x - p.x, m.y - p.y);
-        if (d < td && lineOfSight(g, p.x, p.y, m.x, m.y)) { td = d; target = m; }
+        if (d < td && see(g, p.x, p.y, m.x, m.y)) { td = d; target = m; }
       });
       const dh = Math.hypot(s.heart.x - p.x, s.heart.y - p.y);
       const toHeart = !guard && field === this.heartDist;

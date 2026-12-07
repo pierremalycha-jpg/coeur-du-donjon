@@ -11,7 +11,7 @@ import {
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
 } from "../../shared/constants";
-import { FLOOR, GATE, Grid, LAVA, WATER, bfs, flameDir, tileInRect, type Rect } from "../../shared/dungeon";
+import { FLOOR, GATE, Grid, LAVA, WATER, bfs, flameDir, nearChasm, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
 import { HERO_FRAMES, MON_FRAMES, heroTexKey, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
 import type { HeroDir } from "./pixelart";
@@ -2132,6 +2132,7 @@ export class GameScene extends Phaser.Scene {
     if ((this.tool.a === "trap" || this.tool.a === "move") && g.tileAt(tx, ty) !== FLOOR) return "Pas de piège dans l'eau ni dans la lave.";
     if (this.tool.a === "lair") {
       if (g.tileAt(tx, ty) !== FLOOR) return "Un repaire se creuse dans la roche sèche.";
+      if (nearChasm(g, tx, ty)) return "Trop près du gouffre : le repaire boucherait le passage.";
       const tier = lairTier(s.dmLevel);
       if (lairCount(s) >= LAIR.max[tier]) return `Pas plus de ${LAIR.max[tier]} repaires au rang ${LAIR_ROMAN[tier]}${tier < 3 ? " (monte de niveau pour en avoir plus)" : ""}.`;
       const cx = (tx + 0.5) * TILE, cy = (ty + 0.5) * TILE;
@@ -3068,6 +3069,7 @@ export class GameScene extends Phaser.Scene {
       case "flame": play("flame", m, 0.7); break;
       case "pitcreak": play("creak", m); break;
       case "fall":
+      case "chasm":   // trappe, ou chute dans un gouffre
         this.burst(m.x, m.y, 0x3a2a1a, 12, 100);
         play("fall", m);
         if (m.id === this.me) this.flash(250, 0, 0, 0);

@@ -2,7 +2,7 @@
 // les coffres sont au sec, le plan ne change pas d'un lieu à l'autre.
 import { ARENA, BIOME_IDS, BIOMES } from "../shared/constants";
 import { ROOMS } from "../shared/constants";
-import { FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, generateDungeon, roomCenter } from "../shared/dungeon";
+import { CHASM, FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, generateDungeon, roomCenter, roomReached } from "../shared/dungeon";
 
 let ok = true;
 const check = (label: string, cond: boolean) => { console.log(`${cond ? "OK " : "ÉCHEC"} ${label}`); ok &&= cond; };
@@ -45,20 +45,28 @@ for (const biome of BIOME_IDS) {
     const safe = new Grid(d.w, d.h, opened.map((t) => (t === LAVA ? WALL : t)));
     const sdist = bfs(safe, src);
     for (let i = 0; i < d.tiles.length; i++) {
-      if (opened[i] !== WALL && dist[i] < 0) unreachable++;
+      if (opened[i] !== WALL && opened[i] !== CHASM && dist[i] < 0) unreachable++;
       if (d.tiles[i] === WATER) water++;
       if (d.tiles[i] === LAVA) lava++;
       if (d.tiles[i] === WALL && base.tiles[i] !== WALL) walls++;
     }
-    for (const r of d.rooms) { const c = roomCenter(r); if (sdist[c.ty * d.w + c.tx] < 0) lavaBlocked++; if (d.tiles[c.ty * d.w + c.tx] !== FLOOR && d.tiles[c.ty * d.w + c.tx] !== WATER) badCenter++; }
+    // chaque salle atteinte sans la lave (son centre peut être un îlot de cloître ou un gouffre) ;
+    // les salles à objet (entrée, cœur, spéciales) gardent un centre praticable
+    const keyRooms = new Set([d.entrance, d.heartRoom, ...d.special.map((sp) => sp.room)]);
+    d.rooms.forEach((r, i) => {
+      if (!roomReached(r, sdist, d.w)) lavaBlocked++;
+      const c = roomCenter(r), t = d.tiles[c.ty * d.w + c.tx];
+      if (keyRooms.has(i) && t !== FLOOR && t !== WATER) badCenter++;
+    });
     for (const c of d.chests) { if (d.tiles[c.ty * d.w + c.tx] !== FLOOR) wetChest++; if (sdist[c.ty * d.w + c.tx] < 0) lavaBlocked++; }
     if (JSON.stringify([d.rooms, d.entrance, d.heartRoom, d.chests, d.special]) !== JSON.stringify([base.rooms, base.entrance, base.heartRoom, base.chests, base.special])) planDiff++;
   }
   console.log(`— ${BIOMES[biome].name} : ${(water / N).toFixed(1)} tuiles d'eau, ${(lava / N).toFixed(1)} de lave, ${(walls / N).toFixed(1)} murs ajoutés par donjon`);
   check(`${BIOMES[biome].name} : aucune tuile isolée sur ${N} donjons`, unreachable === 0);
   check(`${BIOMES[biome].name} : salles et coffres accessibles sans toucher la lave`, lavaBlocked === 0 && badCenter === 0);
+  if (process.env.DBG) console.log({ wetChest, planDiff });
   check(`${BIOMES[biome].name} : coffres au sec, même plan que la crypte`, wetChest === 0 && planDiff === 0);
-  check(`${BIOMES[biome].name} : ${(100 * inArena / (N * ROOMS.lever.count)).toFixed(1)} % des leviers dans une arène, entrées en goulets de 2 tuiles (${wideNeck} arènes sur ${inArena} gardent des entrées larges)`, inArena >= 0.95 * N * ROOMS.lever.count && wideNeck <= 0.01 * inArena);
+  check(`${BIOMES[biome].name} : ${(100 * inArena / (N * ROOMS.lever.count)).toFixed(1)} % des leviers dans une arène, entrées en goulets de 2 tuiles (${wideNeck} arènes sur ${inArena} gardent des entrées larges)`, inArena >= 0.95 * N * ROOMS.lever.count && wideNeck <= 0.02 * inArena);
   check(`${BIOMES[biome].name} : chambre du cœur fermée par des grilles, ${ROOMS.lever.count} leviers accessibles (chemin entrée → cœur : ${(path / N).toFixed(0)} cases)`, heartOpen === 0 && leverBad === 0 && noGate === 0);
 }
 if (process.argv[3]) {

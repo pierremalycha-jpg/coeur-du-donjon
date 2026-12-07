@@ -6,7 +6,7 @@
 //  Monde : 1 unité = 1 tuile (TILE px). Coordonnées du jeu (y vers le bas).
 // ─────────────────────────────────────────────────────────────
 import { TILE, type Biome } from "../../shared/constants";
-import { GATE, LAVA, WALL, WATER, type Grid } from "../../shared/dungeon";
+import { CHASM, GATE, LAVA, WALL, WATER, type Grid } from "../../shared/dungeon";
 import { biomeFloor, biomeWallFace, biomeWallTop, terrainFrames, LOOKS } from "./biomes";
 import { parseHex, type PixImage } from "./pixelart";
 
@@ -109,6 +109,10 @@ export class FpsView {
   private ceil?: Tex;
   private water: Tex[] = [];
   private lava: Tex[] = [];
+  /** Gouffres : couleur du fond (rougeoyant en Fournaise) et liseré clair des bords, pour ne pas buter sur du vide. */
+  private hasChasm = false;
+  private abyss = 0;
+  private rim = 0;
   private bars?: Tex;
   private fog = 0xff000000;
   /** Lumière fixe par tuile (lave, torches) : 0..1. */
@@ -175,6 +179,11 @@ export class FpsView {
     for (let ty = 0; ty < grid.h; ty++) for (let tx = 0; tx < grid.w; tx++)
       if (grid.tiles[ty * grid.w + tx] === LAVA) glow(tx + 0.5, ty + 0.5, 2.2, 0.35);
     for (const t of torches) glow(t.x / TILE, t.y / TILE, 3.5, 0.55);
+    this.hasChasm = grid.tiles.includes(CHASM);
+    this.abyss = biome === "furnace" ? rgb(78, 18, 8) : rgb(26, 16, 40);   // plus clair que le brouillard : on devine le vide et la rive d'en face
+    this.rim = biome === "furnace" ? rgb(255, 140, 60) : rgb(214, 198, 160);
+    if (biome === "furnace") for (let ty = 0; ty < grid.h; ty++) for (let tx = 0; tx < grid.w; tx++)
+      if (grid.tiles[ty * grid.w + tx] === CHASM) glow(tx + 0.5, ty + 0.5, 1.6, 0.12);
     for (let i = 0; i < lm.length; i++) lm[i] = Math.min(1, lm[i]);
     this.lightMap = lm;
     this.dynLight = new Float32Array(grid.w * grid.h);
@@ -247,9 +256,18 @@ export class FpsView {
         let tex: Tex = ceil, bright = false;
         if (below) {
           const tt = tx >= 0 && ty >= 0 && tx < gw && ty < gh ? tiles[ty * gw + tx] : WALL;
+          if (tt === CHASM) { buf[o] = mix(this.abyss, 1, fog); continue; }
           if (tt === WATER && wFrame) tex = wFrame;
           else if (tt === LAVA && lFrame) { tex = lFrame; bright = true; }
           else tex = floors[((tx * 7 + ty * 13) & 0x7fffffff) % floors.length];
+          // bord d'un gouffre : liseré clair sur la dernière bande de sol
+          if (this.hasChasm) {
+            const ex = fx - tx, ey = fy - ty, E = 0.09;
+            if ((ex < E && tx > 0 && tiles[ty * gw + tx - 1] === CHASM) || (ex > 1 - E && tx < gw - 1 && tiles[ty * gw + tx + 1] === CHASM)
+              || (ey < E && ty > 0 && tiles[(ty - 1) * gw + tx] === CHASM) || (ey > 1 - E && ty < gh - 1 && tiles[(ty + 1) * gw + tx] === CHASM)) {
+              buf[o] = mix(this.rim, shade(rowDist, tx, ty), fog); continue;
+            }
+          }
         }
         const u = ((fx - tx) * tex.w) | 0, v = ((fy - ty) * tex.h) | 0;
         const c = tex.px[v * tex.w + u];

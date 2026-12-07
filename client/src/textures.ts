@@ -5,7 +5,7 @@
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
 import { CHAMP_IDS, CHAMP_INFO, CLASS_IDS, GAME, HERO_COLORS, TILE, type Biome, type ChampKind, type HeroClass } from "../../shared/constants";
-import { FLOOR, Grid, LAVA, WATER, mulberry32, tileInRect, type Rect } from "../../shared/dungeon";
+import { CHASM, FLOOR, Grid, LAVA, WATER, mulberry32, nearChasm, tileInRect, type Rect } from "../../shared/dungeon";
 import { LOOKS, PARALLAX_SIZE, WALL_PIPE, biomeFloor, biomeTorch, biomeWallFace, biomeWallTop, parallaxTextures, pickProp, terrainFrames, terrainTile } from "./biomes";
 import {
   HEART_PAL, HERO_DIRS, ITEMS, LAIR_GLOW, MON, PAL, TORCH, floorTile, lairGrid, rasterize, type HeroDir,
@@ -292,6 +292,29 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
     for (let ty = 0; ty < g.h; ty++)
       for (let tx = 0; tx < g.w; tx++) {
         const x = tx * TILE, y = ty * TILE;
+        if (g.tileAt(tx, ty) === CHASM) {
+          // gouffre : un puits sombre (rougeoyant en Fournaise) ; sous un bord, la paroi plonge et s'efface
+          // fond violacé (rougeoyant en Fournaise) : distinct du noir de la roche et des îlots
+          const gr = c.createLinearGradient(x, y, x, y + TILE);
+          gr.addColorStop(0, biome === "furnace" ? "#3a0c06" : "#241638"); gr.addColorStop(1, biome === "furnace" ? "#5a1608" : "#140c22");
+          c.fillStyle = gr;
+          c.fillRect(x, y, TILE, TILE);
+          // quelques éclats de pierre tout au fond : on lit un puits, pas le vide hors de la carte
+          c.fillStyle = biome === "furnace" ? "rgba(255,120,40,.35)" : "rgba(150,140,180,.18)";
+          for (let k = 0; k < 3; k++) c.fillRect(x + 3 + Math.floor(rnd() * 25), y + 10 + Math.floor(rnd() * 19), 2, 2);
+          if (g.isFloor(tx, ty - 1)) {
+            const face = pick(ts.faces);
+            [0.8, 0.5, 0.25, 0.1].forEach((a, i) => {
+              c.globalAlpha = a; c.drawImage(face, 0, i * 4, 16, 4, x, y + i * 8, TILE, 8);
+              c.globalAlpha = 1; c.fillStyle = `rgba(4,3,6,${0.5 * a + 0.15})`; c.fillRect(x, y + i * 8, TILE, 8);
+            });
+          }
+          if (biome === "furnace") {
+            c.fillStyle = "rgba(255,90,20,.18)"; c.fillRect(x + 4, y + 14, TILE - 8, TILE - 16);
+            if (rnd() < 0.15) out.emitters.push({ x: x + TILE / 2, y: y + TILE / 2, kind: "ember" });
+          }
+          continue;
+        }
         if (g.isFloor(tx, ty)) {
           const t = g.tileAt(tx, ty);
           if (t === WATER || t === LAVA) {
@@ -306,10 +329,18 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
             out.terrain.push({ x, y, lava: t === LAVA });
           } else c.drawImage(pick(ts.floors[styleOf(tx, ty)]), x, y, TILE, TILE);
           // ombre portée des murs (en haut et sur les côtés)
+          const solid = (ax: number, ay: number) => !g.isFloor(ax, ay) && g.tileAt(ax, ay) !== CHASM;
           c.fillStyle = "rgba(0,0,0,.38)";
-          if (!g.isFloor(tx, ty - 1)) c.fillRect(x, y, TILE, 8);
-          if (!g.isFloor(tx - 1, ty)) c.fillRect(x, y, 4, TILE);
-          if (!g.isFloor(tx + 1, ty)) c.fillRect(x + TILE - 4, y, 4, TILE);
+          if (solid(tx, ty - 1)) c.fillRect(x, y, TILE, 8);
+          if (solid(tx - 1, ty)) c.fillRect(x, y, 4, TILE);
+          if (solid(tx + 1, ty)) c.fillRect(x + TILE - 4, y, 4, TILE);
+          // bord d'un gouffre : arête claire, le sol s'arrête net
+          const pit = (ax: number, ay: number) => g.tileAt(ax, ay) === CHASM;
+          c.fillStyle = biome === "furnace" ? "rgba(255,150,70,.75)" : "rgba(232,218,184,.6)";
+          if (pit(tx, ty - 1)) c.fillRect(x, y, TILE, 3);
+          if (pit(tx, ty + 1)) c.fillRect(x, y + TILE - 4, TILE, 4);
+          if (pit(tx - 1, ty)) c.fillRect(x, y, 3, TILE);
+          if (pit(tx + 1, ty)) c.fillRect(x + TILE - 3, y, 3, TILE);
         } else if (nearWall(tx, ty)) {
           if (g.isFloor(tx, ty + 1)) {
             c.drawImage(pick(ts.faces), x, y, TILE, TILE);
@@ -344,6 +375,7 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
     for (let ty = 0; ty < g.h; ty++)
       for (let tx = 0; tx < g.w; tx++) {
         if (g.tileAt(tx, ty) !== FLOOR || blocked.has(ty * g.w + tx) || styleOf(tx, ty) !== "stone") continue;
+        if (nearChasm(g, tx, ty)) continue;   // pas de bric-à-brac au bord d'un gouffre
         const x = tx * TILE, y = ty * TILE;
         const up = !g.isFloor(tx, ty - 1), left = !g.isFloor(tx - 1, ty), right = !g.isFloor(tx + 1, ty);
         const r = rnd();

@@ -23,7 +23,8 @@
     "test:repaires": "tsx tools/test-repaires.ts",
     "test:assaut": "tsx tools/test-assaut.ts",
     "test:stats": "tsx tools/test-stats.ts",
-    "test:champions": "tsx tools/test-champions.ts"
+    "test:champions": "tsx tools/test-champions.ts",
+    "test:chute": "tsx tools/test-chute.ts"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",
