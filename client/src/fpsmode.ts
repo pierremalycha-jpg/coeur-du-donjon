@@ -1132,6 +1132,7 @@ export class FpsMode {
       const p = view.project(w.x, w.y, w.z);
       if (!p || p.sx < -40 || p.sx > view.W + 40) continue;
       const R = Math.max(14, Math.min(34, p.scale * 0.35));
+      if (p.sy * ky < 200) continue;   // en haut de l'écran (regard baissé) : sous les bandeaux, on ne l'affiche pas
       const x = p.sx * kx, y = Math.max(252 + R, p.sy * ky);
       const col = "#" + w.color.toString(16).padStart(6, "0");
       if (w.prog >= 0) {
