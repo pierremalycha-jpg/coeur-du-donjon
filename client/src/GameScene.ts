@@ -2,6 +2,7 @@
 //  Scène de jeu : rendu de l'état serveur, prédiction locale du
 //  héros, contrôles du Maître du Donjon, brouillard, effets.
 // ─────────────────────────────────────────────────────────────
+import { RARITY_COLORS, RARITY_CSS, SLOT_NAMES, decodeGear, type GearSlot } from "../../shared/loot";
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import {
@@ -663,7 +664,7 @@ export class GameScene extends Phaser.Scene {
     let best: { id: string; x: number; y: number } | null = null, bd = 26;
     this.state.pickups.forEach((p: any, id: string) => {
       const d = Math.hypot(p.x - x, p.y - y);
-      if (p.kind !== "potion" && p.kind !== "orb" && d < bd) { bd = d; best = { id, x: p.x, y: p.y }; }
+      if (p.kind !== "potion" && p.kind !== "orb" && p.kind !== "item" && d < bd) { bd = d; best = { id, x: p.x, y: p.y }; }
     });
     return best;
   }
@@ -1535,13 +1536,21 @@ export class GameScene extends Phaser.Scene {
     sync<any>(s.pickups, this.pickups,
       (p) => {
         const orb = p.kind === "orb";
+        if (p.kind === "item") {
+          // objet au sol : son icône, teintée d'un halo à la couleur de sa rareté
+          const g = decodeGear(p.data);
+          const ic = g ? (g.leg ?? (g.s === "weapon" ? "blade" : g.s === "armor" ? "aegis" : "lantern")) : "blade";
+          const im = this.add.image(p.x, p.y, `it_${ic}`).setDepth(4).setScale(0.32);
+          (im as any).rar = g?.r ?? 0;
+          return im;
+        }
         const img = this.add.image(p.x, p.y, p.kind === "potion" || orb ? "potion" : "chest").setDepth(4);
         if (orb) img.setTint(0xff3048).setScale(0.75);   // orbe de vie : petite fiole rouge vif
         if (p.kind === "chest_gold") img.setTint(0xffe080).setScale(1.12);   // coffre de la salle au trésor : objet rare
         return img;
       },
       (img, p, id) => {
-        if (p.kind === "potion" || p.kind === "orb") img.y = p.y + Math.sin(this.time.now / 250) * 2;
+        if (p.kind === "potion" || p.kind === "orb" || p.kind === "item") img.y = p.y + Math.sin(this.time.now / 250) * 2;
         else if (this.role === "dm") {
           // le Maître voit ses coffres piégés : dents visibles, teinte violette, respiration
           const mim = this.mimicIds.has(id);
@@ -1552,6 +1561,7 @@ export class GameScene extends Phaser.Scene {
         }
         const vis = this.heroCanSee(p.x, p.y);
         img.setVisible(vis);
+        if (vis && p.kind === "item" && Math.random() < dt * (2 + 3 * ((img as any).rar ?? 0))) this.ember(p.x, p.y - 2, RARITY_COLORS[(img as any).rar ?? 0], 30);
         if (vis && p.kind === "orb" && Math.random() < dt * 5) this.ember(p.x, p.y - 2, 0xff4060, 18);
         if (vis && p.kind === "chest_gold" && Math.random() < dt * 4) this.ember(p.x, p.y - 4, 0xffe080, 26);
       });
@@ -1894,7 +1904,7 @@ export class GameScene extends Phaser.Scene {
     if (this.tool.a === "mimic") {
       // tous les coffres piégeables sont entourés ; celui visé s'ouvre sur ses dents
       s.pickups.forEach((p: any, id: string) => {
-        if (p.kind !== "potion" && p.kind !== "orb" && !this.mimicIds.has(id)) g.lineStyle(1.5, 0xc9a0ff, 0.5 + 0.2 * Math.sin(this.time.now / 200)).strokeCircle(p.x, p.y, 20);
+        if (p.kind !== "potion" && p.kind !== "orb" && p.kind !== "item" && !this.mimicIds.has(id)) g.lineStyle(1.5, 0xc9a0ff, 0.5 + 0.2 * Math.sin(this.time.now / 200)).strokeCircle(p.x, p.y, 20);
       });
       const c = this.chestAt(x, y);
       if (c) { g.lineStyle(2, col, 0.9).strokeCircle(c.x, c.y, 22); g.fillStyle(col, 0.18).fillCircle(c.x, c.y, 22); this.showGhost("mon_mimic", c.x, c.y - 4, !!why); }
@@ -2627,6 +2637,21 @@ export class GameScene extends Phaser.Scene {
         const v = this.heroes.get(m.id);
         if (v) { this.floatText(v.rx, v.ry - 34, `NIVEAU ${m.l} !`, "#ffd060", 18, 1200); this.ring(v.rx, v.ry, 40, 0xffd060, 500); }
         if (m.id === this.me) play("lvl");
+        break;
+      }
+      case "open":
+        // coffre ouvert : éclat à la couleur de la rareté
+        this.burst(m.x, m.y, RARITY_COLORS[m.r] ?? 0xffd060, 10 + 6 * m.r, 140);
+        if (m.r >= 2) this.ring(m.x, m.y, 40, RARITY_COLORS[m.r], 500);
+        play(m.r >= 2 ? "rare" : "coin", m);
+        break;
+      case "drop":
+        if (m.r >= 2 && this.heroCanSee(m.x, m.y)) this.ring(m.x, m.y, 26, RARITY_COLORS[m.r], 400);
+        break;
+      case "equip": {
+        const v = this.heroes.get(m.id);
+        if (v) this.floatText(v.rx, v.ry - 30, m.n, RARITY_CSS[m.r] ?? "#ffd060", m.r >= 2 ? 16 : 14, 1600);
+        if (m.id === this.me) { play(m.r >= 2 ? "rare" : "coin"); this.fps.onItem({ id: m.id, k: m.k, n: m.n, d: SLOT_NAMES[m.s as GearSlot] ?? "", color: RARITY_CSS[m.r], x: v?.rx ?? 0, y: v?.ry ?? 0 }); }
         break;
       }
       case "item": {

@@ -2,6 +2,7 @@
 //  DungeonRoom — une partie : salon → préparation → run → fin.
 //  Le serveur fait autorité sur toute la simulation.
 // ─────────────────────────────────────────────────────────────
+import { type Gear, type AffixKind, AFFIXES, rollGear, rollRarity, DROP_WEIGHTS, encodeGear, decodeGear, affixOf, slotIndex, gearName, AFFIX_CAP } from "../../../shared/loot";
 import { Room, type Client } from "colyseus";
 import { Feature, GameState, Heart, Monster, Pickup, Player, Projectile, Prop, Trap, Zone } from "./schema";
 import {
@@ -88,9 +89,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   ms = new Map<string, MonScratch>();
   ts = new Map<string, TrapScratch>();
   ps = new Map<string, ProjScratch>();
-  chestItems = new Map<string, ItemKind>();
+  chestItems = new Map<string, Gear | "potion">();
   mimics = new Map<string, number>();     // coffre piégé → s avant son prochain tressaillement (jamais dans l'état partagé)
-  mimicLoot = new Map<string, { item: ItemKind; gold: boolean }>();   // mimique réveillée → butin rendu à sa mort
+  mimicLoot = new Map<string, { item: Gear | "potion" | null; gold: boolean }>();   // mimique réveillée → butin rendu à sa mort
   roomT = new Map<string, number>();    // temps passé par un héros sur une salle (clé « salle:héros »)
   as = new Map<string, AllyScratch>();  // chevaliers libérés
   meteors: Meteor[] = [];
@@ -121,6 +122,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (p && this.state.phase === "lobby" && typeof m?.cls === "string" && m.cls in CLASSES) p.cls = m.cls;
     });
     this.onMessage("in", (c, m: any) => this.onInput(c, m));
+    this.onMessage("equip", (c, m: any) => this.onEquip(c, m));
     this.onMessage("dm", (c, m: any) => this.onDmAction(c, m));
     this.onMessage("ready", (c) => {
       const p = this.state.players.get(c.sessionId);
@@ -331,21 +333,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.heart = heart;
 
     this.clearEntities();
-    // Butin : les coffres ordinaires cachent parfois une arme rare ; ceux de la salle au trésor
-    // contiennent toujours une arme rare ou une relique légendaire (au moins une relique).
+    // Butin (vision C1) : l'objet d'un coffre est tiré à l'ouverture ; la salle au trésor donne du rare ou du légendaire.
     const tr = d.special.find((sp) => sp.kind === "treasure");
     const trRoom = tr ? d.rooms[tr.room] : null;
-    let relicGiven = false;
-    for (const c of d.chests) {
-      const inTreasure = !!trRoom && tileInRect(c.tx, c.ty, trRoom);
-      let item: ItemKind;
-      if (inTreasure) {
-        const relic = !relicGiven || Math.random() < LOOT.treasureRelic;
-        relicGiven = true;
-        item = pick(relic ? RELIC_ITEMS : WEAPON_ITEMS);
-      } else item = Math.random() < LOOT.chestRare ? pick(WEAPON_ITEMS) : pick(COMMON_ITEMS);
-      this.addChest((c.tx + 0.5) * TILE, (c.ty + 0.5) * TILE, item, inTreasure);
-    }
+    for (const c of d.chests) this.addChest((c.tx + 0.5) * TILE, (c.ty + 0.5) * TILE, null, !!trRoom && tileInRect(c.tx, c.ty, trRoom));
 
     this.placeCrates(d);
 
@@ -402,7 +393,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.skillCd = 0;
     p.dmgMult = 1;
     p.perks.clear(); p.choices.clear(); p.picks = 0; p.cursed = 0;
-    p.weapon = ""; p.wl = 0; p.relics.clear(); p.ward = 0; p.tome = ""; p.tomeN = 0; p.tomeCd = 0; p.usedRooms = 0;
+    p.weapon = ""; p.wl = 0; p.relics.clear(); p.gear.clear(); p.gear.push("", "", ""); p.gLeech = 0; p.gCdr = 0; p.gArmor = 0; p.ward = 0; p.tome = ""; p.tomeN = 0; p.tomeCd = 0; p.usedRooms = 0;
     p.alive = true; p.respawn = 0; p.invuln = 0;
     p.dashT = 0; p.dashCd = 0; p.dashDx = 0; p.dashDy = 0; p.kbx = 0; p.kby = 0; p.slow = 0; p.frozen = 0;
   }
@@ -502,13 +493,73 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.meteors = [];
   }
 
-  addChest(x: number, y: number, item: ItemKind, gold: boolean) {
+  /** Pose un coffre. item = null : l'objet est tiré à l'ouverture (il suit l'avancée de la partie). */
+  addChest(x: number, y: number, item: Gear | "potion" | null, gold: boolean) {
     const id = this.newId("c");
     const pk = new Pickup();
     pk.kind = gold ? "chest_gold" : "chest"; pk.x = x; pk.y = y;
     this.state.pickups.set(id, pk);
-    this.chestItems.set(id, item);
+    if (item) this.chestItems.set(id, item);
     return id;
+  }
+
+  /** Niveau d'objet (1–10) : suit le niveau moyen des héros et l'avancée de la partie. */
+  itemLevel() {
+    let n = 0, lv = 0;
+    this.state.players.forEach((p) => { if (p.role === "hero") { n++; lv += p.level; } });
+    const prog = this.state.runTime > 0 ? this.elapsed / this.state.runTime : 0;
+    return Math.max(1, Math.min(10, Math.max(n ? lv / n : 1, 1 + 9 * prog)));
+  }
+
+  /** Lâche un objet au sol : les héros voient sa carte flottante et l'équipent en maintenant F. */
+  dropGear(x: number, y: number, g: Gear) {
+    const pk = new Pickup();
+    pk.kind = "item"; pk.x = x; pk.y = y; pk.data = encodeGear(g);
+    const id = this.newId("i");
+    this.state.pickups.set(id, pk);
+    this.broadcast("fx", { t: "drop", x, y, r: g.r });
+    return id;
+  }
+
+  /** Équipe un objet : retire les apports de l'ancien, applique le nouveau, et pose l'ancien au sol. */
+  equipGear(id: string, h: Player, g: Gear, x: number, y: number) {
+    const i = slotIndex(g.s);
+    while (h.gear.length < 3) h.gear.push("");
+    const old = decodeGear(h.gear[i]);
+    h.gear[i] = "";
+    if (old) this.gearStats(h, old, -1);
+    h.gear[i] = encodeGear(g);
+    this.gearStats(h, g, 1);
+    if (old) this.dropGear(x + 14, y + 6, old);
+    this.broadcast("fx", { t: "equip", id, r: g.r, n: gearName(g), s: g.s, k: g.leg ?? (g.s === "weapon" ? "blade" : g.s === "armor" ? "aegis" : "lantern") });
+  }
+
+  gearStats(h: Player, g: Gear, sign: 1 | -1) {
+    const hp = affixOf(g, "hp") * sign;
+    h.dmgBonus += affixOf(g, "dmg") * sign;
+    h.hpBonus += hp;
+    h.maxHp = heroMaxHp(h.cls, h.level, h.hpBonus);
+    h.hp = Math.max(1, Math.min(h.maxHp, h.hp + Math.max(0, hp)));
+    h.speed += affixOf(g, "spd") * sign;
+    // affixes en pourcentage : recalculés sur les 3 emplacements, plafonnés
+    const all = [...h.gear].map((e) => decodeGear(e));
+    const sum = (k: "leech" | "cdr" | "armor") => Math.min(AFFIX_CAP[k] ?? 99, all.reduce((a, e) => a + affixOf(e, k), 0));
+    h.gLeech = sum("leech"); h.gCdr = sum("cdr"); h.gArmor = sum("armor");
+    // effets légendaires : l'arme garde le moteur des anciennes armes rares, le talisman celui des reliques
+    if (g.leg && g.s === "weapon") h.weapon = sign > 0 ? g.leg : "";
+    if (g.leg && g.s === "charm") { h.relics.clear(); if (sign > 0) h.relics.push(g.leg); }
+  }
+
+  /** Message « equip » : le héros a maintenu F au-dessus d'un objet. */
+  onEquip(c: Client, m: any) {
+    const h = this.state.players.get(c.sessionId);
+    const pid = typeof m?.id === "string" ? m.id : "";
+    const pk = this.state.pickups.get(pid);
+    if (!h || h.role !== "hero" || !h.alive || !pk || pk.kind !== "item" || this.state.phase !== "run") return;
+    if (Math.hypot(h.x - pk.x, h.y - pk.y) > 40) return;
+    const g = decodeGear(pk.data);
+    this.state.pickups.delete(pid);
+    if (g) this.equipGear(c.sessionId, h, g, pk.x, pk.y);
   }
 
   newId(prefix: string) { return prefix + (this.uid++).toString(36); }
@@ -1753,7 +1804,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   useSkill(id: string, p: Player, aim: number) {
     const s = this.state;
     const cls = classOf(p.cls);
-    p.skillCd = skillCdFor(p.cls, p.perks) * (p.relics.includes("hourglass") ? RELIC.hourglass : 1);
+    p.skillCd = skillCdFor(p.cls, p.perks) * (p.relics.includes("hourglass") ? RELIC.hourglass : 1) * (1 - p.gCdr / 100);
     const base = this.power(p);
     this.broadcast("fx", { t: "skill", id, k: p.cls, x: p.x, y: p.y, r: aim });
     const monstersIn = (r: number) => [...s.monsters.entries()].filter(([, m]) =>
@@ -1831,6 +1882,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (proc && attacker?.weapon) this.weaponProc(killer, attacker, mid, m, sc, dmg);
     const vamp = attacker ? perkCount(attacker.perks, "vampire") : 0;
     if (attacker && vamp && attacker.alive && attacker.cursed <= 0) attacker.hp = Math.min(attacker.maxHp, attacker.hp + 2 * vamp);
+    if (attacker?.role === "hero" && attacker.gLeech && attacker.alive && attacker.cursed <= 0) attacker.hp = Math.min(attacker.maxHp, attacker.hp + dmg * attacker.gLeech / 100);
     const resist = m.kind === "lair" ? 0 : isBoss(m.kind) ? 0.08 : sc.champ ? 0.2 : m.kind === "brute" ? 0.35 : m.kind === "scout" ? INVASION.knockResist : 1;
     sc.kbx += kx * knock * resist;
     sc.kby += ky * knock * resist;
@@ -1877,12 +1929,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
     // Un champion vaincu garde toujours un coffre
     if (sc.champ) {
-      this.addChest(m.x, m.y, Math.random() < CHAMP.chestRare ? pick(WEAPON_ITEMS) : pick(COMMON_ITEMS), false);
+      this.dropGear(m.x, m.y, rollGear(rollRarity(DROP_WEIGHTS.gold), this.itemLevel()));
+      for (let i = 0; i < 3; i++) this.dropGear(m.x + Math.cos(i * 2.1) * 22, m.y + Math.sin(i * 2.1) * 22, rollGear(rollRarity(DROP_WEIGHTS.chest), this.itemLevel()));
       return;
     }
     // Les ogres gardent parfois un coffre (le Maître arme aussi les héros en les posant…)
     if (m.kind === "brute" && !sc.lair && Math.random() < LOOT.bruteChest) {
-      this.addChest(m.x, m.y, Math.random() < 0.3 ? pick(WEAPON_ITEMS) : pick(COMMON_ITEMS), false);
+      this.dropGear(m.x, m.y, rollGear(rollRarity(DROP_WEIGHTS.brute), this.itemLevel()));
       return;
     }
     // Orbe de vie : petite récompense immédiate du combat (pas sur les rejetons : la marée en sèmerait partout)
@@ -2009,6 +2062,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       return false;
     }
     dmg *= 1 - 0.15 * perkCount(p.perks, "bulwark");
+    dmg *= 1 - (p.gArmor ?? 0) / 100;
     if (p.cursed > 0) dmg *= SPELLS.curse.mult;
     if (p.role === "hero") { this.dmXp(Math.min(dmg, p.hp) * DM_PROG.xpDmg); this.stats.dm.dmg += Math.max(0, Math.min(dmg, p.hp)); }
     p.hp -= dmg;
@@ -2377,7 +2431,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           if (p.role !== "hero") return;
           const key = fid + ":" + id;
           const on = p.alive && !(p.usedRooms & bit) && Math.hypot(p.x - f.x, p.y - f.y) < R.radius
-            && (f.kind === "library" || p.wl < WEAPON.maxForge);
+            && (f.kind === "library" || !!decodeGear(p.gear[0]));
           const t = on ? (this.roomT.get(key) ?? 0) + dt : 0;
           this.roomT.set(key, t);
           if (t < R.activate) return;
@@ -2387,7 +2441,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
             p.tome = k; p.tomeN = ROOMS.library.charges; p.tomeCd = 0;
             this.broadcast("fx", { t: "read", id, x: f.x, y: f.y, k, n: TOMES[k].name, d: TOMES[k].desc });
           } else {
-            p.wl++;
+            // Forge (vision) : relance les affixes de l'arme au niveau d'objet actuel, en gardant le meilleur de chaque
+            const g = decodeGear(p.gear[0])!;
+            const ng: Gear = { ...g, il: Math.max(g.il, Math.round(this.itemLevel())), a: g.a.map(([k, v]) => [k, Math.max(v, Math.round(AFFIXES[k].roll(this.itemLevel()) * (1 + 0.15 * g.r)))] as [AffixKind, number]) };
+            this.equipGear(id, p, ng, p.x, p.y);
+            // l'ancienne version ne retombe pas au sol : elle a été refondue
+            for (const [pid, pk] of [...s.pickups.entries()]) if (pk.kind === "item" && pk.data === encodeGear(g)) s.pickups.delete(pid);
+            p.wl = Math.min(WEAPON.maxForge, p.wl + 1);
             this.broadcast("fx", { t: "forge", id, x: f.x, y: f.y, l: p.wl, w: p.weapon });
           }
         });
@@ -2580,11 +2640,23 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           this.wakeMimic(pid, pk, hid, h);
           continue;
         } else {
-          const item = this.chestItems.get(pid) ?? "potion";
-          this.applyItem(h, item);
+          if (pk.kind === "item") {
+            // objet au sol : équipé d'office si l'emplacement est vide, sinon il attend un appui long sur F
+            const g = decodeGear(pk.data);
+            if (!g || decodeGear(h.gear[slotIndex(g.s)])) continue;
+            s.pickups.delete(pid);
+            this.equipGear(hid, h, g, pk.x, pk.y);
+            continue;
+          }
+          // coffre : il s'ouvre et lâche son objet (tiré maintenant, à la mesure de l'avancée de la partie)
+          const item = this.chestItems.get(pid) ?? rollGear(rollRarity(pk.kind === "chest_gold" ? DROP_WEIGHTS.gold : DROP_WEIGHTS.chest), this.itemLevel());
           heroStat(this.stats, hid).chests++;
           this.chestItems.delete(pid);
-          this.broadcast("fx", { t: "item", id: hid, k: item, x: pk.x, y: pk.y, n: ITEMS[item].name, d: ITEMS[item].desc });
+          s.pickups.delete(pid);
+          if (item === "potion") { h.hp = Math.min(h.maxHp, h.hp + 50); this.broadcast("fx", { t: "item", id: hid, k: "potion", x: pk.x, y: pk.y }); continue; }
+          this.broadcast("fx", { t: "open", id: hid, x: pk.x, y: pk.y, r: item.r });
+          this.dropGear(pk.x, pk.y, item);
+          continue;
         }
         s.pickups.delete(pid);
       }
@@ -2624,7 +2696,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   /** Un héros ouvre un coffre piégé : la mimique mord, puis se bat ; elle rendra le butin à sa mort. */
   wakeMimic(pid: string, pk: Pickup, hid: string, h: Player) {
     const s = this.state;
-    const item = this.chestItems.get(pid) ?? "potion";
+    const item = this.chestItems.get(pid) ?? null;
     const gold = pk.kind === "chest_gold";
     const x = pk.x, y = pk.y;
     this.chestItems.delete(pid); this.mimics.delete(pid); s.pickups.delete(pid);

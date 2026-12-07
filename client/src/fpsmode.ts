@@ -333,7 +333,7 @@ export class FpsMode {
     const sc = this.sc;
     if (m.id !== sc.me && Math.hypot(m.x - sc.pred.x, m.y - sc.pred.y) > 3 * TILE) return;
     const rar = (ITEMS as any)[m.k]?.rarity ?? "common";
-    const color = rar === "epic" ? "#ffb040" : rar === "rare" ? "#80b8ff" : "#ffd060";
+    const color = m.color ?? (rar === "epic" ? "#ffb040" : rar === "rare" ? "#80b8ff" : "#ffd060");
     const who = m.id === sc.me ? "" : `${sc.state.players.get(m.id)?.name ?? "Un allié"} : `;
     this.loot = { k: m.k, name: who + m.n, desc: m.d ?? "", color, t: 0 };
   }
@@ -593,9 +593,16 @@ export class FpsMode {
     });
     // Coffres, potions
     // coffres (comme sur la carte, on sait où ils sont) : reflets dessinés par l'interface, même dans le noir
-    s.pickups?.forEach((p: any) => { if (p.kind !== "potion" && p.kind !== "orb" && near(p.x, p.y, 11)) this.chestPts.push({ x: p.x, y: p.y, gold: p.kind === "chest_gold" }); });
+    s.pickups?.forEach((p: any) => { if (p.kind !== "potion" && p.kind !== "orb" && p.kind !== "item" && near(p.x, p.y, 11)) this.chestPts.push({ x: p.x, y: p.y, gold: p.kind === "chest_gold" }); });
     sc.pickups.forEach((img) => {
       const sp = add(img);
+      // objet au sol : colonne de lumière à la couleur de sa rareté (se voit de loin, comme un butin d'ARPG)
+      const rar = (img as any).rar;
+      if (sp && rar !== undefined) {
+        const col = [0xe8e2d4, 0x6a9cff, 0xffd84a, 0xff8a2a][rar] ?? 0xe8e2d4;
+        sp.size = Math.max(sp.size ?? 0, 0.35); sp.aura = col; sp.bright = rar >= 1;
+        lights.push({ x: img.x, y: img.y, r: (1.2 + 0.6 * rar) * TILE, k: 0.35 + 0.1 * rar });
+      }
       // orbe de vie : lueur rouge, se voit dans le noir
       if (sp && img.texture.key === "potion" && (img as any).tintTopLeft === 0xff3048) { sp.bright = true; sp.aura = 0xff3048; lights.push({ x: img.x, y: img.y, r: 1.6 * TILE, k: 0.5 }); }
       // un coffre se repère de loin : petite lueur autour et reflets (dessinés par l'interface)

@@ -16,6 +16,7 @@ const LAIR_PERKS = ["",
   `Fournées de 2, les rejetons chassent les héros proches, ${LAIR.max[1]} repaires`,
   `Fournées de 3, chasse plus lointaine, des élites, ${LAIR.max[2]} repaires`,
   `La marée : fournées de 4, les rejetons traquent les héros partout, ${LAIR.max[3]} repaires`];
+import { GEAR_SLOTS, SLOT_NAMES, SLOT_MAIN, RARITY_NAMES, RARITY_CSS, decodeGear, gearName, gearLines, gearScore, affixOf, slotIndex, type Gear } from "../../shared/loot";
 import { GameScene, ORDER_TOOLS, TOOLS, bossOf, champCount, heroCount, lairCount, orderCd, orderCost, spellCd, toolCost } from "./GameScene";
 import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
@@ -868,6 +869,7 @@ function updateHud() {
 
   if (me?.role === "dm") renderTalents(s, me);
   else { if (talKey) { talKey = ""; $("perk-pick").classList.remove("dm", "show"); $("perk-pick").querySelector("h3")!.firstChild!.textContent = "Amélioration ! "; perkKey = ""; } renderPerks(me?.role === "hero" ? me : null); }
+  if (me?.role !== "hero") $("loot-card").hidden = true;
   if (me?.role === "hero") {
     $("hh-name").textContent = me.name;
     $("hh-level").innerHTML = `<small>niv.</small>${me.level}`;
@@ -875,12 +877,13 @@ function updateHud() {
     $("hh-hp-txt").textContent = `${Math.ceil(me.hp)}`;
     setOrb($("hh-xp"), (100 * me.xp) / me.xpNext);
     renderGear(me);
+    renderLootCard(s, me);
     const sk = classOf(me.cls).skill;
     $("hh-skill-name").textContent = sk.name;
     const skIco = `/ui/${SKILL_ICON[me.cls] ?? "talents/flux"}.png`;
     if (!$<HTMLImageElement>("hh-skill-ico").src.endsWith(skIco)) $<HTMLImageElement>("hh-skill-ico").src = skIco;
     $("act-skill").title = `${sk.name} : ${sk.desc} (clic droit ou E)`;
-    const skRdy = 1 - me.skillCd / (skillCdFor(me.cls, me.perks) * (me.relics.includes("hourglass") ? RELIC.hourglass : 1));
+    const skRdy = 1 - me.skillCd / (skillCdFor(me.cls, me.perks) * (me.relics.includes("hourglass") ? RELIC.hourglass : 1) * (1 - (me.gCdr ?? 0) / 100));
     $("act-skill").style.setProperty("--rdy", String(Math.max(0, Math.min(1, skRdy))));
     $("act-skill").classList.toggle("cd", me.skillCd > 0);
     const dRdy = 1 - scene.pred.dashCd / HERO.dashCd;
@@ -983,7 +986,7 @@ function renderRecap(me: any) {
   const perks: [string, number][] = [];
   me.perks.forEach((n: number, id: string) => { if (PERKS[id]) perks.push([id, n]); });
   const relics: string[] = [...me.relics];
-  const key = `${me.cls}|${me.level}|${me.maxHp}|${Math.round(me.hp)}|${me.dmgBonus}|${me.dmgMult}|${me.speed}|${me.weapon}|${me.wl}|${relics}|${me.tome}|${me.tomeN}|${perks}`;
+  const key = `${me.cls}|${me.level}|${me.maxHp}|${Math.round(me.hp)}|${me.dmgBonus}|${me.dmgMult}|${me.speed}|${[...(me.gear ?? [])].join()}|${me.wl}|${relics}|${perks}`;
   if (key === recapKey) return;
   recapKey = key;
   const C = classOf(me.cls);
@@ -991,14 +994,10 @@ function renderRecap(me: any) {
   const row = (icon: string, name: string, desc: string, tag = "") =>
     `<li>${icon ? `<img src="/ui/items/${icon}.png" alt="">` : `<i class="dot"></i>`}<div><b>${esc(name)}</b>${tag ? ` <em>${esc(tag)}</em>` : ""}<span>${esc(desc)}</span></div></li>`;
   const gear: string[] = [];
-  if (me.weapon) { const d = ITEMS[me.weapon as ItemKind]; gear.push(row(me.weapon, d.name + (me.wl ? ` +${me.wl}` : ""), d.desc + ` · +${WEAPON.flatDmg} dégâts`, "arme")); }
-  else if (me.wl) gear.push(row("forge", `Arme forgée +${me.wl}`, `+${WEAPON.forgeDmg * me.wl} dégâts`, "forge"));
-  for (const r of relics) { const d = ITEMS[r as ItemKind]; gear.push(row(r, d.name, d.desc, "relique")); }
-  if (me.tome && me.tomeN > 0) { const t = TOMES[me.tome as TomeKind]; gear.push(row("library", t.name, `${t.desc} · touche F`, `${me.tomeN} charge${me.tomeN > 1 ? "s" : ""}`)); }
-  const bonus: string[] = [];
-  if (me.hpBonus) bonus.push(`+${me.hpBonus} PV`);
-  if (me.dmgBonus) bonus.push(`+${me.dmgBonus} dégâts`);
-  if (bonus.length) gear.push(row("trollheart", "Trouvailles", `Objets ramassés : ${bonus.join(", ")}`));
+  GEAR_SLOTS.forEach((sl, i) => {
+    const g = decodeGear(me.gear?.[i]);
+    if (g) gear.push(row(GEAR_ICON(g), gearName(g) + (sl === "weapon" && me.wl ? ` +${me.wl}` : ""), gearLines(g).join(" · "), `${SLOT_NAMES[sl]} ${RARITY_NAMES[g.r].toLowerCase()}`));
+  });
   const pk = perks.map(([id, n]) => { const d = PERKS[id]; return row("", d.name, d.desc, `${n}/${d.max}`); });
   box.innerHTML = `
     <h3>${esc(me.name)} <small>${esc(C.name)} · niveau ${me.level}</small></h3>
@@ -1006,36 +1005,66 @@ function renderRecap(me: any) {
     <h4>Compétence</h4>
     <ul>${row("", C.skill.name, `${C.skill.desc} · clic droit ou E · ${C.skill.cd} s de recharge`)}</ul>
     <h4>Équipement</h4>
-    <ul>${gear.join("") || `<li class="none">Rien pour l'instant : ouvre des coffres.</li>`}</ul>
+    <ul>${gear.join("") || `<li class="none">Rien pour l'instant : ouvre des coffres, maintiens F sur un objet pour l'équiper.</li>`}</ul>
     <h4>Améliorations</h4>
     <ul>${pk.join("") || `<li class="none">Aucune : monte de niveau pour en choisir.</li>`}</ul>`;
 }
 
+const GEAR_ICON = (g: Gear) => g.leg ?? (g.s === "weapon" ? "blade" : g.s === "armor" ? "aegis" : "lantern");
 let gearKey = "";
 function renderGear(me: any) {
-  const relics: string[] = [...me.relics];
-  const key = `${me.weapon}|${me.wl}|${relics.join(",")}|${me.tome}|${me.tomeN}|${me.ward > 0 ? 1 : 0}`;
+  const gear: string[] = [...(me.gear ?? [])];
+  const key = `${gear.join("|")}|${me.wl}|${me.ward > 0 ? 1 : 0}`;
   if (key === gearKey) return;
   gearKey = key;
   const box = $("hh-gear");
   box.replaceChildren();
-  const slot = (icon: string, title: string, cls: string, label = "") => {
+  GEAR_SLOTS.forEach((sl, i) => {
+    const g = decodeGear(gear[i]);
     const el = document.createElement("span");
-    el.className = "gear " + cls;
-    el.title = title;
-    if (icon) { const img = document.createElement("img"); img.src = `/ui/items/${icon}.png`; img.alt = ""; el.append(img); }
-    if (label) { const b = document.createElement("b"); b.textContent = label; el.append(b); }
+    el.className = "gear r" + (g ? g.r : "x") + (g?.leg === "aegis" && me.ward > 0 ? " cd" : "");
+    el.title = g ? `${gearName(g)} (${RARITY_NAMES[g.r]}) — ${gearLines(g).join(" · ")}` : `${SLOT_NAMES[sl]} : vide`;
+    const img = document.createElement("img"); img.src = `/ui/items/${g ? GEAR_ICON(g) : sl === "weapon" ? "blade" : sl === "armor" ? "aegis" : "lantern"}.png`; img.alt = "";
+    el.append(img);
+    if (sl === "weapon" && me.wl) { const b = document.createElement("b"); b.textContent = `+${me.wl}`; el.append(b); }
     box.append(el);
-  };
-  if (me.weapon) {
-    const d = ITEMS[me.weapon as ItemKind];
-    slot(me.weapon, `${d.name}${me.wl ? ` +${me.wl}` : ""} — ${d.desc}`, "rare", me.wl ? `+${me.wl}` : "");
-  } else if (me.wl) slot("forge", `Arme forgée +${me.wl}`, "", `+${me.wl}`);
-  for (const r of relics) {
-    const d = ITEMS[r as ItemKind];
-    slot(r, `${d.name} — ${d.desc}`, "epic" + (r === "aegis" && me.ward > 0 ? " cd" : ""));
-  }
-  // le grimoire a sa case dans la barre d'actions (touche F)
+  });
+}
+
+// ── Carte flottante du butin : chiffre clé comparé, appui long sur F pour équiper ──
+let fHeldSince = 0, lootKey = "", lootSent = "";
+addEventListener("keydown", (e) => { if ((e.key === "f" || e.key === "F") && !fHeldSince) fHeldSince = performance.now(); });
+addEventListener("keyup", (e) => { if (e.key === "f" || e.key === "F") { fHeldSince = 0; lootSent = ""; } });
+const EQUIP_HOLD = 450;
+function renderLootCard(s: any, me: any) {
+  const card = $("loot-card");
+  let best: { id: string; g: Gear } | null = null, bd = 46;
+  if (me?.role === "hero" && me.alive && s.phase === "run") s.pickups?.forEach((pk: any, id: string) => {
+    if (pk.kind !== "item") return;
+    const d = Math.hypot(pk.x - me.x, pk.y - me.y);
+    if (d < bd) { const g = decodeGear(pk.data); if (g) { bd = d; best = { id, g }; } }
+  });
+  if (!best) { card.hidden = true; lootKey = ""; return; }
+  const { id, g } = best as { id: string; g: Gear };
+  card.hidden = false;
+  const held = fHeldSince ? Math.min(1, (performance.now() - fHeldSince) / EQUIP_HOLD) : 0;
+  card.style.setProperty("--hold", String(held));
+  if (held >= 1 && lootSent !== id) { lootSent = id; room?.send("equip", { id }); }
+  const cur = decodeGear(me.gear?.[slotIndex(g.s)]);
+  const key = id + "|" + (me.gear ? [...me.gear].join("|") : "");
+  if (key === lootKey) return;
+  lootKey = key;
+  const main = SLOT_MAIN[g.s];
+  const delta = affixOf(g, main) - affixOf(cur, main);
+  const better = gearScore(g) >= gearScore(cur);
+  const mainLabel = { dmg: "dégâts", hp: "PV", cdr: "% recharge", spd: "vitesse", leech: "% vol de vie", armor: "% d'armure" }[main];
+  card.style.setProperty("--rar", RARITY_CSS[g.r]);
+  card.innerHTML = `
+    <div class="lc-head"><img src="/ui/items/${GEAR_ICON(g)}.png" alt=""><div><b>${esc(gearName(g))}</b><small>${RARITY_NAMES[g.r]} · ${SLOT_NAMES[g.s]} · niv. ${g.il}</small></div></div>
+    <div class="lc-key ${delta > 0 ? "up" : delta < 0 ? "down" : ""}">${delta > 0 ? "▲ +" : delta < 0 ? "▼ " : "= "}${delta} ${mainLabel}</div>
+    <ul>${gearLines(g).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+    <div class="lc-foot">${cur ? `Remplace : ${esc(gearName(cur))}${better ? "" : " <em>(meilleur)</em>"}` : "Emplacement vide"} · <kbd>F</kbd> maintenir pour équiper</div>
+    <i class="lc-hold"></i>`;
 }
 
 function showEnd(s: any) {

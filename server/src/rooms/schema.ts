@@ -43,7 +43,11 @@ export const Player = schema({
   // objets rares et salles
   weapon: t.string().default(""),          // arme rare équipée (ItemKind) ou ""
   wl: t.uint8().default(0),                // niveau de forge de l'arme (0–2)
-  relics: t.array("string"),               // reliques (ItemKind)
+  relics: t.array("string"),               // reliques (ItemKind) : effet du talisman légendaire équipé
+  gear: t.array("string"),                 // butin équipé : arme, armure, talisman (Gear en JSON, "" si vide)
+  gLeech: t.uint8().default(0),            // % de vol de vie apporté par l'équipement
+  gCdr: t.uint8().default(0),              // % de réduction de recharge de compétence
+  gArmor: t.uint8().default(0),            // % de dégâts subis en moins
   ward: t.float32().default(0),            // Égide : s avant que le bouclier revienne (0 = prêt)
   tome: t.string().default(""),            // sort de grimoire (TomeKind) ou ""
   tomeN: t.uint8().default(0),             // charges restantes du grimoire
@@ -114,7 +118,8 @@ export const Feature = schema({
 export type Feature = SchemaType<typeof Feature>;
 
 export const Pickup = schema({
-  kind: t.string().default("potion"),     // potion | chest
+  kind: t.string().default("potion"),     // potion | orb | chest | chest_gold | item (objet au sol, data = Gear)
+  data: t.string().default(""),
   x: t.number().default(0),
   y: t.number().default(0),
 }, "Pickup");
