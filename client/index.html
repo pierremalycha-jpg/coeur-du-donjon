@@ -216,6 +216,8 @@
       <h3 class="set-h">Héros</h3>
       <label class="set check"><input type="checkbox" id="set-fps" /> Vue à la première personne (sinon vue de dessus)</label>
       <label class="set"><span>Sensibilité de la souris <output id="set-sens-v"></output></span><input type="range" id="set-sens" min="30" max="250" step="10" /></label>
+      <label class="set"><span>Champ de vision <output id="set-fov-v"></output></span><input type="range" id="set-fov" min="60" max="110" step="1" /></label>
+      <label class="set check"><input type="checkbox" id="set-inverty" /> Inverser le regard vertical (souris vers le haut = baisser la tête)</label>
       <h3 class="set-h">Image</h3>
       <label class="set"><span>Secousses de l'écran <output id="set-shake-v"></output></span><input type="range" id="set-shake" min="0" max="150" step="10" /></label>
       <label class="set check"><input type="checkbox" id="set-flash" /> Éclairs plein écran</label>
@@ -246,7 +248,8 @@
           <li><b>Gardez la sortie</b> : arrêtez les <b>pillards</b> (orange sur la carte) avant la porte. Mieux vaut y aller à deux.</li>
         </ol>
         <dl class="keys">
-          <dt><kbd>Souris</kbd> <kbd>←</kbd><kbd>→</kbd></dt><dd>Regarder et viser (clic pour capturer la souris)</dd>
+          <dt><kbd>Souris</kbd> <kbd>←</kbd><kbd>→</kbd></dt><dd>Regarder (à gauche, à droite, en haut, en bas) et viser (clic pour capturer la souris)</dd>
+          <dt><kbd>V</kbd></dt><dd>Remettre le regard à l'horizontale</dd>
           <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Avancer, reculer, pas de côté</dd>
           <dt><kbd>Clic gauche</kbd></dt><dd>Attaquer (maintenir)</dd>
           <dt><kbd>Clic droit</kbd> <kbd>E</kbd></dt><dd>Compétence</dd>

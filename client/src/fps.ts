@@ -91,7 +91,10 @@ export interface FpsFrame {
 }
 
 const WALL_H = 1.5;       // hauteur des murs (tuiles)
-const PLANE = 0.8;        // demi-largeur du plan caméra (≈ 77° de champ horizontal)
+const PLANE = 0.8;        // demi-largeur du plan caméra par défaut (≈ 77° de champ horizontal)
+
+/** Demi-largeur du plan caméra pour un champ de vision horizontal donné (degrés). */
+export const planeForFov = (deg: number) => Math.tan(Math.max(40, Math.min(130, deg)) * Math.PI / 360);
 
 export class FpsView {
   readonly canvas: HTMLCanvasElement;
@@ -102,6 +105,8 @@ export class FpsView {
   private depth: Float32Array;
   private colDepth: Float32Array;
   private proj: number;
+  /** Demi-largeur du plan caméra (règle le champ de vision). */
+  private plane = PLANE;
 
   private grid?: Grid;
   private walls: Tex[] = [];
@@ -120,7 +125,7 @@ export class FpsView {
 
   constructor(parent: HTMLElement, W = 400, H = 225) {
     this.W = W; this.H = H;
-    this.proj = (W / 2) / PLANE;
+    this.proj = (W / 2) / this.plane;
     this.canvas = document.createElement("canvas");
     this.canvas.width = W; this.canvas.height = H;
     this.canvas.className = "fps-view";
@@ -134,6 +139,11 @@ export class FpsView {
 
   destroy() { this.canvas.remove(); }
 
+  /** Champ de vision horizontal (degrés). */
+  setFov(deg: number) { this.plane = planeForFov(deg); this.proj = (this.W / 2) / this.plane; }
+  /** Pixels de projection par unité à distance 1 (pour convertir un angle de regard vertical en décalage d'horizon). */
+  get focal() { return this.proj; }
+
   /** Nouvelle grille de collision (grilles du cœur levées) : mêmes textures. */
   setGrid(grid: Grid) { this.grid = grid; }
   /** Tuile de mur qui porte la porte du donjon (-1 : aucune). */
@@ -146,7 +156,7 @@ export class FpsView {
     const inv = 1 / (c.plx * c.dy - c.dx * c.ply);
     const lat = inv * (c.dy * ox - c.dx * oy), d = inv * (-c.ply * ox + c.plx * oy);
     if (d < 0.2) return null;
-    return { sx: this.W / 2 * (1 + lat / d / PLANE), sy: c.hor + (c.eye - z) * this.proj / d, scale: this.proj / d };
+    return { sx: this.W / 2 * (1 + lat / d / this.plane), sy: c.hor + (c.eye - z) * this.proj / d, scale: this.proj / d };
   }
 
   /** Prépare les textures du lieu et la carte de lumière fixe. */
@@ -187,7 +197,7 @@ export class FpsView {
     const { W, H, buf, depth, proj } = this;
     const px = cam.x / TILE, py = cam.y / TILE;
     const dx = Math.cos(cam.a), dy = Math.sin(cam.a);
-    const plx = -dy * PLANE, ply = dx * PLANE;
+    const plx = -dy * this.plane, ply = dx * this.plane;
     const hor = Math.round(H / 2 + (cam.pitch ?? 0) + (cam.bob ?? 0));
     const EYE = cam.eye ?? 0.6;
     Object.assign(this.cam, { px, py, dx, dy, plx, ply, hor, eye: EYE });
@@ -312,7 +322,7 @@ export class FpsView {
       // rien ne dépasse du plafond (les boss sont grands, mais on doit voir leur tête)
       const size = Math.min(WALL_H * 0.92 - (s.z ?? 0), s.size ?? tex.h * SPRITE_K);
       const wdt = size * tex.w / tex.h * (s.wk ?? 1);
-      const scx = W / 2 * (1 + lat / d / PLANE);
+      const scx = W / 2 * (1 + lat / d / this.plane);
       const hPx = size * proj / d, wPx = wdt * proj / d;
       const footY = hor + (EYE - (s.z ?? 0)) * proj / d;
       const top = footY - hPx, left = scx - wPx / 2;
