@@ -11,10 +11,10 @@ import {
   HAND, MIMIC, TERRAIN, INVASION, ASSAULT, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, lairCap, isLairKind, packSize, invasionMax, isBiome, DM_PROG, dmXpForLevel, TALENTS, TALENT_IDS, DM_T, ELITE, POSSESS, dmRankOf, dmStartValid, renownFor,
   DEFAULT_MINUTES, isDuration, paceOf, hourglassCut, invasionCd, invasionFirst, heartPace,
   ALLY, TOME, TOME_IDS, TOMES, WEAPON, RELIC, LOOT, COMMON_ITEMS, WEAPON_ITEMS, RELIC_ITEMS, BOSS_ORDERS, BOSS_ORDER_RANGE, effMult,
-  CHAMP, CHAMP_INFO, CRATE, champMax, isChamp,
+  CHAMP, CHAMP_INFO, CRATE, FALL, champMax, isChamp,
   type ItemKind, type MonsterKind, type Role, type TomeKind,
 } from "../../../shared/constants";
-import { FLOOR, Grid, LAVA, bfs, biomeOfSeed, flameDir, generateDungeon, lineOfSight, moveCircle, roomCenter, tileInRect, type Dungeon } from "../../../shared/dungeon";
+import { CHASM, FLOOR, Grid, LAVA, bfs, nearChasm, biomeOfSeed, flameDir, generateDungeon, lineOfSight, lineOfWalk, moveCircle, roomCenter, tileInRect, type Dungeon } from "../../../shared/dungeon";
 import { stepHero, type HeroInput } from "../../../shared/movement";
 import { HeroBots, botClasses, botName } from "./herobots";
 
@@ -669,6 +669,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (n >= LAIR.max[tier]) return err(`Pas plus de ${LAIR.max[tier]} repaires au rang ${LAIR_ROMAN[tier]}${tier < 3 ? " (monte de niveau pour en avoir plus)" : ""}.`);
     if (near) return err("Trop près d'un autre repaire.");
     if (this.grid!.tileAt(tx, ty) !== FLOOR) return err("Un repaire se creuse dans la roche sèche.");
+    if (nearChasm(this.grid!, tx, ty)) return err("Trop près du gouffre : le repaire boucherait le passage.");
     if (s.monsters.size >= GAME.maxMonsters) return err("Trop de monstres en jeu.");
     const def = LAIR_KINDS[k];
     if (!this.pay(this.dmCost(isPrep ? def.prepCost : def.cost), isPrep)) return err(isPrep ? "Pas assez d'or." : "Pas assez de mana.");
@@ -938,7 +939,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (sc.spT <= 0 && td < C.quake.radius * 0.8) { sc.spT = C.quake.cd; return wind(BATK.QUAKE, C.quake.windup); }
       if (sc.atkCd <= 0 && td < melee) return wind(BATK.SLAM, def.windup);
     } else if (m.kind === "blackknight") {
-      if (sc.spT <= 0 && los && td > C.charge.minDist && td < C.charge.maxDist) { sc.spT = C.charge.cd; return wind(BATK.CHARGE, C.charge.windup); }
+      if (sc.spT <= 0 && los && td > C.charge.minDist && lineOfWalk(g, m.x, m.y, target.x, target.y) && td < C.charge.maxDist) { sc.spT = C.charge.cd; return wind(BATK.CHARGE, C.charge.windup); }
       if (sc.atkCd <= 0 && td < melee) return wind(BATK.SLAM, def.windup);
     } else if (m.kind === "bonelord") {
       let mine = 0;
@@ -1019,7 +1020,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       // de préférence contre un mur, comme du vrai bric-à-brac
       const spots: number[] = [];
       for (let ty = r.y; ty < r.y + r.h; ty++) for (let tx = r.x; tx < r.x + r.w; tx++) {
-        if (g.tileAt(tx, ty) !== FLOOR || taken.has(ty * d.w + tx)) continue;
+        if (g.tileAt(tx, ty) !== FLOOR || taken.has(ty * d.w + tx) || nearChasm(g, tx, ty)) continue;
         const wall = !g.isFloor(tx - 1, ty) || !g.isFloor(tx + 1, ty) || !g.isFloor(tx, ty - 1) || !g.isFloor(tx, ty + 1);
         if (wall) spots.push(ty * d.w + tx);
       }
@@ -1158,7 +1159,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (kind === "meteor") {
       const M = TOME.meteor;
       let d = 24;
-      while (d < M.dist && g.isFloorAt(p.x + Math.cos(aim) * (d + 8), p.y + Math.sin(aim) * (d + 8))) d += 8;
+      while (d < M.dist && g.isClearAt(p.x + Math.cos(aim) * (d + 8), p.y + Math.sin(aim) * (d + 8))) d += 8;
       const x = p.x + Math.cos(aim) * d, y = p.y + Math.sin(aim) * d;
       this.meteors.push({ x, y, t: M.delay, dmg: base * M.mult, owner: id });
       this.broadcast("fx", { t: "meteorWarn", x, y, r: M.radius, d: M.delay });
@@ -1288,6 +1289,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const ice = p.frozen > 0;
         stepHero(p, inp, g);
         p.aim = inp.r;
+        if (this.fallCheck(id, p)) continue;
         if (ice) continue;   // gelé : ni attaque, ni compétence, ni grimoire
         if (inp.k && p.skillCd <= 0) this.useSkill(id, p, inp.r);
         if (inp.q && p.tomeN > 0 && p.tomeCd <= 0) this.castTome(id, p, inp.r);
@@ -1295,6 +1297,40 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       }
     });
     if (active) this.priestAura(dt);
+  }
+
+  /**
+   * Chute : poussé au bord d'un gouffre par un recul fort, le héros tombe. Il perd FALL.dmg de ses PV max
+   * et se relève, sonné, sur la terre ferme la plus proche (une tuile sans gouffre autour).
+   */
+  fallCheck(id: string, p: Player) {
+    const g = this.grid!, kb = Math.hypot(p.kbx, p.kby);
+    if (kb < FALL.minKnock || p.dashT > 0 || !p.alive) return false;
+    const ux = p.kbx / kb, uy = p.kby / kb, r = HERO.radius + 6;
+    const ahead = g.tileAt(Math.floor((p.x + ux * r) / TILE), Math.floor((p.y + uy * r) / TILE));
+    if (ahead !== CHASM) return false;
+    // la terre ferme la plus proche À PIED depuis la rive (jamais derrière un mur ou une grille)
+    const tx0 = Math.floor(p.x / TILE), ty0 = Math.floor(p.y / TILE);
+    const walk = bfs(g, [{ tx: tx0, ty: ty0 }]);
+    let best: { tx: number; ty: number } | null = null, bd = Infinity;
+    for (let ty = ty0 - 10; ty <= ty0 + 10; ty++) for (let tx = tx0 - 10; tx <= tx0 + 10; tx++) {
+      if (g.tileAt(tx, ty) !== FLOOR || nearChasm(g, tx, ty)) continue;
+      const d = walk[ty * g.w + tx];
+      if (d >= 0 && d <= 10 && d < bd) { bd = d; best = { tx, ty }; }
+    }
+    if (!best) return false;
+    const fx = p.x, fy = p.y, inv = p.invuln;
+    p.kbx = 0; p.kby = 0;
+    this.broadcast("fx", { t: "chasm", id, x: Math.round(fx), y: Math.round(fy) });
+    // la chute frappe même pendant le court répit d'après-coup ; une invulnérabilité plus longue (Phénix) tient bon
+    if (inv <= HERO.hurtInvuln) p.invuln = 0;
+    this.damageHero(id, p, p.maxHp * FALL.dmg, 0, 0, 0);
+    p.invuln = Math.max(p.invuln, inv);
+    if (p.alive) {
+      p.x = (best.tx + 0.5) * TILE; p.y = (best.ty + 0.5) * TILE;
+      p.slow = Math.max(p.slow, FALL.stun);   // sonné : ralenti (le Gel a son propre rendu de givre)
+    }
+    return true;
   }
 
   /** Les alliés proches d'un prêtre vivant régénèrent leurs PV. */
@@ -1484,7 +1520,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       let atk = -1;
       if (enraged && td < BOSS.nova.radius * 0.85 && Math.random() < 0.5) atk = BATK.NOVA;
       else if (td < melee) atk = BATK.SLAM;
-      else if (los && td > BOSS.charge.minDist && td < BOSS.charge.maxDist) atk = BATK.CHARGE;
+      else if (los && td > BOSS.charge.minDist && td < BOSS.charge.maxDist && lineOfWalk(g, m.x, m.y, target.x, target.y)) atk = BATK.CHARGE;
       if (atk >= 0) {
         m.st = MST.WINDUP; m.atk = atk; sc.lock = ang;
         m.stT = atk === BATK.NOVA ? BOSS.nova.windup : atk === BATK.CHARGE ? BOSS.charge.windup : def.windup;
@@ -2200,7 +2236,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   }
 
   pathDir(m: Monster, target: Player, td: number, los: boolean) {
-    if (los && td < 4 * TILE) return Math.atan2(target.y - m.y, target.x - m.x);
+    if (los && td < 4 * TILE && lineOfWalk(this.grid!, m.x, m.y, target.x, target.y)) return Math.atan2(target.y - m.y, target.x - m.x);
     return this.flowDir(m.x, m.y) ?? Math.atan2(target.y - m.y, target.x - m.x);
   }
 
@@ -2234,7 +2270,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const l = Math.hypot(pr.vx, pr.vy) || 1;
       const ux = pr.vx / l, uy = pr.vy / l;
       let dead = sc.life <= 0;
-      const hitWall = !g.isFloorAt(pr.x, pr.y);
+      const hitWall = !g.isClearAt(pr.x, pr.y);   // les projectiles passent au-dessus des gouffres
 
       if (sc.team === "m") {
         dead ||= hitWall;
@@ -2643,7 +2679,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         });
         if (hd < Infinity && hd > ALLY.follow) {
           let a = Math.atan2(hy - p.y, hx - p.x);
-          if (!lineOfSight(g, p.x, p.y, hx, hy)) {
+          if (!lineOfWalk(g, p.x, p.y, hx, hy)) {
             // chemin le plus court vers ce héros (BFS ponctuel)
             const flow = new Int32Array(g.w * g.h);
             bfs(g, [{ tx: Math.floor(hx / TILE), ty: Math.floor(hy / TILE) }], flow);

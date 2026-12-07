@@ -7,7 +7,7 @@
 //    pièges ; un clic sur la carte y envoie la caméra.
 // ─────────────────────────────────────────────────────────────
 import { HERO_COLORS, TILE, isBoss, isChamp, CHAMP_INFO, type ChampKind } from "../../shared/constants";
-import { FLOOR, GATE, LAVA, WALL, WATER } from "../../shared/dungeon";
+import { CHASM, FLOOR, GATE, LAVA, WALL, WATER } from "../../shared/dungeon";
 import { LAIR_TINT, type GameScene } from "./GameScene";
 import "./minimap.css";
 
@@ -47,6 +47,7 @@ export function installMinimap(scene: GameScene) {
       else if (v === WATER) c = [46, 92, 140, 255];
       else if (v === LAVA) c = [214, 92, 30, 255];
       else if (v === GATE) c = [176, 120, 48, 255];
+      else if (v === CHASM) c = [14, 10, 20, 255];   // gouffre : creux sombre bordé par le sol
       else {
         // mur : bord clair s'il touche le sol, pour lire les couloirs
         let edge = false;

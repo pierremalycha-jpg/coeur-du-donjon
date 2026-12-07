@@ -2,7 +2,7 @@
 //  Génération procédurale du donjon + utilitaires de grille.
 //  Déterministe à partir d'une graine (seed).
 // ─────────────────────────────────────────────────────────────
-import { BIOME_IDS, MAP_H, MAP_W, ROOMS, TILE, type Biome, type FeatureKind } from "./constants";
+import { ARENA, BIOME_IDS, LAYOUT, MAP_H, MAP_W, ROOMS, TILE, type Biome, type FeatureKind } from "./constants";
 
 export const WALL = 0;
 export const FLOOR = 1;
@@ -11,6 +11,8 @@ export const WATER = 2;
 export const LAVA = 3;
 /** Grille fermée devant la chambre du cœur : un mur tant que les leviers ne sont pas tous actionnés. */
 export const GATE = 4;
+/** Gouffre : on ne peut pas y marcher, mais la vue et les projectiles passent au-dessus. */
+export const CHASM = 5;
 
 export interface Rect { x: number; y: number; w: number; h: number }
 
@@ -26,6 +28,8 @@ export interface Dungeon {
   special: { kind: FeatureKind; room: number }[];
   /** Grilles de la chambre du cœur : index de tuile et terrain d'origine (rendu à l'ouverture). */
   gates: { i: number; t: number }[];
+  /** Formes de salles posées par le générateur (pont, cloître, colonnade, salle à seuils). */
+  shapes: { room: number; kind: "bridge" | "cloister" | "colonnade" | "door" }[];
   biome: Biome;
 }
 
@@ -46,7 +50,7 @@ export class Grid {
 
   static fromString(w: number, h: number, s: string) {
     const t = new Uint8Array(w * h);
-    for (let i = 0; i < t.length; i++) { const c = s.charCodeAt(i) - 48; t[i] = c >= 1 && c <= 4 ? c : WALL; }
+    for (let i = 0; i < t.length; i++) { const c = s.charCodeAt(i) - 48; t[i] = c >= 1 && c <= 5 ? c : WALL; }
     return new Grid(w, h, t);
   }
   toString() {
@@ -57,7 +61,16 @@ export class Grid {
   isFloor(tx: number, ty: number) {
     if (tx < 0 || ty < 0 || tx >= this.w || ty >= this.h) return false;
     const t = this.tiles[ty * this.w + tx];
+    return t !== WALL && t !== GATE && t !== CHASM;
+  }
+  /** Rien ne bloque la vue ni les projectiles : sol, eau, lave ou gouffre (pas les murs ni les grilles). */
+  isClear(tx: number, ty: number) {
+    if (tx < 0 || ty < 0 || tx >= this.w || ty >= this.h) return false;
+    const t = this.tiles[ty * this.w + tx];
     return t !== WALL && t !== GATE;
+  }
+  isClearAt(px: number, py: number) {
+    return this.isClear(Math.floor(px / TILE), Math.floor(py / TILE));
   }
   /** Type de terrain d'une tuile (WALL hors de la carte). */
   tileAt(tx: number, ty: number) {
@@ -108,8 +121,26 @@ export function moveCircle(g: Grid, x: number, y: number, dx: number, dy: number
   return { x, y };
 }
 
-/** Ligne de vue (échantillonnage tous les 1/4 de tuile). */
+/** Vrai si un gouffre se trouve à r tuiles ou moins (ponts et bords : ni repaire, ni caisse). */
+export function nearChasm(g: Grid, tx: number, ty: number, r = 1) {
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (g.tileAt(tx + dx, ty + dy) === CHASM) return true;
+  return false;
+}
+
+/** Ligne de vue (échantillonnage tous les 1/4 de tuile) : elle passe au-dessus des gouffres. */
 export function lineOfSight(g: Grid, x0: number, y0: number, x1: number, y1: number) {
+  const dx = x1 - x0, dy = y1 - y0;
+  const dist = Math.hypot(dx, dy);
+  const steps = Math.ceil(dist / (TILE / 4));
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    if (!g.isClearAt(x0 + dx * t, y0 + dy * t)) return false;
+  }
+  return true;
+}
+
+/** Ligne droite praticable à pied (ni mur, ni grille, ni gouffre) : pour décider d'aller tout droit. */
+export function lineOfWalk(g: Grid, x0: number, y0: number, x1: number, y1: number) {
   const dx = x1 - x0, dy = y1 - y0;
   const dist = Math.hypot(dx, dy);
   const steps = Math.ceil(dist / (TILE / 4));
@@ -122,6 +153,12 @@ export function lineOfSight(g: Grid, x0: number, y0: number, x1: number, y1: num
 
 export function roomCenter(r: Rect) {
   return { tx: Math.floor(r.x + r.w / 2), ty: Math.floor(r.y + r.h / 2) };
+}
+
+/** Vrai si au moins une tuile de la salle est atteinte dans ce champ de distances (le centre peut être un îlot ou un gouffre). */
+export function roomReached(r: Rect, field: Int32Array, w: number) {
+  for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (field[y * w + x] >= 0) return true;
+  return false;
 }
 
 export function tileInRect(tx: number, ty: number, r: Rect, margin = 0) {
@@ -152,16 +189,39 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
   const tiles = new Uint8Array(w * h);
   const rooms: Rect[] = [];
 
-  // 1) Placement des salles sans chevauchement
+  // 1) Placement des salles sans chevauchement.
+  //    D'abord les arènes, une par quart de carte : les grandes salles où se dressent les leviers.
+  //    Elles gardent un large dégagement autour d'elles pour leurs goulets d'accès.
+  const arenas: number[] = [];
+  const clear = (r: Rect, o: Rect, m: number) =>
+    r.x - m < o.x + o.w && r.x + r.w + m > o.x && r.y - m < o.y + o.h && r.y + r.h + m > o.y;
+  for (const [qx, qy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+    for (let tries = 0; tries < 60; tries++) {
+      const rw = ri(ARENA.w[0], ARENA.w[1]), rh = ri(ARENA.h[0], ARENA.h[1]);
+      const x0 = qx * (w >> 1), y0 = qy * (h >> 1);
+      const r = { x: ri(x0 + 4, x0 + (w >> 1) - rw - 4), y: ri(y0 + 4, y0 + (h >> 1) - rh - 4), w: rw, h: rh };
+      if (rooms.some((o) => clear(r, o, ARENA.margin))) continue;
+      arenas.push(rooms.length); rooms.push(r); break;
+    }
+  }
+  const isArena = (i: number) => arenas.includes(i);
+  // Puis quelques grandes salles au milieu de la carte, là où passent les routes des leviers :
+  // assez longues pour qu'un gouffre les coupe en deux (salles du pont), sinon de simples grandes salles.
+  for (let k = 0, tries = 0; k < LAYOUT.bridge.halls && tries < 200; tries++) {
+    const rw = ri(LAYOUT.bridge.hallW[0], LAYOUT.bridge.hallW[1]), rh = ri(LAYOUT.bridge.hallH[0], LAYOUT.bridge.hallH[1]);
+    const r = { x: ri(Math.floor(w * 0.22), Math.floor(w * 0.82) - rw), y: ri(3, h - rh - 3), w: rw, h: rh };
+    if (rooms.some((o, i) => clear(r, o, isArena(i) ? ARENA.margin : 3))) continue;
+    rooms.push(r); k++;
+  }
   for (let tries = 0; tries < 4000 && rooms.length < 40; tries++) {
     const rw = ri(7, 13), rh = ri(6, 10);
     const r = { x: ri(2, w - rw - 2), y: ri(2, h - rh - 2), w: rw, h: rh };
-    const overlaps = rooms.some(o =>
-      r.x - 3 < o.x + o.w && r.x + r.w + 3 > o.x && r.y - 3 < o.y + o.h && r.y + r.h + 3 > o.y);
+    const overlaps = rooms.some((o, i) => clear(r, o, isArena(i) ? ARENA.margin : 3));
     if (!overlaps) rooms.push(r);
   }
 
   const corr = new Uint8Array(w * h);   // tuiles des couloirs : le terrain du lieu ne les bouche jamais
+  const lane = new Uint8Array(w * h);   // voie de 2 tuiles au cœur de chaque couloir : ce que garde un goulet
   const carve = (tx: number, ty: number) => {
     if (tx > 0 && ty > 0 && tx < w - 1 && ty < h - 1) tiles[ty * w + tx] = FLOOR;
   };
@@ -185,6 +245,7 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
     inTree.add(best[1]);
   }
   // peu de boucles : le donjon reste un dédale où l'on revient sur ses pas
+  const treeEdges = edges.length;
   for (let k = 0; k < 4; k++) {
     const a = ri(0, rooms.length - 1), b = ri(0, rooms.length - 1);
     if (a !== b) edges.push([a, b]);
@@ -194,37 +255,57 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
   const mark = (tx: number, ty: number, axis: boolean) => {
     if (tx > 0 && ty > 0 && tx < w - 1 && ty < h - 1) corr[ty * w + tx] = Math.max(corr[ty * w + tx], axis ? 2 : 1);
   };
+  const setLane = (tx: number, ty: number) => {
+    if (tx > 0 && ty > 0 && tx < w - 1 && ty < h - 1) lane[ty * w + tx] = 1;
+  };
+  /** Creuse un couloir et renvoie son axe (tuiles centrales, dans l'ordre). */
   const carveCorridor = (a: number, b: number) => {
     const A0 = centers[a], B0 = centers[b];
     // couloir sinueux : souvent un détour par un point intermédiaire (deux coudes de plus)
     if (rnd() < 0.65) {
       const M = { tx: ri(Math.max(3, Math.min(A0.tx, B0.tx) - 6), Math.min(w - 4, Math.max(A0.tx, B0.tx) + 6)),
                   ty: ri(Math.max(3, Math.min(A0.ty, B0.ty) - 6), Math.min(h - 4, Math.max(A0.ty, B0.ty) + 6)) };
-      carveLeg(A0, M); carveLeg(M, B0);
-    } else carveLeg(A0, B0);
+      return [...carveLeg(A0, M), ...carveLeg(M, B0)];
+    }
+    return carveLeg(A0, B0);
   };
   const carveLeg = (A: { tx: number; ty: number }, B: { tx: number; ty: number }) => {
     const horizFirst = rnd() < 0.5;
     const hLine = (y: number, x0: number, x1: number) => {
       for (let x = Math.min(x0, x1) - 1; x <= Math.max(x0, x1) + 1; x++)
-        for (let k = -1; k <= 1; k++) { carve(x, y + k); mark(x, y + k, k === 0 && x >= Math.min(x0, x1) && x <= Math.max(x0, x1)); }
+        for (let k = -1; k <= 1; k++) { carve(x, y + k); mark(x, y + k, k === 0 && x >= Math.min(x0, x1) && x <= Math.max(x0, x1)); if (k >= 0) setLane(x, y + k); }
     };
     const vLine = (x: number, y0: number, y1: number) => {
       for (let y = Math.min(y0, y1) - 1; y <= Math.max(y0, y1) + 1; y++)
-        for (let k = -1; k <= 1; k++) { carve(x + k, y); mark(x + k, y, k === 0 && y >= Math.min(y0, y1) && y <= Math.max(y0, y1)); }
+        for (let k = -1; k <= 1; k++) { carve(x + k, y); mark(x + k, y, k === 0 && y >= Math.min(y0, y1) && y <= Math.max(y0, y1)); if (k >= 0) setLane(x + k, y); }
     };
     if (horizFirst) { hLine(A.ty, A.tx, B.tx); vLine(B.tx, A.ty, B.ty); }
     else { vLine(A.tx, A.ty, B.ty); hLine(B.ty, A.tx, B.tx); }
+    // axe du couloir (pour y resserrer un goulot plus tard)
+    const axis: { tx: number; ty: number; horiz: boolean }[] = [];
+    const run = (x0: number, y0: number, x1: number, y1: number) => {
+      const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)), horiz = y0 === y1;
+      for (let i = 0; i <= n; i++) axis.push({ tx: x0 + Math.sign(x1 - x0) * i, ty: y0 + Math.sign(y1 - y0) * i, horiz });
+    };
+    if (horizFirst) { run(A.tx, A.ty, B.tx, A.ty); run(B.tx, A.ty, B.tx, B.ty); }
+    else { run(A.tx, A.ty, A.tx, B.ty); run(A.tx, B.ty, B.tx, B.ty); }
+    return axis;
   };
-  for (const [a, b] of edges) carveCorridor(a, b);
-  // culs-de-sac : des couloirs qui ne mènent qu'à une petite alcôve
+  const loopAxes: ReturnType<typeof carveLeg>[] = [];
+  edges.forEach(([a, b], k) => { const ax = carveCorridor(a, b); if (k >= treeEdges) loopAxes.push(ax); });
+  // culs-de-sac : des couloirs qui ne mènent qu'à une petite alcôve. Un sur deux seulement est creusé,
+  // et celui-là cache toujours un coffre : on ne marche plus jamais pour rien.
+  const alcoves: { tx: number; ty: number }[] = [];
   for (let k = 0; k < 14; k++) {
     const c = centers[ri(0, rooms.length - 1)];
     const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][ri(0, 3)];
     const len = ri(10, 20);
     const E = { tx: Math.max(3, Math.min(w - 4, c.tx + dx * len)), ty: Math.max(3, Math.min(h - 4, c.ty + dy * len)) };
-    carveLeg(c, E);
-    for (let y = E.ty - 1; y <= E.ty + 1; y++) for (let x = E.tx - 1; x <= E.tx + 1; x++) carve(x, y);
+    if (rnd() < LAYOUT.alcoveKept) {
+      carveLeg(c, E);
+      for (let y = E.ty - 1; y <= E.ty + 1; y++) for (let x = E.tx - 1; x <= E.tx + 1; x++) carve(x, y);
+      alcoves.push(E);
+    } else rnd();   // même nombre de tirages : le reste du plan ne bouge pas
   }
 
   // 3) Entrée = salle la plus à gauche ; cœur = salle la plus éloignée (BFS)
@@ -245,6 +326,26 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
     .filter((o) => o.i !== entrance && o.i !== heartRoom && o.d > 0 && rooms[o.i].w >= 5 && rooms[o.i].h >= 5)
     .sort((a, b) => a.d - b.d);
   const special: Dungeon["special"] = [];
+  // Leviers : dans les arènes, les plus éloignées du cœur et les unes des autres (tirage du plus éloigné) ;
+  // s'il manque des arènes (entrée, cœur), on complète avec les salles ordinaires les plus éloignées.
+  const leverRooms: number[] = [];
+  {
+    const picked: number[] = [heartRoom];
+    const cd = (i: number) => roomCenter(rooms[i]);
+    for (const pool of [others.filter((o) => isArena(o.i)), others]) {
+      const cand = pool.map((o) => o.i);
+      while (leverRooms.length < ROOMS.lever.count && cand.length) {
+        let best = -1, bd = -1;
+        cand.forEach((i, j) => {
+          const dmin = Math.min(...picked.map((q) => Math.hypot(cd(i).tx - cd(q).tx, cd(i).ty - cd(q).ty)));
+          if (dmin > bd) { bd = dmin; best = j; }
+        });
+        const i = cand.splice(best, 1)[0];
+        others.splice(others.findIndex((o) => o.i === i), 1);
+        picked.push(i); leverRooms.push(i);
+      }
+    }
+  }
   const take = (idx: number) => others.splice(Math.max(0, Math.min(others.length - 1, idx)), 1)[0];
   if (others.length) special.push({ kind: "treasure", room: take(others.length - 1).i });
   if (others.length) special.push({ kind: "fountain", room: take(Math.floor(others.length / 2)).i });
@@ -253,24 +354,245 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
   if (others.length > 2) special.push({ kind: "prison", room: take(Math.floor(others.length * (0.5 + 0.5 * rnd()))).i });
   if (others.length > 2) special.push({ kind: "library", room: take(Math.floor(rnd() * others.length)).i });
   if (others.length > 2) special.push({ kind: "forge", room: take(Math.floor(rnd() * others.length)).i });
-  // Leviers : dans des salles éloignées du cœur et les unes des autres (tirage du plus éloigné)
+  for (const i of leverRooms) special.push({ kind: "lever", room: i });
+  const isSpecial = (i: number) => special.some((sp) => sp.room === i);
+
+  // ── Rythme spatial : chaque forme de salle sert une mécanique (validé par la relecture level design) ──
+  const entryC = () => [roomCenter(rooms[entrance])];
+  /** Annule une retouche si elle coupe une salle du reste ; sinon rebouche les bouts de couloir isolés. */
+  const commit = (before: Uint8Array, corrBefore: Uint8Array) => {
+    const reach = bfs(new Grid(w, h, tiles), entryC());
+    if (rooms.some((o) => !roomReached(o, reach, w))) { tiles.set(before); corr.set(corrBefore); return false; }
+    for (let i = 0; i < tiles.length; i++) if (tiles[i] !== WALL && tiles[i] !== CHASM && reach[i] < 0) { tiles[i] = WALL; corr[i] = 0; }
+    return true;
+  };
+  /**
+   * Goulets : sur D tuiles devant chaque entrée de la salle, le couloir se réduit à sa voie de 2 tuiles,
+   * et le seuil même de la salle ne dépasse jamais 2 tuiles (les coudes de couloir élargissent la voie).
+   */
+  const narrow = (r: Rect, D: number) => {
+    for (let y = r.y - D; y < r.y + r.h + D; y++) for (let x = r.x - D; x < r.x + r.w + D; x++) {
+      if (x <= 0 || y <= 0 || x >= w - 1 || y >= h - 1 || tileInRect(x, y, r)) continue;
+      if (rooms.some((o) => tileInRect(x, y, o))) continue;
+      const i = y * w + x;
+      if (tiles[i] === WALL) continue;
+      if (lane[i]) corr[i] = 1;       // goulet toujours sec (pas de canal des égouts)
+      else { tiles[i] = WALL; corr[i] = 0; }
+    }
+    const sides: [number, number][][] = [[], [], [], []];
+    for (let x = r.x; x < r.x + r.w; x++) { sides[0].push([x, r.y - 1]); sides[1].push([x, r.y + r.h]); }
+    for (let y = r.y; y < r.y + r.h; y++) { sides[2].push([r.x - 1, y]); sides[3].push([r.x + r.w, y]); }
+    for (const side of sides) {
+      for (let k = 0; k < side.length;) {
+        if (tiles[side[k][1] * w + side[k][0]] === WALL) { k++; continue; }
+        let e = k; while (e < side.length && tiles[side[e][1] * w + side[e][0]] !== WALL) e++;
+        const keep = k + ((e - k - 2) >> 1);
+        if (e - k > 2) for (let j = k; j < e; j++) if (j !== keep && j !== keep + 1) { const i = side[j][1] * w + side[j][0]; tiles[i] = WALL; corr[i] = 0; }
+        k = e;
+      }
+    }
+  };
+
+  // Arènes des leviers : des piliers autour du levier (couvert contre les tirs), et des goulets
+  // de 2 tuiles sur les derniers mètres de chaque couloir qui y mène. On reconnaît de loin
+  // la salle d'un levier, et on y entre en file sous les coups des défenseurs.
+  for (const li of leverRooms) {
+    if (!isArena(li)) continue;
+    const r = rooms[li], c = roomCenter(r);
+    const before = tiles.slice(), corrBefore = corr.slice();
+    for (const [dx, dy] of ARENA.pillars) {
+      const x = c.tx + dx, y = c.ty + dy;
+      if (tileInRect(x, y, r, -1) && !corr[y * w + x]) tiles[y * w + x] = WALL;
+    }
+    narrow(r, ARENA.neck);
+    commit(before, corrBefore);   // jamais au prix d'une salle coupée du reste : sinon l'arène reste telle quelle
+  }
+
+  // Chemins des objectifs : la descente du champ de distances depuis chaque levier (et le cœur)
+  const shaped = new Map<number, "bridge" | "cloister" | "colonnade" | "door">();
+  const plainRoom = (i: number) => i !== entrance && i !== heartRoom && !isSpecial(i) && !isArena(i) && !shaped.has(i);
+  const roomAt = (tx: number, ty: number) => rooms.findIndex((r) => tileInRect(tx, ty, r));
+  const tracePath = (from: { tx: number; ty: number }, field: Int32Array) => {
+    const path: { tx: number; ty: number }[] = [];
+    let { tx, ty } = from;
+    if (field[ty * w + tx] < 0) return path;
+    for (let guard = 0; guard < w * h && field[ty * w + tx] > 0; guard++) {
+      path.push({ tx, ty });
+      let bx = tx, by = ty, bv = field[ty * w + tx];
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const v = field[(ty + dy) * w + tx + dx];
+        if (v >= 0 && v < bv) { bv = v; bx = tx + dx; by = ty + dy; }
+      }
+      tx = bx; ty = by;
+    }
+    path.push({ tx, ty });
+    return path.reverse();   // de l'entrée vers l'objectif
+  };
+  const fromEntrance = bfs(new Grid(w, h, tiles), entryC());
+  const paths = [...leverRooms, heartRoom].map((i) => tracePath(roomCenter(rooms[i]), fromEntrance));
+  const leverPaths = paths.slice(0, leverRooms.length);
+  /** Salles traversées par un chemin, avec leur position (0 = entrée, 1 = objectif) et les points d'entrée et de sortie. */
+  const crossings = (path: { tx: number; ty: number }[]) => {
+    const out = new Map<number, { f: number; a: { tx: number; ty: number }; b: { tx: number; ty: number } }>();
+    path.forEach((p, k) => {
+      const i = roomAt(p.tx, p.ty);
+      if (i < 0) return;
+      const o = out.get(i);
+      if (!o) out.set(i, { f: k / Math.max(1, path.length - 1), a: p, b: p });
+      else o.b = p;
+    });
+    return out;
+  };
+  const onLeverPath = new Set<number>();
+  for (const p of leverPaths) for (const i of crossings(p).keys()) onLeverPath.add(i);
+
+  // Salles du pont : un gouffre coupe la salle, franchi par des ponts de 2 tuiles.
+  // Duel à distance par-dessus le vide, mêlée forcée sur le pont, et la Bourrasque peut y faire tomber les héros.
+  const B = LAYOUT.bridge;
+  const tryBridge = (i: number, a: { tx: number; ty: number }, b: { tx: number; ty: number }, path: { tx: number; ty: number }[]) => {
+    const r = rooms[i];
+    // ponts étalés sur la carte : pas deux salles du pont à moins de spread tuiles
+    const ci = roomCenter(r);
+    if ([...shaped].some(([j, k]) => k === "bridge" && Math.hypot(roomCenter(rooms[j]).tx - ci.tx, roomCenter(rooms[j]).ty - ci.ty) < B.spread)) return false;
+    // gouffre en travers du trajet : d'abord dans le sens où le trajet avance le plus
+    const first = Math.abs(b.tx - a.tx) >= Math.abs(b.ty - a.ty);
+    for (const vertical of [first, !first]) if (tryBand(i, r, vertical, a, b, path)) return true;
+    return false;
+  };
+  const tryBand = (i: number, r: Rect, vertical: boolean, a: { tx: number; ty: number }, b: { tx: number; ty: number }, path: { tx: number; ty: number }[]) => {
+    const along = vertical ? r.w : r.h, across = vertical ? r.h : r.w;
+    if (along < B.minLong) return false;
+    const bw = along >= B.minLong + 1 ? B.width[1] : B.width[0];
+    const lo = Math.max(vertical ? r.x : r.y, Math.min(vertical ? a.tx : a.ty, vertical ? b.tx : b.ty)) + 0;
+    const hi = Math.min(vertical ? r.x + r.w : r.y + r.h, Math.max(vertical ? a.tx : a.ty, vertical ? b.tx : b.ty) + 1);
+    const o0 = vertical ? r.x : r.y;
+    for (let off = Math.max(o0 + B.minHalf, lo + 1); off + bw <= Math.min(o0 + along - B.minHalf, hi - 1); off++) {
+      // un couloir qui débouche dans le prolongement du gouffre devient un balcon au-dessus du vide (il mène ailleurs)
+      const before = tiles.slice(), corrBefore = corr.slice();
+      const c0 = vertical ? r.y : r.x;
+      const two = across >= B.twoBridges;
+      const spans = two ? [c0 + 1, c0 + across - 3] : [c0 + (across >> 1) - 1];
+      for (let k = off; k < off + bw; k++) for (let j = c0; j < c0 + across; j++) {
+        if (spans.some((sp) => j === sp || j === sp + 1)) continue;
+        const [x, y] = vertical ? [k, j] : [j, k];
+        tiles[y * w + x] = CHASM; corr[y * w + x] = 0;
+      }
+      if (!commit(before, corrBefore)) continue;
+      // un seul pont : il faut un détour au plus 40 % plus long que le chemin par le pont
+      if (!two) {
+        const end = path[path.length - 1];
+        const via = bfs(new Grid(w, h, tiles), entryC())[end.ty * w + end.tx];
+        const shut = tiles.slice();
+        for (const sp of spans) for (let k = off - 1; k <= off + bw; k++) for (const j of [sp, sp + 1]) {
+          const [x, y] = vertical ? [k, j] : [j, k];
+          if (tileInRect(x, y, r)) shut[y * w + x] = WALL;
+        }
+        const alt = bfs(new Grid(w, h, shut), entryC())[end.ty * w + end.tx];
+        if (alt < 0 || alt > via * B.detour) { tiles.set(before); corr.set(corrBefore); continue; }
+      }
+      shaped.set(i, "bridge");
+      return true;
+    }
+    return false;
+  };
   {
-    const cand = others.filter((o) => o.d > 0).map((o) => o.i);
-    const picked: number[] = [heartRoom];
-    const cd = (i: number) => roomCenter(rooms[i]);
-    for (let k = 0; k < ROOMS.lever.count && cand.length; k++) {
-      let best = -1, bd = -1;
-      cand.forEach((i, j) => {
-        const dmin = Math.min(...picked.map((q) => Math.hypot(cd(i).tx - cd(q).tx, cd(i).ty - cd(q).ty)));
-        if (dmin > bd) { bd = dmin; best = j; }
-      });
-      const i = cand.splice(best, 1)[0];
-      others.splice(others.findIndex((o) => o.i === i), 1);
-      picked.push(i);
-      special.push({ kind: "lever", room: i });
+    let n = 0;
+    const want = ri(B.count[0], B.count[1]);
+    // d'abord sur la route d'un levier, entre 35 et 75 % du trajet ; puis n'importe où sur une route d'objectif
+    for (const [win, pool] of [[B.window, leverPaths], [B.windowWide, paths], [[0.05, 0.97], paths]] as const) {
+      for (const p of pool) {
+        if (n >= want) break;
+        const cr = [...crossings(p).entries()].filter(([i, c]) => plainRoom(i) && c.f >= win[0] && c.f <= win[1]);
+        for (const [i, c] of cr) if (n < want && tryBridge(i, c.a, c.b, p)) { n++; break; }
+      }
     }
   }
-  const isSpecial = (i: number) => special.some((sp) => sp.room === i);
+
+  // Cloîtres : un îlot de roche au milieu, qu'on contourne (une boucle pour se dégager), jamais sur la route d'un levier
+  {
+    let n = 0;
+    const want = ri(LAYOUT.cloister.count[0], LAYOUT.cloister.count[1]);
+    rooms.forEach((r, i) => {
+      if (n >= want || !plainRoom(i) || onLeverPath.has(i) || r.w < LAYOUT.cloister.min[0] || r.h < LAYOUT.cloister.min[1]) return;
+      const before = tiles.slice(), corrBefore = corr.slice(), R = LAYOUT.cloister.ring;
+      for (let y = r.y + R; y < r.y + r.h - R; y++) for (let x = r.x + R; x < r.x + r.w - R; x++) { tiles[y * w + x] = WALL; corr[y * w + x] = 0; }
+      if (commit(before, corrBefore)) { shaped.set(i, "cloister"); n++; }
+    });
+  }
+
+  // Colonnades : deux rangées de piliers espacés de 2 tuiles (un Ogre passe entre eux), du couvert contre les tirs
+  {
+    const C = LAYOUT.colonnade;
+    const cand = rooms.map((_, i) => i).filter((i) => plainRoom(i) && rooms[i].w >= C.min[0] && rooms[i].h >= C.min[1]);
+    let n = Math.floor(rooms.length * C.share);
+    for (const i of cand) {
+      if (n <= 0) break;
+      if (rnd() > 0.5) continue;
+      const r = rooms[i], before = tiles.slice(), corrBefore = corr.slice();
+      for (const y of [r.y + 2, r.y + r.h - 3]) for (let x = r.x + 2; x <= r.x + r.w - 3; x += 3) { tiles[y * w + x] = WALL; corr[y * w + x] = 0; }
+      if (commit(before, corrBefore)) { shaped.set(i, "colonnade"); n--; }
+    }
+  }
+
+  // Salles à seuils : chaque entrée devient une porte de 2 tuiles (on tient la porte, on y est pris en tenaille)
+  rooms.forEach((r, i) => {
+    if (!plainRoom(i) || rnd() > LAYOUT.doorShare) return;
+    const before = tiles.slice(), corrBefore = corr.slice();
+    narrow(r, LAYOUT.doorDepth);
+    if (commit(before, corrBefore)) shaped.set(i, "door");
+  });
+
+  // Goulots sur les boucles : 3 à 5 tuiles de couloir ramenées à 2 de large, loin des arènes.
+  // Jamais sur l'arbre des couloirs : on peut toujours passer ailleurs.
+  for (const axis of loopAxes) {
+    const L = ri(LAYOUT.loopNeck[0], LAYOUT.loopNeck[1]);
+    const free = (p: { tx: number; ty: number }) => roomAt(p.tx, p.ty) < 0
+      && !arenas.some((ai) => tileInRect(p.tx, p.ty, rooms[ai], LAYOUT.neckArenaGap));
+    let start = -1;
+    for (let d = 0; d < axis.length && start < 0; d++) for (const k of [(axis.length >> 1) + d, (axis.length >> 1) - d]) {
+      if (k < 0 || k + L > axis.length) continue;
+      const seg = axis.slice(k, k + L);
+      if (seg.every((p) => p.horiz === seg[0].horiz && free(p))) { start = k; break; }
+    }
+    if (start < 0) continue;
+    const before = tiles.slice(), corrBefore = corr.slice();
+    for (const p of axis.slice(start, start + L)) {
+      const [x, y] = p.horiz ? [p.tx, p.ty - 1] : [p.tx - 1, p.ty];
+      const i = y * w + x;
+      if (!lane[i] && roomAt(x, y) < 0) { tiles[i] = WALL; corr[i] = 0; }
+      corr[p.ty * w + p.tx] = 1; corr[(p.horiz ? p.ty + 1 : p.ty) * w + (p.horiz ? p.tx : p.tx + 1)] = 1;   // au sec
+    }
+    commit(before, corrBefore);
+  }
+
+  // Salles en L ou en croix : une aile (ou deux, face à face) accolée à une salle ordinaire
+  rooms.forEach((r, i) => {
+    if (!plainRoom(i) || rnd() > LAYOUT.wingShare) return;
+    const sidesW = rnd() < 0.35 ? [0, 1] : [ri(0, 3)];   // croix : deux ailes opposées
+    const pair = sidesW.length === 2 && rnd() < 0.5 ? [2, 3] : sidesW;
+    for (const side of pair) {
+      const len = ri(4, 6), dep = ri(3, 5);
+      const horiz = side < 2;   // 0 = haut, 1 = bas, 2 = gauche, 3 = droite
+      if ((horiz ? r.w : r.h) < len + 2) continue;
+      const o = ri(horiz ? r.x + 1 : r.y + 1, (horiz ? r.x + r.w : r.y + r.h) - len - 1);
+      const a: Rect = side === 0 ? { x: o, y: r.y - dep, w: len, h: dep } : side === 1 ? { x: o, y: r.y + r.h, w: len, h: dep }
+        : side === 2 ? { x: r.x - dep, y: o, w: dep, h: len } : { x: r.x + r.w, y: o, w: dep, h: len };
+      if (a.x < 2 || a.y < 2 || a.x + a.w > w - 2 || a.y + a.h > h - 2) continue;
+      let ok = true;
+      for (let y = a.y - 1; y <= a.y + a.h && ok; y++) for (let x = a.x - 1; x <= a.x + a.w; x++) {
+        if (tileInRect(x, y, r)) continue;
+        if (tiles[y * w + x] !== WALL) { ok = false; break; }
+      }
+      if (!ok) continue;
+      // l'aile et sa jonction ne s'érodent pas (Cavernes) : elle reste reliée à sa salle
+      for (let y = a.y; y < a.y + a.h; y++) for (let x = a.x; x < a.x + a.w; x++) { tiles[y * w + x] = FLOOR; corr[y * w + x] = Math.max(corr[y * w + x], 1); }
+      for (let k = 0; k < len; k++) {
+        const [x, y] = side === 0 ? [o + k, r.y] : side === 1 ? [o + k, r.y + r.h - 1] : side === 2 ? [r.x, o + k] : [r.x + r.w - 1, o + k];
+        corr[y * w + x] = Math.max(corr[y * w + x], 1);
+      }
+    }
+  });
+  const isShaped = (i: number) => shaped.has(i);
 
   // Grilles : toutes les tuiles praticables juste autour de la chambre du cœur
   const hr = rooms[heartRoom];
@@ -284,19 +606,40 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
     const closed = tiles.slice();
     for (const i of ring) closed[i] = WALL;
     const reach = bfs(new Grid(w, h, closed), [roomCenter(rooms[entrance])]);
-    if (rooms.some((r, i) => i !== heartRoom && reach[roomCenter(r).ty * w + roomCenter(r).tx] < 0)) return null;
+    if (rooms.some((r, i) => i !== heartRoom && !roomReached(r, reach, w))) return null;
     if (reach[roomCenter(hr).ty * w + roomCenter(hr).tx] >= 0) return null;
   }
 
+  const planTiles = tiles.slice();
   // 5) Terrain du lieu (tirages à part : le plan reste le même d'un lieu à l'autre)
-  applyBiome(biome, mulberry32(seed ^ 0x5bd1e995), { w, h, tiles, rooms, corr, plain: (i) => i !== entrance && i !== heartRoom && !isSpecial(i) });
+  applyBiome(biome, mulberry32(seed ^ 0x5bd1e995), { w, h, tiles, rooms, corr, plain: (i) => i !== entrance && i !== heartRoom && !isSpecial(i) && !isShaped(i) });
+  // filet de sécurité : si le terrain du lieu (érosion, lave) a coupé un passage, on rend au plan
+  // les tuiles bouchées qui touchent la partie isolée, jusqu'à ce que tout soit relié sans toucher la lave
+  for (let pass = 0; pass < 8; pass++) {
+    const safe = bfs(new Grid(w, h, tiles.map((t) => (t === LAVA ? WALL : t))), entryC());
+    const lost: number[] = [];
+    for (let i = 0; i < tiles.length; i++) if (tiles[i] !== WALL && tiles[i] !== CHASM && tiles[i] !== LAVA && safe[i] < 0) lost.push(i);
+    if (!lost.length) break;
+    for (const i of lost) {
+      const x = i % w, y = (i - x) / w;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const k = (y + dy) * w + x + dx;
+        if ((tiles[k] === WALL || tiles[k] === LAVA) && planTiles[k] !== WALL && planTiles[k] !== CHASM) tiles[k] = FLOOR;
+      }
+    }
+  }
 
   // 6) Coffres dans environ la moitié des autres salles, 3 dans la salle au trésor
   const chests: { tx: number; ty: number }[] = [];
   rooms.forEach((r, i) => {
     if (i === entrance || i === heartRoom || isSpecial(i) || rnd() < 0.45) return;
-    chests.push({ tx: ri(r.x + 1, r.x + r.w - 2), ty: ri(r.y + 1, r.y + r.h - 2) });
+    // jamais dans un gouffre, un îlot ou un pilier du plan (les murs du lieu, eux, sont dégagés ensuite)
+    let c = { tx: ri(r.x + 1, r.x + r.w - 2), ty: ri(r.y + 1, r.y + r.h - 2) };
+    for (let k = 0; k < 30 && (planTiles[c.ty * w + c.tx] === WALL || nearChasm(new Grid(w, h, planTiles), c.tx, c.ty)); k++)
+      c = { tx: ri(r.x + 1, r.x + r.w - 2), ty: ri(r.y + 1, r.y + r.h - 2) };
+    if (planTiles[c.ty * w + c.tx] !== WALL && !nearChasm(new Grid(w, h, planTiles), c.tx, c.ty)) chests.push(c);
   });
+  for (const a of alcoves) if (planTiles[a.ty * w + a.tx] === FLOOR && !nearChasm(new Grid(w, h, planTiles), a.tx, a.ty) && !tileInRect(a.tx, a.ty, rooms[heartRoom], 2)) chests.push({ tx: a.tx, ty: a.ty });
   // un coffre repose toujours sur du sol sec
   const dry = () => { for (const c of chests) tiles[c.ty * w + c.tx] = FLOOR; };
   const tr = special.find((sp) => sp.kind === "treasure");
@@ -317,7 +660,7 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
   }
   const gates = ring.map((i) => ({ i, t: tiles[i] === WALL ? FLOOR : tiles[i] }));
   for (const g of gates) tiles[g.i] = GATE;
-  return { w, h, tiles, rooms, entrance, heartRoom, chests, special, gates, biome };
+  return { w, h, tiles, rooms, entrance, heartRoom, chests, special, gates, shapes: [...shaped].map(([room, kind]) => ({ room, kind })), biome };
 }
 
 interface BiomeCtx { w: number; h: number; tiles: Uint8Array; rooms: Rect[]; corr: Uint8Array; plain: (room: number) => boolean }
@@ -368,6 +711,8 @@ function applyBiome(biome: Biome, rnd: () => number, { w, h, tiles, rooms, corr,
     rooms.forEach((r) => {
       for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
         if (corr[at(x, y)]) continue;
+        // jamais sur un seuil : une tuile du bord qui donne sur un passage reste ouverte
+        if ([[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]].some(([ax, ay]) => !tileInRect(ax, ay, r) && tiles[at(ax, ay)] !== WALL)) continue;
         const dx = Math.min(x - r.x, r.x + r.w - 1 - x), dy = Math.min(y - r.y, r.y + r.h - 1 - y);
         if (dx + dy < 2 || ((dx === 0 || dy === 0) && rnd() < 0.3)) tiles[at(x, y)] = WALL;
       }
