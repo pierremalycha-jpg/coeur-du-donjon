@@ -11,7 +11,7 @@ import {
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
 } from "../../shared/constants";
-import { FLOOR, GATE, Grid, LAVA, WATER, bfs, flameDir, tileInRect, type Rect } from "../../shared/dungeon";
+import { FLOOR, GATE, Grid, LAVA, WATER, bfs, flameDir, nearChasm, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
 import { HERO_FRAMES, MON_FRAMES, heroTexKey, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
 import type { HeroDir } from "./pixelart";
@@ -258,6 +258,7 @@ export class GameScene extends Phaser.Scene {
       if (this.role === "hero" && (e.key === "e" || e.key === "E")) this.wantSkill = true;
       if (this.role === "hero" && (e.key === "f" || e.key === "F")) this.wantTome = true;
       if (this.role === "hero" && (e.key === "x" || e.key === "X")) this.fps.turnAround();
+      if (this.role === "hero" && (e.key === "v" || e.key === "V")) this.fps.recenter();
       // C : passer de la vue à la première personne à la vue de dessus (regard à 360°) et inversement
       if (this.role === "hero" && (e.key === "c" || e.key === "C")) {
         const toFps = settings.heroView !== "fps";
@@ -2132,6 +2133,7 @@ export class GameScene extends Phaser.Scene {
     if ((this.tool.a === "trap" || this.tool.a === "move") && g.tileAt(tx, ty) !== FLOOR) return "Pas de piège dans l'eau ni dans la lave.";
     if (this.tool.a === "lair") {
       if (g.tileAt(tx, ty) !== FLOOR) return "Un repaire se creuse dans la roche sèche.";
+      if (nearChasm(g, tx, ty)) return "Trop près du gouffre : le repaire boucherait le passage.";
       const tier = lairTier(s.dmLevel);
       if (lairCount(s) >= LAIR.max[tier]) return `Pas plus de ${LAIR.max[tier]} repaires au rang ${LAIR_ROMAN[tier]}${tier < 3 ? " (monte de niveau pour en avoir plus)" : ""}.`;
       const cx = (tx + 0.5) * TILE, cy = (ty + 0.5) * TILE;
@@ -2562,7 +2564,7 @@ export class GameScene extends Phaser.Scene {
           play(crit ? "crit" : "hit", m, mine ? 1 : 0.55);
         }
         if (mine) {
-          this.fps.onHitConfirm(crit);
+          this.fps.onHitConfirm(crit, m.x, m.y, m.dx ?? 0, m.dy ?? 0);
           this.hitStopUntil = this.time.now + (crit ? 75 : 40);
           this.shake(crit ? 90 : 45, crit ? 0.0045 : 0.0016);
         }
@@ -2581,7 +2583,7 @@ export class GameScene extends Phaser.Scene {
           this.punch(1.012 + frac * 0.09);
           play("hurtMe");
           this.onHurtMe();
-          this.fps.onHurt(m.kx ?? 0, m.ky ?? 0);
+          this.fps.onHurt(m.kx ?? 0, m.ky ?? 0, frac);
         } else play("hurt", m, 0.6);
         break;
       }
@@ -2598,6 +2600,7 @@ export class GameScene extends Phaser.Scene {
           else { this.debris(m.x, m.y, m.k); this.debris(m.x, m.y, m.k); }
           if (m.k === "lich") play("wail", m, 1.2);
           this.decal(m.x, m.y, 0x200806, 2.5);
+          this.fps.onKill(m.x, m.y, c1, true); this.fps.onKill(m.x, m.y, c2, true);
           this.shake(700, 0.014);
           this.flash(300, 255, 220, 160);
           play("bossDie");
@@ -2605,6 +2608,7 @@ export class GameScene extends Phaser.Scene {
         }
         const col = m.k === "grunt" ? 0xe4dcc8 : m.k === "archer" ? 0x8fb070 : m.k === "necro" ? 0xb060ff : m.k === "spiderling" ? 0x6a4a78 : 0x6f8a3c;
         this.burst(m.x, m.y, col, m.k === "spiderling" ? 8 : 16, 180);
+        this.fps.onKill(m.x, m.y, col, m.k === "brute" || isChamp(m.k));
         this.debris(m.x, m.y, m.k);
         play(m.k === "brute" ? "dieBig" : m.k === "necro" ? "wail" : m.k === "spiderling" ? "splat" : "dieBone", m);
         if (m.k === "brute" && isHero) this.shake(160, 0.006);
@@ -3068,6 +3072,7 @@ export class GameScene extends Phaser.Scene {
       case "flame": play("flame", m, 0.7); break;
       case "pitcreak": play("creak", m); break;
       case "fall":
+      case "chasm":   // trappe, ou chute dans un gouffre
         this.burst(m.x, m.y, 0x3a2a1a, 12, 100);
         play("fall", m);
         if (m.id === this.me) this.flash(250, 0, 0, 0);

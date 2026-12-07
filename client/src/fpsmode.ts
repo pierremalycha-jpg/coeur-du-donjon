@@ -26,6 +26,21 @@ const wrap = (a: number) => Phaser.Math.Angle.Wrap(a);
 const LOW_H = 225;                 // hauteur de la vue basse résolution (pixels)
 const SENS = 0.0026;               // radians par pixel de souris (× réglage)
 const TURN = 3.4;                  // radians/s aux flèches
+const PITCH_MAX = 0.6;             // regard vertical maximal (radians, ≈ 34° vers le haut ou le bas)
+
+/** Éclat (étincelle, os, sang) projeté dans le monde : petit sprite soumis à la gravité. */
+interface Shard { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; dur: number; tex: Tex; size: number; bright: boolean; rest: boolean }
+const shardTex = new Map<number, Tex>();
+/** Texture unie de 2×2 pixels (couleur ABGR mise en cache). */
+function solidTex(rgb: number): Tex {
+  let t = shardTex.get(rgb);
+  if (!t) {
+    const c = (255 << 24) | ((rgb & 255) << 16) | (((rgb >> 8) & 255) << 8) | ((rgb >> 16) & 255);
+    t = { w: 2, h: 2, px: new Uint32Array([c, c, c, c]) };
+    shardTex.set(rgb, t);
+  }
+  return t;
+}
 
 interface Float { x: number; y: number; text: string; color: string; size: number; t: number; dur: number; dx: number }
 interface Flash { x: number; y: number; color: number; r: number; t: number; dur: number; ring: boolean }
@@ -38,6 +53,16 @@ export class FpsMode {
   locked = false;
   /** Angle du regard (radians, repère du jeu). */
   yaw = 0;
+  /** Regard vertical (radians, positif = vers le haut). */
+  pitch = 0;
+  private lookY = 0;
+  /** Impact : gel de l'arme pendant le hitstop, recul de l'arme, à-coups de la caméra. */
+  private freezeT = 0; private lastFreeze = 0;
+  private recoil = 0; private recoilCrit = false;
+  private kickP = 0; private kickY = 0; private kickVP = 0; private kickVY = 0;
+  private hurtFlash = 0;
+  private shards: Shard[] = [];
+  private fovSet = -1;
   private levelKey = "";
   private gridRef: unknown = null;
   private expectUnlock = false;
@@ -97,7 +122,7 @@ export class FpsMode {
     // mouvements de souris lus directement dans le navigateur (et pas via Phaser) : le regard tourne sans butée
     document.addEventListener("mousemove", (e) => {
       if (!this.active) return;
-      if (this.locked) this.lookX += e.movementX;
+      if (this.locked) { this.lookX += e.movementX; this.lookY += e.movementY; }
       else this.mouseX = e.clientX;
     });
     canvas.addEventListener("mousedown", () => {
@@ -154,6 +179,7 @@ export class FpsMode {
     const v = sc.heroes.get(sc.me);
     const a = typeof last?.r === "number" ? last.r : v ? v.wAng : NaN;
     this.yaw = Number.isFinite(a) && sc.mapKey === this.seenMap ? wrap(a) : this.bestYaw();
+    if (sc.mapKey !== this.seenMap) this.pitch = 0;
     this.seenMap = sc.mapKey;
   }
   /** Dernier niveau vu en FPS (pas remis à zéro) : un nouveau niveau oriente la vue vers le passage le plus dégagé. */
@@ -208,7 +234,9 @@ export class FpsMode {
   input(dt: number): { mx: number; my: number; aim: number; held: boolean } {
     const k = this.sc.keys;
     this.yaw = wrap(this.yaw + this.lookX * SENS * settings.mouseSens);
-    this.lookX = 0;
+    // regard vertical : souris vers le haut = lever la tête (sauf réglage inversé)
+    this.pitch = Math.max(-PITCH_MAX, Math.min(PITCH_MAX, this.pitch - this.lookY * SENS * settings.mouseSens * (settings.invertY ? -1 : 1)));
+    this.lookX = 0; this.lookY = 0;
     // plan B sans capture : la souris près d'un bord fait tourner en continu
     if (!this.locked && this.lockFailed && this.mouseX >= 0 && !this.isBlocked()) {
       const W = window.innerWidth, e = W * 0.12;
@@ -220,7 +248,7 @@ export class FpsMode {
     this.turnHeld = turn ? this.turnHeld + dt : 0;
     if (turn) this.yaw = wrap(this.yaw + turn * TURN * dt * (this.turnHeld > 0.25 ? 1.6 : 1));
     // demi-tour rapide (touche X)
-    if (this.quickTurn > 0) { const st = Math.min(this.quickTurn, Math.PI * dt / 0.18); this.yaw = wrap(this.yaw + st); this.quickTurn -= st; }
+    if (this.quickTurn > 0) { const st = Math.min(this.quickTurn, Math.PI * dt / 0.18); this.yaw = wrap(this.yaw + st); this.quickTurn -= st; this.pitch *= Math.max(0, 1 - dt * 12); }
     const fwd = (k.w.isDown || k.z.isDown || k.up.isDown ? 1 : 0) - (k.s.isDown || k.down.isDown ? 1 : 0);
     const str = (k.d.isDown ? 1 : 0) - (k.a.isDown || k.q.isDown ? 1 : 0);
     const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
@@ -238,8 +266,51 @@ export class FpsMode {
   }
   /** Demi-tour rapide (touche X). */
   turnAround() { if (this.active && this.quickTurn <= 0) this.quickTurn = Math.PI; }
-  /** Notre coup a touché : petite croix sur le réticule. */
-  onHitConfirm(crit: boolean) { if (this.active) { this.hitT = 0.16; this.hitCrit = crit; } }
+  /** Touche V : regard remis à l'horizontale. */
+  recenter() { if (this.active) this.pitch = 0; }
+  /** Notre coup a touché : croix sur le réticule, arme qui marque un temps d'arrêt puis recule, éclats sur la cible. */
+  onHitConfirm(crit: boolean, x?: number, y?: number, dx = 0, dy = 0) {
+    if (!this.active) return;
+    this.hitT = 0.16; this.hitCrit = crit;
+    const now = performance.now();
+    // hitstop de l'arme et de la caméra, au plus un toutes les 100 ms (sinon les coups en zone saccadent)
+    if (now - this.lastFreeze >= 100) { this.freezeT = crit ? 0.075 : 0.045; this.lastFreeze = now; }
+    this.recoil = 1; this.recoilCrit = crit;
+    this.kick(crit ? 0.022 : 0.01, (Math.random() - 0.5) * (crit ? 0.014 : 0.006));
+    if (x === undefined || y === undefined) return;
+    // étincelles projetées dans le sens du coup (vers l'arrière de la cible)
+    const sc = this.sc;
+    let ux = dx, uy = dy;
+    if (Math.hypot(ux, uy) < 0.1) { ux = x - sc.pred.x; uy = y - sc.pred.y; }
+    const l = Math.hypot(ux, uy) || 1; ux /= l; uy /= l;
+    const n = crit ? 14 : 7;
+    for (let i = 0; i < n; i++) {
+      const sp = (crit ? 4.5 : 3) * (0.4 + Math.random());
+      const a = Math.atan2(uy, ux) + (Math.random() - 0.5) * 1.6;
+      this.shard(x, y, 0.45 + Math.random() * 0.25, Math.cos(a) * sp, Math.sin(a) * sp, 1 + Math.random() * 2.5,
+        0.22 + Math.random() * 0.2, i % 3 === 0 ? 0xffffff : crit ? 0xffb040 : 0xfff0b0, crit ? 0.06 : 0.045, true);
+    }
+  }
+  /** Monstre abattu : éclats d'os ou de chair qui retombent et restent un instant au sol. */
+  onKill(x: number, y: number, color: number, big = false) {
+    if (!this.active || Math.hypot(x - this.sc.pred.x, y - this.sc.pred.y) > 12 * TILE) return;
+    const n = big ? 34 : 16;
+    const dark = ((((color >> 16) & 255) * 0.55) << 16) | ((((color >> 8) & 255) * 0.55) << 8) | ((color & 255) * 0.55);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, sp = (big ? 1.8 : 1.1) * (0.3 + Math.random());
+      this.shard(x, y, 0.2 + Math.random() * 0.5, Math.cos(a) * sp, Math.sin(a) * sp, 1 + Math.random() * 1.8,
+        1.6 + Math.random() * 1.2, i % 4 === 0 ? dark : i % 5 === 0 ? 0x8a1010 : color, (big ? 0.075 : 0.055) * (0.7 + Math.random() * 0.6), false);
+    }
+  }
+  private shard(x: number, y: number, z: number, vx: number, vy: number, vz: number, dur: number, color: number, size: number, bright: boolean) {
+    this.shards.push({ x, y, z, vx: vx * TILE, vy: vy * TILE, vz, t: 0, dur, tex: solidTex(color), size, bright, rest: false });
+    if (this.shards.length > 160) this.shards.shift();
+  }
+  /** À-coup de la caméra (radians) : ressort amorti qui revient au centre. */
+  private kick(p: number, y: number) {
+    if (settings.shake <= 0) return;
+    this.kickVP += p * 60 * settings.shake; this.kickVY += y * 60 * settings.shake;
+  }
   onSkill(cls: string) { this.skillT = 0.6; this.skillCls = cls; }
   onFloat(x: number, y: number, text: string, color: string, size: number, dur: number) {
     if (!this.active) return;
@@ -267,8 +338,12 @@ export class FpsMode {
     this.loot = { k: m.k, name: who + m.n, desc: m.d ?? "", color, t: 0 };
   }
   /** Coup reçu : repère rouge du côté d'où il vient (ennemi ou projectile le plus proche). */
-  onHurt(kx = 0, ky = 0) {
+  onHurt(kx = 0, ky = 0, frac = 0.1) {
     if (!this.active) return;
+    // la tête part en arrière et de côté, le bord de l'écran rougit (plus fort pour un gros coup)
+    this.hurtFlash = Math.min(1, Math.max(this.hurtFlash, 0.45 + frac * 2));
+    const side = Math.hypot(kx, ky) > 0.2 ? Math.sin(Math.atan2(ky, kx) - this.yaw) : (Math.random() - 0.5);
+    this.kick(0.025 + frac * 0.08, side * (0.02 + frac * 0.06));
     // le coup nous repousse : il vient du côté opposé
     if (Math.hypot(kx, ky) > 0.2) { this.hurts.push({ a: Math.atan2(-ky, -kx), t: 0 }); return; }
     const sc = this.sc, s = sc.state, x = sc.pred.x, y = sc.pred.y;
@@ -302,7 +377,7 @@ export class FpsMode {
     const meP = s.players.get(sc.me);
     const me = sc.heroes.get(sc.me);
     const alive = !!meP?.alive;
-    if (alive && this.deadT > 0) this.yaw = this.bestYaw();
+    if (alive && this.deadT > 0) { this.yaw = this.bestYaw(); this.pitch = 0; }
     this.deadT = alive ? 0 : this.deadT + dt;
     const cx = me ? me.rx : sc.pred.x, cy = me ? me.ry : sc.pred.y;
     // balancement de la marche
@@ -322,15 +397,50 @@ export class FpsMode {
     const lights: { x: number; y: number; r: number; k: number }[] = [];
     const decals: Decal[] = [];
     this.gather(sprites, lights, decals, cx, cy, dt);
+    this.stepShards(sprites, dt, cx, cy);
+
+    // champ de vision réglable dans les Options
+    if (settings.fov !== this.fovSet) { view.setFov(settings.fov); this.fovSet = settings.fov; }
+    // à-coups de caméra : ressort amorti (coups portés et reçus)
+    const kd = Math.min(dt, 0.05);
+    this.kickVP += (-this.kickP * 260 - this.kickVP * 26) * kd; this.kickP += this.kickVP * kd;
+    this.kickVY += (-this.kickY * 260 - this.kickVY * 26) * kd; this.kickY += this.kickVY * kd;
+    this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.2);
 
     const dead = this.deadT > 0;
+    if (dead) this.pitch *= Math.max(0, 1 - dt * 4);
+    // regard vertical : décalage de l'horizon (y-shearing), comme Doom et Daggerfall
+    const pitchPx = Math.tan(Math.max(-PITCH_MAX - 0.1, Math.min(PITCH_MAX + 0.1, this.pitch + this.kickP))) * view.focal;
     view.render(
-      { x: cx, y: cy, a: this.yaw + shx * 0.004, bob: bob - shy, eye: dead ? Math.max(0.12, 0.6 - this.deadT * 1.6) : 0.6 },
+      { x: cx, y: cy, a: this.yaw + shx * 0.004 + this.kickY, bob: bob - shy, pitch: pitchPx, eye: dead ? Math.max(0.12, 0.6 - this.deadT * 1.6) : 0.6 },
       sprites,
       { vision: (sc.heroCanSeeR / 0.92) / TILE, t, lights, decals, exitPlanks: Math.ceil((s.barricade ?? 1) * 4 - 0.01), exitAlarm: this.scoutCount() > 0 },
     );
     this.drawWeapon(dt, meP, bob);
     this.drawHud(dt, sprites, dead);
+  }
+
+  /** Éclats : gravité, rebond au sol, puis ils restent posés et s'effacent. */
+  private stepShards(out: Sprite3D[], dt: number, cx: number, cy: number) {
+    const g = this.sc.grid!;
+    for (const p of this.shards) {
+      p.t += dt;
+      if (!p.rest) {
+        const nx = p.x + p.vx * dt, ny = p.y + p.vy * dt;
+        if (g.isFloorAt(nx, p.y)) p.x = nx; else p.vx *= -0.3;
+        if (g.isFloorAt(p.x, ny)) p.y = ny; else p.vy *= -0.3;
+        p.vz -= 9 * dt; p.z += p.vz * dt;
+        if (p.z <= 0) {
+          p.z = 0;
+          if (p.vz < -1.2) { p.vz *= -0.35; p.vx *= 0.5; p.vy *= 0.5; } else { p.rest = true; }
+        }
+      }
+      const fade = Math.min(1, (p.dur - p.t) / 0.3);
+      // trop près de l'œil, un éclat deviendrait un gros carré : on ne le dessine pas
+      if (fade <= 0 || Math.hypot(p.x - cx, p.y - cy) < 0.7 * TILE) continue;
+      out.push({ tex: p.tex, x: p.x, y: p.y, z: p.z, size: p.size, alpha: p.bright ? 1 : Math.max(0.51, fade), bright: p.bright, ...(p.bright && fade < 1 ? { size: p.size * fade } : {}) });
+    }
+    this.shards = this.shards.filter((p) => p.t < p.dur);
   }
 
   /** Tuile de mur qui porte la porte du donjon (le seuil est contre le mur ouest). */
@@ -767,8 +877,12 @@ export class FpsMode {
     const cls = (meP.cls ?? "warrior") as HeroClass;
     const wp = fpWeapon(cls, HERO_COLORS[meP.color % 4]);
     const W = view.W, H = view.H;
-    this.swingT = Math.max(0, this.swingT - dt);
+    // hitstop : l'arme marque un temps d'arrêt au contact, puis repart
+    const frozen = this.freezeT > 0;
+    this.freezeT = Math.max(0, this.freezeT - dt);
+    if (!frozen) this.swingT = Math.max(0, this.swingT - dt);
     this.skillT = Math.max(0, this.skillT - dt);
+    this.recoil = Math.max(0, this.recoil - dt * 7);
     const sw = this.swingT > 0 ? 1 - this.swingT / this.swingDur : 0;   // 0 → 1 pendant le coup
     const alive = !!meP.alive;
     const drop = alive ? 0 : Math.min(1, this.deadT * 2) * 160;
@@ -798,6 +912,12 @@ export class FpsMode {
       if (this.skillT > 0) { const k = Math.sin((1 - this.skillT / 0.6) * Math.PI); py -= k * 30; }
     }
 
+    // recul au contact : l'arme est renvoyée vers le bas et l'extérieur, avec un léger tremblement pendant le gel
+    if (this.recoil > 0) {
+      const k = this.recoil * this.recoil * (this.recoilCrit ? 1.6 : 1);
+      px += k * 14; py += k * 12; rot += k * 0.12 * (melee ? 1 : 0.4);
+      if (frozen) { px += (Math.random() - 0.5) * 4; py += (Math.random() - 0.5) * 3; }
+    }
     // main gauche : bouclier du guerrier, lumière du prêtre
     if (off) {
       const ox = W / 2 - 150 - bx * 0.6, oy = H - (cls === "warrior" ? 70 : 64) + by * 0.8;
@@ -1139,6 +1259,13 @@ export class FpsMode {
         g.lineWidth = 6; g.strokeStyle = "#000"; g.strokeText(txt, W / 2, H * 0.42);
         g.fillStyle = "#f0e2c0"; g.fillText(txt, W / 2, H * 0.42);
       }
+    }
+    // coup reçu : bords de l'écran rouges (la vue de dessus a son aberration chromatique, invisible ici)
+    if (this.hurtFlash > 0 && settings.flash) {
+      const k = this.hurtFlash;
+      const grad = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.72);
+      grad.addColorStop(0, "rgba(200,0,0,0)"); grad.addColorStop(1, `rgba(170,0,0,${0.6 * k})`);
+      g.fillStyle = grad; g.fillRect(0, 0, W, H);
     }
     // repères de coups reçus : arc rouge du côté de l'attaque
     for (const h of this.hurts) {

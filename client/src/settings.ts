@@ -14,9 +14,11 @@ export interface Settings {
   fxAuto: boolean;  // alléger ces effets tout seul si le jeu n'est pas fluide
   heroView: "fps" | "top";   // héros : vue à la première personne ou vue de dessus
   mouseSens: number;         // 0.3–2.5 : sensibilité de la souris en vue à la première personne
+  fov: number;               // 60–110 : champ de vision horizontal (degrés) en vue à la première personne
+  invertY: boolean;          // regard vertical inversé (souris vers le haut = baisser la tête)
   heroTrail: boolean;        // héros en FPS : chemin lumineux au sol vers l'objectif (la boussole reste toujours)
 }
-export const DEFAULTS: Settings = { volume: 0.8, music: 0.5, sfx: 0.9, shake: 1, flash: true, hand: true, glow: true, toon: true, fxAuto: true, heroView: "fps", mouseSens: 1, heroTrail: true };
+export const DEFAULTS: Settings = { volume: 0.8, music: 0.5, sfx: 0.9, shake: 1, flash: true, hand: true, glow: true, toon: true, fxAuto: true, heroView: "fps", mouseSens: 1, fov: 77, invertY: false, heroTrail: true };
 const KEY = "cdd-settings";
 
 function load(): Settings {
@@ -30,6 +32,7 @@ function load(): Settings {
   out.volume = clamp(out.volume, 0, 1); out.music = clamp(out.music, 0, 1); out.sfx = clamp(out.sfx, 0, 1);
   out.shake = clamp(out.shake, 0, 1.5);
   out.mouseSens = clamp(out.mouseSens, 0.3, 2.5);
+  out.fov = Math.round(clamp(out.fov, 60, 110));
   if (out.heroView !== "top") out.heroView = "fps";
   return out;
 }

@@ -6,7 +6,7 @@
 //  Monde : 1 unité = 1 tuile (TILE px). Coordonnées du jeu (y vers le bas).
 // ─────────────────────────────────────────────────────────────
 import { TILE, type Biome } from "../../shared/constants";
-import { GATE, LAVA, WALL, WATER, type Grid } from "../../shared/dungeon";
+import { CHASM, GATE, LAVA, WALL, WATER, type Grid } from "../../shared/dungeon";
 import { biomeFloor, biomeWallFace, biomeWallTop, terrainFrames, LOOKS } from "./biomes";
 import { parseHex, type PixImage } from "./pixelart";
 
@@ -91,7 +91,10 @@ export interface FpsFrame {
 }
 
 const WALL_H = 1.5;       // hauteur des murs (tuiles)
-const PLANE = 0.8;        // demi-largeur du plan caméra (≈ 77° de champ horizontal)
+const PLANE = 0.8;        // demi-largeur du plan caméra par défaut (≈ 77° de champ horizontal)
+
+/** Demi-largeur du plan caméra pour un champ de vision horizontal donné (degrés). */
+export const planeForFov = (deg: number) => Math.tan(Math.max(40, Math.min(130, deg)) * Math.PI / 360);
 
 export class FpsView {
   readonly canvas: HTMLCanvasElement;
@@ -102,6 +105,8 @@ export class FpsView {
   private depth: Float32Array;
   private colDepth: Float32Array;
   private proj: number;
+  /** Demi-largeur du plan caméra (règle le champ de vision). */
+  private plane = PLANE;
 
   private grid?: Grid;
   private walls: Tex[] = [];
@@ -109,6 +114,10 @@ export class FpsView {
   private ceil?: Tex;
   private water: Tex[] = [];
   private lava: Tex[] = [];
+  /** Gouffres : couleur du fond (rougeoyant en Fournaise) et liseré clair des bords, pour ne pas buter sur du vide. */
+  private hasChasm = false;
+  private abyss = 0;
+  private rim = 0;
   private bars?: Tex;
   private fog = 0xff000000;
   /** Lumière fixe par tuile (lave, torches) : 0..1. */
@@ -120,7 +129,7 @@ export class FpsView {
 
   constructor(parent: HTMLElement, W = 400, H = 225) {
     this.W = W; this.H = H;
-    this.proj = (W / 2) / PLANE;
+    this.proj = (W / 2) / this.plane;
     this.canvas = document.createElement("canvas");
     this.canvas.width = W; this.canvas.height = H;
     this.canvas.className = "fps-view";
@@ -134,6 +143,11 @@ export class FpsView {
 
   destroy() { this.canvas.remove(); }
 
+  /** Champ de vision horizontal (degrés). */
+  setFov(deg: number) { this.plane = planeForFov(deg); this.proj = (this.W / 2) / this.plane; }
+  /** Pixels de projection par unité à distance 1 (pour convertir un angle de regard vertical en décalage d'horizon). */
+  get focal() { return this.proj; }
+
   /** Nouvelle grille de collision (grilles du cœur levées) : mêmes textures. */
   setGrid(grid: Grid) { this.grid = grid; }
   /** Tuile de mur qui porte la porte du donjon (-1 : aucune). */
@@ -146,7 +160,7 @@ export class FpsView {
     const inv = 1 / (c.plx * c.dy - c.dx * c.ply);
     const lat = inv * (c.dy * ox - c.dx * oy), d = inv * (-c.ply * ox + c.plx * oy);
     if (d < 0.2) return null;
-    return { sx: this.W / 2 * (1 + lat / d / PLANE), sy: c.hor + (c.eye - z) * this.proj / d, scale: this.proj / d, d };
+    return { sx: this.W / 2 * (1 + lat / d / this.plane), sy: c.hor + (c.eye - z) * this.proj / d, scale: this.proj / d, d };
   }
 
   /** Distance du premier mur dans la colonne d'écran sx (même au-delà de la lanterne) : pour cacher les repères derrière les murs. */
@@ -181,6 +195,11 @@ export class FpsView {
     for (let ty = 0; ty < grid.h; ty++) for (let tx = 0; tx < grid.w; tx++)
       if (grid.tiles[ty * grid.w + tx] === LAVA) glow(tx + 0.5, ty + 0.5, 2.2, 0.35);
     for (const t of torches) glow(t.x / TILE, t.y / TILE, 3.5, 0.55);
+    this.hasChasm = grid.tiles.includes(CHASM);
+    this.abyss = biome === "furnace" ? rgb(78, 18, 8) : rgb(26, 16, 40);   // plus clair que le brouillard : on devine le vide et la rive d'en face
+    this.rim = biome === "furnace" ? rgb(255, 140, 60) : rgb(214, 198, 160);
+    if (biome === "furnace") for (let ty = 0; ty < grid.h; ty++) for (let tx = 0; tx < grid.w; tx++)
+      if (grid.tiles[ty * grid.w + tx] === CHASM) glow(tx + 0.5, ty + 0.5, 1.6, 0.12);
     for (let i = 0; i < lm.length; i++) lm[i] = Math.min(1, lm[i]);
     this.lightMap = lm;
     this.dynLight = new Float32Array(grid.w * grid.h);
@@ -193,7 +212,7 @@ export class FpsView {
     const { W, H, buf, depth, proj } = this;
     const px = cam.x / TILE, py = cam.y / TILE;
     const dx = Math.cos(cam.a), dy = Math.sin(cam.a);
-    const plx = -dy * PLANE, ply = dx * PLANE;
+    const plx = -dy * this.plane, ply = dx * this.plane;
     const hor = Math.round(H / 2 + (cam.pitch ?? 0) + (cam.bob ?? 0));
     const EYE = cam.eye ?? 0.6;
     Object.assign(this.cam, { px, py, dx, dy, plx, ply, hor, eye: EYE });
@@ -253,9 +272,18 @@ export class FpsView {
         let tex: Tex = ceil, bright = false;
         if (below) {
           const tt = tx >= 0 && ty >= 0 && tx < gw && ty < gh ? tiles[ty * gw + tx] : WALL;
+          if (tt === CHASM) { buf[o] = mix(this.abyss, 1, fog); continue; }
           if (tt === WATER && wFrame) tex = wFrame;
           else if (tt === LAVA && lFrame) { tex = lFrame; bright = true; }
           else tex = floors[((tx * 7 + ty * 13) & 0x7fffffff) % floors.length];
+          // bord d'un gouffre : liseré clair sur la dernière bande de sol
+          if (this.hasChasm) {
+            const ex = fx - tx, ey = fy - ty, E = 0.09;
+            if ((ex < E && tx > 0 && tiles[ty * gw + tx - 1] === CHASM) || (ex > 1 - E && tx < gw - 1 && tiles[ty * gw + tx + 1] === CHASM)
+              || (ey < E && ty > 0 && tiles[(ty - 1) * gw + tx] === CHASM) || (ey > 1 - E && ty < gh - 1 && tiles[(ty + 1) * gw + tx] === CHASM)) {
+              buf[o] = mix(this.rim, shade(rowDist, tx, ty), fog); continue;
+            }
+          }
         }
         const u = ((fx - tx) * tex.w) | 0, v = ((fy - ty) * tex.h) | 0;
         const c = tex.px[v * tex.w + u];
@@ -322,7 +350,7 @@ export class FpsView {
       // rien ne dépasse du plafond (les boss sont grands, mais on doit voir leur tête)
       const size = Math.min(WALL_H * 0.92 - (s.z ?? 0), s.size ?? tex.h * SPRITE_K);
       const wdt = size * tex.w / tex.h * (s.wk ?? 1);
-      const scx = W / 2 * (1 + lat / d / PLANE);
+      const scx = W / 2 * (1 + lat / d / this.plane);
       const hPx = size * proj / d, wPx = wdt * proj / d;
       const footY = hor + (EYE - (s.z ?? 0)) * proj / d;
       const top = footY - hPx, left = scx - wPx / 2;

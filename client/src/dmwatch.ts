@@ -99,6 +99,7 @@ export function installDmWatch(scene: GameScene) {
       case "pact": log(`${heroName(m.id)} passe un pacte à l'autel`, "#b06bff", at); break;
       case "free": log("Le prisonnier s'est évadé", "#80f0a0", at); break;
       case "fall": log(`${heroName(m.id)} tombe dans une trappe !`, "#5fd07a", at); break;
+      case "chasm": log(`${heroName(m.id)} chute dans le gouffre !`, "#5fd07a", at); break;
       case "die":
         if (isBoss(m.k)) break;
         if (m.k === "brute" && once("brute", 4000)) log(`Ton ${MONSTERS.brute.name.toLowerCase()} est tombé`, "#a35cff", at);
