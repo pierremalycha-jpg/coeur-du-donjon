@@ -74,6 +74,20 @@ export const ROOMS = {
   // Leviers : la chambre du cœur reste fermée par des grilles tant que les héros ne les ont pas tous actionnés
   lever: { radius: 1.3 * TILE, activate: 1.5, count: 3 },
 };
+/**
+ * Arènes des leviers : grandes salles (une par quart de carte) où se dressent les leviers,
+ * ceinturées de goulets. neck = profondeur du goulet (tuiles) devant chaque entrée,
+ * margin = dégagement minimal entre une arène et les autres salles,
+ * pillars = piliers autour du levier (décalage depuis le centre, en tuiles).
+ */
+export const ARENA = {
+  w: [15, 17] as [number, number],
+  h: [11, 13] as [number, number],
+  margin: 6,
+  neck: 4,
+  pillars: [[-4, -3], [4, -3], [-4, 3], [4, 3]] as [number, number][],
+};
+
 
 /** Chevalier libéré de la prison (allié contrôlé par le serveur). */
 export const ALLY = {

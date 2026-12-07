@@ -2,7 +2,7 @@
 //  Génération procédurale du donjon + utilitaires de grille.
 //  Déterministe à partir d'une graine (seed).
 // ─────────────────────────────────────────────────────────────
-import { BIOME_IDS, MAP_H, MAP_W, ROOMS, TILE, type Biome, type FeatureKind } from "./constants";
+import { ARENA, BIOME_IDS, MAP_H, MAP_W, ROOMS, TILE, type Biome, type FeatureKind } from "./constants";
 
 export const WALL = 0;
 export const FLOOR = 1;
@@ -152,16 +152,31 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
   const tiles = new Uint8Array(w * h);
   const rooms: Rect[] = [];
 
-  // 1) Placement des salles sans chevauchement
+  // 1) Placement des salles sans chevauchement.
+  //    D'abord les arènes, une par quart de carte : les grandes salles où se dressent les leviers.
+  //    Elles gardent un large dégagement autour d'elles pour leurs goulets d'accès.
+  const arenas: number[] = [];
+  const clear = (r: Rect, o: Rect, m: number) =>
+    r.x - m < o.x + o.w && r.x + r.w + m > o.x && r.y - m < o.y + o.h && r.y + r.h + m > o.y;
+  for (const [qx, qy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+    for (let tries = 0; tries < 60; tries++) {
+      const rw = ri(ARENA.w[0], ARENA.w[1]), rh = ri(ARENA.h[0], ARENA.h[1]);
+      const x0 = qx * (w >> 1), y0 = qy * (h >> 1);
+      const r = { x: ri(x0 + 4, x0 + (w >> 1) - rw - 4), y: ri(y0 + 4, y0 + (h >> 1) - rh - 4), w: rw, h: rh };
+      if (rooms.some((o) => clear(r, o, ARENA.margin))) continue;
+      arenas.push(rooms.length); rooms.push(r); break;
+    }
+  }
+  const isArena = (i: number) => arenas.includes(i);
   for (let tries = 0; tries < 4000 && rooms.length < 40; tries++) {
     const rw = ri(7, 13), rh = ri(6, 10);
     const r = { x: ri(2, w - rw - 2), y: ri(2, h - rh - 2), w: rw, h: rh };
-    const overlaps = rooms.some(o =>
-      r.x - 3 < o.x + o.w && r.x + r.w + 3 > o.x && r.y - 3 < o.y + o.h && r.y + r.h + 3 > o.y);
+    const overlaps = rooms.some((o, i) => clear(r, o, isArena(i) ? ARENA.margin : 3));
     if (!overlaps) rooms.push(r);
   }
 
   const corr = new Uint8Array(w * h);   // tuiles des couloirs : le terrain du lieu ne les bouche jamais
+  const lane = new Uint8Array(w * h);   // voie de 2 tuiles au cœur de chaque couloir : ce que garde un goulet
   const carve = (tx: number, ty: number) => {
     if (tx > 0 && ty > 0 && tx < w - 1 && ty < h - 1) tiles[ty * w + tx] = FLOOR;
   };
@@ -194,6 +209,9 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
   const mark = (tx: number, ty: number, axis: boolean) => {
     if (tx > 0 && ty > 0 && tx < w - 1 && ty < h - 1) corr[ty * w + tx] = Math.max(corr[ty * w + tx], axis ? 2 : 1);
   };
+  const setLane = (tx: number, ty: number) => {
+    if (tx > 0 && ty > 0 && tx < w - 1 && ty < h - 1) lane[ty * w + tx] = 1;
+  };
   const carveCorridor = (a: number, b: number) => {
     const A0 = centers[a], B0 = centers[b];
     // couloir sinueux : souvent un détour par un point intermédiaire (deux coudes de plus)
@@ -207,11 +225,11 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
     const horizFirst = rnd() < 0.5;
     const hLine = (y: number, x0: number, x1: number) => {
       for (let x = Math.min(x0, x1) - 1; x <= Math.max(x0, x1) + 1; x++)
-        for (let k = -1; k <= 1; k++) { carve(x, y + k); mark(x, y + k, k === 0 && x >= Math.min(x0, x1) && x <= Math.max(x0, x1)); }
+        for (let k = -1; k <= 1; k++) { carve(x, y + k); mark(x, y + k, k === 0 && x >= Math.min(x0, x1) && x <= Math.max(x0, x1)); if (k >= 0) setLane(x, y + k); }
     };
     const vLine = (x: number, y0: number, y1: number) => {
       for (let y = Math.min(y0, y1) - 1; y <= Math.max(y0, y1) + 1; y++)
-        for (let k = -1; k <= 1; k++) { carve(x + k, y); mark(x + k, y, k === 0 && y >= Math.min(y0, y1) && y <= Math.max(y0, y1)); }
+        for (let k = -1; k <= 1; k++) { carve(x + k, y); mark(x + k, y, k === 0 && y >= Math.min(y0, y1) && y <= Math.max(y0, y1)); if (k >= 0) setLane(x + k, y); }
     };
     if (horizFirst) { hLine(A.ty, A.tx, B.tx); vLine(B.tx, A.ty, B.ty); }
     else { vLine(A.tx, A.ty, B.ty); hLine(B.ty, A.tx, B.tx); }
@@ -245,6 +263,26 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
     .filter((o) => o.i !== entrance && o.i !== heartRoom && o.d > 0 && rooms[o.i].w >= 5 && rooms[o.i].h >= 5)
     .sort((a, b) => a.d - b.d);
   const special: Dungeon["special"] = [];
+  // Leviers : dans les arènes, les plus éloignées du cœur et les unes des autres (tirage du plus éloigné) ;
+  // s'il manque des arènes (entrée, cœur), on complète avec les salles ordinaires les plus éloignées.
+  const leverRooms: number[] = [];
+  {
+    const picked: number[] = [heartRoom];
+    const cd = (i: number) => roomCenter(rooms[i]);
+    for (const pool of [others.filter((o) => isArena(o.i)), others]) {
+      const cand = pool.map((o) => o.i);
+      while (leverRooms.length < ROOMS.lever.count && cand.length) {
+        let best = -1, bd = -1;
+        cand.forEach((i, j) => {
+          const dmin = Math.min(...picked.map((q) => Math.hypot(cd(i).tx - cd(q).tx, cd(i).ty - cd(q).ty)));
+          if (dmin > bd) { bd = dmin; best = j; }
+        });
+        const i = cand.splice(best, 1)[0];
+        others.splice(others.findIndex((o) => o.i === i), 1);
+        picked.push(i); leverRooms.push(i);
+      }
+    }
+  }
   const take = (idx: number) => others.splice(Math.max(0, Math.min(others.length - 1, idx)), 1)[0];
   if (others.length) special.push({ kind: "treasure", room: take(others.length - 1).i });
   if (others.length) special.push({ kind: "fountain", room: take(Math.floor(others.length / 2)).i });
@@ -253,24 +291,48 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
   if (others.length > 2) special.push({ kind: "prison", room: take(Math.floor(others.length * (0.5 + 0.5 * rnd()))).i });
   if (others.length > 2) special.push({ kind: "library", room: take(Math.floor(rnd() * others.length)).i });
   if (others.length > 2) special.push({ kind: "forge", room: take(Math.floor(rnd() * others.length)).i });
-  // Leviers : dans des salles éloignées du cœur et les unes des autres (tirage du plus éloigné)
-  {
-    const cand = others.filter((o) => o.d > 0).map((o) => o.i);
-    const picked: number[] = [heartRoom];
-    const cd = (i: number) => roomCenter(rooms[i]);
-    for (let k = 0; k < ROOMS.lever.count && cand.length; k++) {
-      let best = -1, bd = -1;
-      cand.forEach((i, j) => {
-        const dmin = Math.min(...picked.map((q) => Math.hypot(cd(i).tx - cd(q).tx, cd(i).ty - cd(q).ty)));
-        if (dmin > bd) { bd = dmin; best = j; }
-      });
-      const i = cand.splice(best, 1)[0];
-      others.splice(others.findIndex((o) => o.i === i), 1);
-      picked.push(i);
-      special.push({ kind: "lever", room: i });
-    }
-  }
+  for (const i of leverRooms) special.push({ kind: "lever", room: i });
   const isSpecial = (i: number) => special.some((sp) => sp.room === i);
+
+  // Arènes des leviers : des piliers autour du levier (couvert contre les tirs), et des goulets
+  // de 2 tuiles sur les derniers mètres de chaque couloir qui y mène. On reconnaît de loin
+  // la salle d'un levier, et on y entre en file sous les coups des défenseurs.
+  for (const li of leverRooms) {
+    if (!isArena(li)) continue;
+    const r = rooms[li], c = roomCenter(r);
+    const before = tiles.slice(), corrBefore = corr.slice();
+    for (const [dx, dy] of ARENA.pillars) {
+      const x = c.tx + dx, y = c.ty + dy;
+      if (tileInRect(x, y, r, -1) && !corr[y * w + x]) tiles[y * w + x] = WALL;
+    }
+    const D = ARENA.neck;
+    for (let y = r.y - D; y < r.y + r.h + D; y++) for (let x = r.x - D; x < r.x + r.w + D; x++) {
+      if (x <= 0 || y <= 0 || x >= w - 1 || y >= h - 1 || tileInRect(x, y, r)) continue;
+      if (rooms.some((o) => tileInRect(x, y, o))) continue;
+      const i = y * w + x;
+      if (tiles[i] === WALL) continue;
+      if (lane[i]) corr[i] = 1;       // goulet toujours sec (pas de canal des égouts)
+      else { tiles[i] = WALL; corr[i] = 0; }
+    }
+    // au seuil même de l'arène, aucune ouverture de plus de 2 tuiles (les coudes de couloir élargissent la voie)
+    const sides: [number, number][][] = [[], [], [], []];
+    for (let x = r.x; x < r.x + r.w; x++) { sides[0].push([x, r.y - 1]); sides[1].push([x, r.y + r.h]); }
+    for (let y = r.y; y < r.y + r.h; y++) { sides[2].push([r.x - 1, y]); sides[3].push([r.x + r.w, y]); }
+    for (const side of sides) {
+      for (let k = 0; k < side.length;) {
+        if (tiles[side[k][1] * w + side[k][0]] === WALL) { k++; continue; }
+        let e = k; while (e < side.length && tiles[side[e][1] * w + side[e][0]] !== WALL) e++;
+        const keep = k + ((e - k - 2) >> 1);
+        if (e - k > 2) for (let j = k; j < e; j++) if (j !== keep && j !== keep + 1) { const i = side[j][1] * w + side[j][0]; tiles[i] = WALL; corr[i] = 0; }
+        k = e;
+      }
+    }
+    // jamais au prix d'une salle coupée du reste : sinon on rend cette arène telle quelle
+    const reach = bfs(new Grid(w, h, tiles), [roomCenter(rooms[entrance])]);
+    if (rooms.some((o) => reach[roomCenter(o).ty * w + roomCenter(o).tx] < 0)) { tiles.set(before); corr.set(corrBefore); continue; }
+    // les bouts de couloir isolés par les goulets redeviennent de la roche
+    for (let i = 0; i < tiles.length; i++) if (tiles[i] !== WALL && reach[i] < 0) { tiles[i] = WALL; corr[i] = 0; }
+  }
 
   // Grilles : toutes les tuiles praticables juste autour de la chambre du cœur
   const hr = rooms[heartRoom];
