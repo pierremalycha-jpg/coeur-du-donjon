@@ -153,7 +153,7 @@ window.addEventListener("keydown", (e) => {
 
 // ── Réglages : volumes, secousses, éclairs, curseur ──────────
 const RANGES: [keyof Settings, string][] = [["volume", "set-volume"], ["music", "set-music"], ["sfx", "set-sfx"], ["shake", "set-shake"], ["mouseSens", "set-sens"]];
-const CHECKS: [keyof Settings, string][] = [["flash", "set-flash"], ["hand", "set-hand"], ["glow", "set-glow"], ["toon", "set-toon"], ["fxAuto", "set-fxauto"]];
+const CHECKS: [keyof Settings, string][] = [["flash", "set-flash"], ["hand", "set-hand"], ["glow", "set-glow"], ["toon", "set-toon"], ["fxAuto", "set-fxauto"], ["heroTrail", "set-trail"]];
 function renderSettings() {
   for (const [k, id] of RANGES) {
     const v = Math.round((settings[k] as number) * 100);

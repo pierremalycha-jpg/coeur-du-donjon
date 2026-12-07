@@ -14,6 +14,7 @@ import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITE
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
+import { FpsGuide, type GuideInfo } from "./fpsguide";
 import { PIXEL_FONT } from "./fonts";
 import { settings } from "./settings";
 import { play } from "./sfx";
@@ -73,6 +74,12 @@ export class FpsMode {
   private btnDown = false;
   private hitT = 0; private hitCrit = false;
   private resizeTimer = 0;
+  /** Cap vers l'objectif (leviers, puis cœur) et coffres visibles (reflets). */
+  private guide = new FpsGuide();
+  private gi: GuideInfo | null = null;
+  private chestPts: { x: number; y: number; gold: boolean }[] = [];
+  /** Leviers à actionner : colonne de lumière (dessinée par l'interface, visible de loin). */
+  private beams: { x: number; y: number }[] = [];
   /** Menaces hors du champ (chevrons au bord de l'écran) : angle relatif, gravité, préparation d'attaque. */
   private threats: { a: number; k: number; wind: boolean }[] = [];
   /** La capture de la souris a échoué : on tourne en approchant la souris des bords de l'écran. */
@@ -345,7 +352,19 @@ export class FpsMode {
     const sc = this.sc, s = sc.state;
     this.widgets = []; this.warn = ""; this.warnAway = NaN; this.crossGauge = null;
     if (this.windSeen.size > 64) this.windSeen.clear();
-    this.bangs = []; this.threats = []; this.target = null; this.inReach = false;
+    this.bangs = []; this.threats = []; this.target = null; this.inReach = false; this.chestPts = []; this.beams = [];
+    // objectif du moment et chemin lumineux au sol (les petites lueurs filent vers l'objectif)
+    this.gi = s.phase === "run" ? this.guide.update(sc.grid!, s, cx, cy) : null;
+    const gm = this.gi?.main;
+    if (gm && settings.heroTrail && gm.trail.length) {
+      const tt = sc.time.now / 1000;
+      gm.trail.forEach((p, i) => {
+        if (i < 2) return;
+        const wave = 0.5 + 0.5 * Math.sin(tt * 5 - i * 0.9);
+        const fade = Math.min(1, i / 2) * Math.max(0, 1 - i / gm.trail.length * 0.6);
+        decals.push({ x: p.x, y: p.y, r: 3.5, color: gm.kind === "heart" ? 0xff7060 : 0xffd860, a: (0.3 + 0.5 * wave) * fade });
+      });
+    }
     const meP0 = s.players.get(sc.me);
     const reach = meleeReach(meP0?.cls ?? "warrior", meP0?.perks);
     const melee = classOf(meP0?.cls ?? "warrior").attack === "melee";
@@ -463,8 +482,15 @@ export class FpsMode {
       if (sp.bright) { sp.size = Math.max(sp.size ?? 0, 0.35); lights.push({ x: img.x, y: img.y, r: 2.2 * TILE, k: 0.6 }); }
     });
     // Coffres, potions
+    // coffres (comme sur la carte, on sait où ils sont) : reflets dessinés par l'interface, même dans le noir
+    s.pickups?.forEach((p: any) => { if (p.kind !== "potion" && near(p.x, p.y, 11)) this.chestPts.push({ x: p.x, y: p.y, gold: p.kind === "chest_gold" }); });
     sc.pickups.forEach((img) => {
       const sp = add(img);
+      // un coffre se repère de loin : petite lueur autour et reflets (dessinés par l'interface)
+      if (sp && img.texture.key === "chest") {
+        sp.size = Math.max(sp.size ?? 0, 0.5);
+        lights.push({ x: img.x, y: img.y, r: 2 * TILE, k: 0.45 });
+      }
       // coffre doré de la salle au trésor : il brille
       if (sp && img.texture.key === "chest" && (img as any).tintTopLeft === 0xffe080) {
         sp.aura = 0xffd040; sp.bright = true;
@@ -500,15 +526,22 @@ export class FpsMode {
       const sp = add(v.img);
       const f = s.features?.get(id);
       if (sp && f?.kind === "lever") {
-        sp.size = 0.42;   // socle de pierre (sa texture de vue de dessus contient une grande ombre)
+        // le socle de la vue de dessus (grande ombre) est remplacé par un levier dressé sur un piédestal
+        out.splice(out.indexOf(sp), 1);
         // manette : penchée à gauche (rouge) tant que le levier n'est pas actionné, à droite (verte) ensuite
-        const k = f.v >= 2 ? 1 : Math.min(1, f.v);
-        const step = Math.round(k * 4);
-        const tex = this.leverTex(step, f.v >= 2);
-        const toCam = Math.atan2(cy - v.img.y, cx - v.img.x);
-        out.push({ tex, x: v.img.x + Math.cos(toCam) * 2, y: v.img.y + Math.sin(toCam) * 2, size: 0.6, z: 0.05, flip: false });
+        const pulled = f.v >= 2;
+        const k = pulled ? 1 : Math.min(1, f.v);
+        const tex = this.leverTex(Math.round(k * 4), pulled);
+        out.push({ tex, x: f.x, y: f.y, size: 0.95, flip: false });
+        // éclairé par sa propre lueur, et une colonne de lumière tant qu'il reste à actionner
+        lights.push({ x: f.x, y: f.y, r: (pulled ? 2.5 : 4) * TILE, k: pulled ? 0.35 : 0.8 });
+        if (!pulled) {
+          const tt = sc.time.now / 1000;
+          decals.push({ x: f.x, y: f.y, r: ROOMS.lever.radius, color: 0xffd040, a: 0.1 + 0.05 * Math.sin(tt * 3) });
+        }
       }
       if (sp && v.img.texture.key === "gold") sp.size = 0.35;
+      if (f?.kind === "lever" && f.v < 2 && near(f.x, f.y, 24)) this.beams.push({ x: f.x, y: f.y });
       for (const d of v.deco) add(d);
       if (v.glow.visible && near(v.glow.x, v.glow.y)) lights.push({ x: v.glow.x, y: v.glow.y, r: v.glow.displayWidth / 2, k: 0.5 * v.glow.alpha });
     });
@@ -568,8 +601,8 @@ export class FpsMode {
       }
       if (r && !done) decals.push({ x: f.x, y: f.y, r, color: col, a: 0.55, ring: true });
       if (r && !done && prog >= 0 && Math.hypot(f.x - cx, f.y - cy) < r) this.crossGauge = { prog, color: col, name };
-      if (name && Math.hypot(f.x - cx, f.y - cy) < 8 * TILE && lineOfSight(sc.grid!, cx, cy, f.x, f.y))
-        this.widgets.push({ x: f.x, y: f.y, z: f.kind === "lever" ? 0.75 : 0.95, name, prog: done ? -1 : prog, color: col, done });
+      if (name && Math.hypot(f.x - cx, f.y - cy) < (f.kind === "lever" ? 12 : 8) * TILE && lineOfSight(sc.grid!, cx, cy, f.x, f.y))
+        this.widgets.push({ x: f.x, y: f.y, z: f.kind === "lever" ? 1.1 : 0.95, name, prog: done ? -1 : prog, color: col, done });
     });
     // Alertes temporaires au sol (chute de rochers, météores…)
     for (const z of this.zones) {
@@ -628,21 +661,32 @@ export class FpsMode {
     else decals.push({ x, y, r: 0, color: 0xff3030, a: a * 0.8, lane: { dir: m.dir, len: def.range, w: 4 }, prog });
   }
 
-  /** Manette du levier (5 positions) : rouge avant, verte une fois actionné. */
+  /** Levier sur son piédestal (5 positions de la manette) : pommeau rouge avant, vert une fois actionné. */
   private leverTex(step: number, pulled: boolean): Tex {
-    const key = `lever:${step}:${pulled ? 1 : 0}`;
+    const key = `lever2:${step}:${pulled ? 1 : 0}`;
     let t = this.texCache.get(key);
     if (t) return t;
-    const W = 24, H = 24, c = document.createElement("canvas");
+    const W = 28, H = 40, c = document.createElement("canvas");
     c.width = W; c.height = H;
     const g = c.getContext("2d")!;
-    const a = -0.9 + 1.8 * (step / 4), hx = 12, hy = 22;
-    const ex = hx + Math.sin(a) * 17, ey = hy - Math.cos(a) * 17;
+    // piédestal de pierre cerclé de laiton, rune dorée (ou verte une fois actionné)
+    g.fillStyle = "#1a1418"; g.fillRect(4, 22, 20, 18);
+    g.fillStyle = "#6e6670"; g.fillRect(5, 23, 18, 16);
+    g.fillStyle = "#8a828c"; g.fillRect(5, 23, 18, 3);
+    g.fillStyle = "#4a444e"; g.fillRect(5, 36, 18, 3);
+    g.fillStyle = "#b8862e"; g.fillRect(5, 26, 18, 2); g.fillRect(5, 34, 18, 2);
+    g.fillStyle = pulled ? "#70f090" : "#ffd040";
+    g.fillRect(12, 29, 4, 4); g.fillRect(13, 28, 2, 6); g.fillRect(11, 30, 6, 2);
+    // fente et manette
+    g.fillStyle = "#140e12"; g.fillRect(9, 21, 10, 3);
+    const a = -0.85 + 1.7 * (step / 4), hx = 14, hy = 22;
+    const ex = hx + Math.sin(a) * 18, ey = hy - Math.cos(a) * 18;
     g.lineCap = "square";
-    g.strokeStyle = "#2a2430"; g.lineWidth = 4; g.beginPath(); g.moveTo(hx, hy); g.lineTo(ex, ey); g.stroke();
-    g.strokeStyle = "#b8b0c0"; g.lineWidth = 2; g.beginPath(); g.moveTo(hx, hy); g.lineTo(ex, ey); g.stroke();
-    g.fillStyle = "#140e12"; g.fillRect(Math.round(ex) - 4, Math.round(ey) - 4, 8, 8);
-    g.fillStyle = pulled ? "#60e080" : "#e04040"; g.fillRect(Math.round(ex) - 3, Math.round(ey) - 3, 6, 6);
+    g.strokeStyle = "#1a1418"; g.lineWidth = 5; g.beginPath(); g.moveTo(hx, hy); g.lineTo(ex, ey); g.stroke();
+    g.strokeStyle = "#c8c0d0"; g.lineWidth = 3; g.beginPath(); g.moveTo(hx, hy); g.lineTo(ex, ey); g.stroke();
+    g.fillStyle = "#140e12"; g.fillRect(Math.round(ex) - 5, Math.round(ey) - 5, 10, 10);
+    g.fillStyle = pulled ? "#50d070" : "#e03838"; g.fillRect(Math.round(ex) - 4, Math.round(ey) - 4, 8, 8);
+    g.fillStyle = pulled ? "#b0ffc0" : "#ff9a8a"; g.fillRect(Math.round(ex) - 3, Math.round(ey) - 3, 3, 3);
     t = { w: W, h: H, px: new Uint32Array(g.getImageData(0, 0, W, H).data.buffer) };
     this.texCache.set(key, t);
     return t;
@@ -795,6 +839,126 @@ export class FpsMode {
     return c;
   }
 
+  // ── Cap vers l'objectif : boussole en haut, repère dans le monde, reflets des coffres ──
+  private drawGuide(g: CanvasRenderingContext2D, W: number, H: number, kx: number, ky: number, dead: boolean) {
+    const view = this.view!, sc = this.sc;
+    const now = performance.now() / 1000;
+    const vis = (sc.heroCanSeeR / 0.92) / TILE;
+    // colonnes de lumière des leviers à actionner : visibles de loin, même au-delà de la lanterne (pas à travers les murs)
+    g.save(); g.globalCompositeOperation = "lighter";
+    for (const b of this.beams) {
+      const p0 = view.project(b.x, b.y, 0.9), p1 = view.project(b.x, b.y, 1.48);
+      if (!p0 || !p1 || p0.sx < -20 || p0.sx > view.W + 20 || view.wallDepth(p0.sx) < p0.d - 0.4) continue;
+      const fade = Math.max(0, Math.min(1, (p0.d - 2) / 3));   // de près, le levier lui-même suffit
+      if (fade <= 0) continue;
+      const k = (0.55 + 0.15 * Math.sin(now * 3)) * fade;
+      const x = p0.sx * kx, yb = p0.sy * ky, yt = Math.max(0, p1.sy * ky), w = Math.max(5, p0.scale * kx * 0.16);
+      const gr = g.createLinearGradient(0, yb, 0, yt);
+      gr.addColorStop(0, `rgba(255,214,90,${0.6 * k})`); gr.addColorStop(0.6, `rgba(255,190,60,${0.32 * k})`); gr.addColorStop(1, "rgba(255,170,40,0)");
+      g.fillStyle = gr; g.fillRect(x - w, yt, w * 2, yb - yt);
+      g.fillStyle = `rgba(255,244,200,${0.55 * k})`; g.fillRect(x - w * 0.3, yt + (yb - yt) * 0.25, w * 0.6, (yb - yt) * 0.75);
+    }
+    g.restore();
+    // reflets des coffres : une étincelle qui scintille (chacun à son rythme), jusque dans le noir
+    for (const c of this.chestPts) {
+      const p = view.project(c.x, c.y, 0.3);
+      if (!p || p.sx < 0 || p.sx > view.W || view.wallDepth(p.sx) < p.d - 0.3) continue;
+      const ph = (c.x * 0.37 + c.y * 0.61) % 6.28;
+      const tw = 0.3 + 0.7 * Math.max(0, Math.sin(now * 2.6 + ph));
+      const r = (6 + 8 * tw) * Math.min(1.5, Math.max(1, p.scale / 50)) * (c.gold ? 1.3 : 1);
+      const x = p.sx * kx + Math.sin(ph * 3) * p.scale * kx * 0.1, y = p.sy * ky;
+      // halo doré (surtout utile dans le noir), puis l'étincelle
+      if (p.d > vis * 0.8) this.glow(g, x, y, r * 1.6, `rgba(255,200,90,${0.35 * tw})`);
+      g.save(); g.globalCompositeOperation = "lighter"; g.globalAlpha = 0.45 + 0.55 * tw;
+      g.fillStyle = c.gold ? "#ffe080" : "#fff4c0";
+      g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r * 0.2, y - r * 0.2); g.lineTo(x + r, y); g.lineTo(x + r * 0.2, y + r * 0.2);
+      g.lineTo(x, y + r); g.lineTo(x - r * 0.2, y + r * 0.2); g.lineTo(x - r, y); g.lineTo(x - r * 0.2, y - r * 0.2); g.closePath(); g.fill();
+      g.restore();
+    }
+    const gi = this.gi, m = gi?.main;
+    if (!gi || dead) return;
+    const heart = m?.kind === "heart";
+    const col = heart ? "#ff5a50" : "#ffd040";
+    const dist = m ? Math.round(Number.isFinite(m.walk) ? m.walk : Math.hypot(m.x - sc.pred.x, m.y - sc.pred.y) / TILE) : 0;
+    const label = m ? `${heart ? "Cœur" : "Levier"} · ${dist} m` : "";
+
+    // repère dans le monde, visible à travers les murs et le noir (plus discret quand il est caché)
+    if (m) {
+      const p = view.project(m.x, m.y, heart ? 1.2 : 1.25);
+      const near = Math.hypot(m.x - sc.pred.x, m.y - sc.pred.y) / TILE;
+      const seen = lineOfSight(sc.grid!, sc.pred.x, sc.pred.y, m.x, m.y);
+      const labelled = seen && (heart ? near < 9 : near < 12);   // le nom de la salle est déjà affiché au-dessus
+      if (p && p.sx > 8 && p.sx < view.W - 8 && near > 2.2 && !labelled) {
+        const x = p.sx * kx, y = Math.max(222, Math.min(H - 190, p.sy * ky - 10));
+        const r = 9 + 3 * Math.sin(now * 4);
+        g.globalAlpha = seen ? 1 : 0.7;
+        this.diamond(g, x, y, r, col);
+        g.font = `bold 14px ${PIXEL_FONT}`; g.textAlign = "center";
+        g.lineWidth = 4; g.strokeStyle = "#000"; g.strokeText(`${dist} m`, x, y + r + 16);
+        g.fillStyle = "#f6ead0"; g.fillText(`${dist} m`, x, y + r + 16);
+        g.globalAlpha = 1;
+      }
+    }
+
+    // boussole : bande sous l'objectif, points cardinaux (carte nord en haut), cap du chemin
+    const BW = Math.min(560, W * 0.44), cx = W / 2, cy = 184, SPAN = Math.PI * 0.62;   // ±112°
+    const xOf = (a: number) => cx + wrap(a - this.yaw) / SPAN * BW / 2;
+    const inBand = (a: number) => Math.abs(wrap(a - this.yaw)) <= SPAN;
+    const grad = g.createLinearGradient(cx - BW / 2, 0, cx + BW / 2, 0);
+    grad.addColorStop(0, "rgba(10,6,10,0)"); grad.addColorStop(0.12, "rgba(10,6,10,.62)");
+    grad.addColorStop(0.88, "rgba(10,6,10,.62)"); grad.addColorStop(1, "rgba(10,6,10,0)");
+    g.fillStyle = grad; g.fillRect(cx - BW / 2, cy - 11, BW, 22);
+    g.fillStyle = "rgba(255,226,160,.25)"; g.fillRect(cx - BW / 2 + BW * 0.1, cy + 11, BW * 0.8, 1);
+    g.save();
+    g.beginPath(); g.rect(cx - BW / 2, cy - 30, BW, 70); g.clip();
+    g.textAlign = "center"; g.textBaseline = "middle";
+    for (let i = 0; i < 24; i++) {
+      const a = -Math.PI / 2 + i * Math.PI / 12;
+      if (!inBand(a)) continue;
+      const x = xOf(a), edge = 1 - Math.abs(x - cx) / (BW / 2);
+      g.globalAlpha = Math.min(1, edge * 2.2);
+      if (i % 6 === 0) {
+        g.font = `bold 15px ${PIXEL_FONT}`;
+        g.fillStyle = i === 0 ? "#ffb4a0" : "#e8d8b8";
+        g.fillText(["N", "E", "S", "O"][i / 6], x, cy + 1);
+      } else {
+        g.fillStyle = "rgba(232,216,184,.55)";
+        g.fillRect(Math.round(x) - 1, cy - (i % 3 === 0 ? 5 : 3), 2, i % 3 === 0 ? 10 : 6);
+      }
+    }
+    g.globalAlpha = 1;
+    // autres leviers : petits losanges ternes (direction à vol d'oiseau)
+    for (const o of gi.others) if (inBand(o.bearing)) this.diamond(g, xOf(o.bearing), cy, 5, "rgba(255,208,64,.45)");
+    g.restore();
+    // cap de l'objectif : losange sur la bande, ou flèche au bord s'il est derrière
+    if (m) {
+      const rel = wrap(m.bearing - this.yaw);
+      const behind = Math.abs(rel) > SPAN;
+      const x = behind ? cx + Math.sign(rel) * (BW / 2 - 6) : xOf(m.bearing);
+      const pulse = 0.75 + 0.25 * Math.sin(now * 5);
+      if (behind) {
+        const s = Math.sign(rel);
+        g.beginPath(); g.moveTo(x + s * 12, cy); g.lineTo(x - s * 4, cy - 11); g.lineTo(x - s * 4, cy + 11); g.closePath();
+        g.lineWidth = 3; g.strokeStyle = "#000"; g.stroke(); g.globalAlpha = pulse; g.fillStyle = col; g.fill(); g.globalAlpha = 1;
+      } else this.diamond(g, x, cy, 8, col);
+      // bien en face : le repère s'allume
+      if (Math.abs(rel) < 0.12) { g.globalAlpha = 0.5 * pulse; this.diamond(g, x, cy, 13, "rgba(255,255,255,0)", col); g.globalAlpha = 1; }
+      g.font = `bold 14px ${PIXEL_FONT}`; g.textAlign = "center"; g.textBaseline = "alphabetic";
+      const lx = Math.max(cx - BW / 2 + 40, Math.min(cx + BW / 2 - 40, x));
+      g.lineWidth = 4; g.strokeStyle = "#000"; g.strokeText(label, lx, cy + 30);
+      g.fillStyle = col; g.fillText(label, lx, cy + 30);
+    }
+    // repère « devant moi »
+    g.fillStyle = "#fff0d0"; g.beginPath(); g.moveTo(cx - 5, cy - 16); g.lineTo(cx + 5, cy - 16); g.lineTo(cx, cy - 10); g.closePath(); g.fill();
+    g.textBaseline = "alphabetic";
+  }
+  private diamond(g: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string, stroke = "#000") {
+    g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r * 0.8, y); g.lineTo(x, y + r); g.lineTo(x - r * 0.8, y); g.closePath();
+    g.fillStyle = fill; g.fill();
+    g.lineWidth = stroke === "#000" ? 3 : 2.5; g.strokeStyle = stroke; g.stroke();
+    if (stroke === "#000") { g.fillStyle = "rgba(255,255,255,.55)"; g.fillRect(Math.round(x - r * 0.2), Math.round(y - r * 0.55), Math.max(2, Math.round(r * 0.3)), Math.max(2, Math.round(r * 0.3))); }
+  }
+
   // ── Interface par-dessus la vue (pleine résolution) ──────────
   private drawHud(dt: number, sprites: Sprite3D[], dead: boolean) {
     const hud = this.hud!, g = this.hctx!, view = this.view!;
@@ -807,7 +971,7 @@ export class FpsMode {
       const o = s.out, L = s.label;
       if (!L || !o?.visible || o.depth > 9 || (L.name && o.depth < 0.9)) continue;
       // sous les bandeaux du haut, au-dessus de la barre de sorts
-      const x = o.sx * kx, y = Math.max(175, Math.min(H - 160, o.sy * ky - 6));
+      const x = o.sx * kx, y = Math.max(212, Math.min(H - 160, o.sy * ky - 6));
       const bw = L.boss ? 0 : Math.max(26, Math.min(70, 0.9 * o.scale * kx));
       if (L.hp >= 0 && bw) {
         g.fillStyle = "rgba(0,0,0,.7)"; g.fillRect(x - bw / 2 - 1, y - 5, bw + 2, 6);
@@ -823,7 +987,7 @@ export class FpsMode {
     for (const sp of this.bangs) {
       const o = sp.out;
       if (!o?.visible) continue;
-      const x = o.sx * kx, y = Math.max(200, o.sy * ky - 26);
+      const x = o.sx * kx, y = Math.max(236, o.sy * ky - 26);
       const k = 0.7 + 0.3 * Math.sin(performance.now() / 60);
       g.font = `bold 34px ${PIXEL_FONT}`;
       g.lineWidth = 6; g.strokeStyle = "#000"; g.strokeText("!", x, y);
@@ -847,9 +1011,9 @@ export class FpsMode {
     for (const w of this.widgets) {
       const p = view.project(w.x, w.y, w.z);
       if (!p || p.sx < -40 || p.sx > view.W + 40) continue;
-      const x = p.sx * kx, y = p.sy * ky;
-      const col = "#" + w.color.toString(16).padStart(6, "0");
       const R = Math.max(14, Math.min(34, p.scale * 0.35));
+      const x = p.sx * kx, y = Math.max(252 + R, p.sy * ky);
+      const col = "#" + w.color.toString(16).padStart(6, "0");
       if (w.prog >= 0) {
         g.lineWidth = 7; g.strokeStyle = "rgba(0,0,0,.65)";
         g.beginPath(); g.arc(x, y, R, 0, Math.PI * 2); g.stroke();
@@ -860,6 +1024,7 @@ export class FpsMode {
       g.lineWidth = 4; g.strokeStyle = "#000"; g.strokeText(w.name, x, y - R - 8);
       g.fillStyle = w.done ? "#a0e8a0" : "#f0e2c0"; g.fillText(w.name, x, y - R - 8);
     }
+    this.drawGuide(g, W, H, kx, ky, dead);
     // alerte : onde du cœur, chute de rochers
     if (this.warn && !dead) {
       const pulse = 0.65 + 0.35 * Math.sin(performance.now() / 90);

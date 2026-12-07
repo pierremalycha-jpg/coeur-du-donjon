@@ -14,8 +14,9 @@ export interface Settings {
   fxAuto: boolean;  // alléger ces effets tout seul si le jeu n'est pas fluide
   heroView: "fps" | "top";   // héros : vue à la première personne ou vue de dessus
   mouseSens: number;         // 0.3–2.5 : sensibilité de la souris en vue à la première personne
+  heroTrail: boolean;        // héros en FPS : chemin lumineux au sol vers l'objectif (la boussole reste toujours)
 }
-export const DEFAULTS: Settings = { volume: 0.8, music: 0.5, sfx: 0.9, shake: 1, flash: true, hand: true, glow: true, toon: true, fxAuto: true, heroView: "fps", mouseSens: 1 };
+export const DEFAULTS: Settings = { volume: 0.8, music: 0.5, sfx: 0.9, shake: 1, flash: true, hand: true, glow: true, toon: true, fxAuto: true, heroView: "fps", mouseSens: 1, heroTrail: true };
 const KEY = "cdd-settings";
 
 function load(): Settings {
