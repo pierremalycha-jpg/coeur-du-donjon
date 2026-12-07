@@ -278,10 +278,11 @@ export class FpsView {
           else tex = floors[((tx * 7 + ty * 13) & 0x7fffffff) % floors.length];
           // bord d'un gouffre : liseré clair sur la dernière bande de sol
           if (this.hasChasm) {
-            const ex = fx - tx, ey = fy - ty, E = 0.09;
+            // le liseré s'élargit avec la distance : on lit le bord du gouffre de loin (vision du 07/12)
+            const ex = fx - tx, ey = fy - ty, E = Math.min(0.3, 0.09 + rowDist * 0.03);
             if ((ex < E && tx > 0 && tiles[ty * gw + tx - 1] === CHASM) || (ex > 1 - E && tx < gw - 1 && tiles[ty * gw + tx + 1] === CHASM)
               || (ey < E && ty > 0 && tiles[(ty - 1) * gw + tx] === CHASM) || (ey > 1 - E && ty < gh - 1 && tiles[(ty + 1) * gw + tx] === CHASM)) {
-              buf[o] = mix(this.rim, shade(rowDist, tx, ty), fog); continue;
+              buf[o] = mix(this.rim, Math.max(0.5, shade(rowDist, tx, ty)), fog); continue;
             }
           }
         }

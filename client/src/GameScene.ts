@@ -6,7 +6,7 @@ import { RARITY_COLORS, RARITY_CSS, SLOT_NAMES, decodeGear, type GearSlot } from
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import {
-  ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
+  ARENA, ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
   holyRadius, meleeReach, novaRadius, whirlRadius, SPELLS, spawnMinDistNow, FLAMES, type MonsterKind, type SpellKind, type TrapKind,
   ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, isBiome, type Biome, type TomeKind,
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
@@ -492,6 +492,16 @@ export class GameScene extends Phaser.Scene {
         : { targets: gl, alpha: { from: l.alpha * 0.6, to: l.alpha }, duration: 1300 + Math.random() * 1400, yoyo: true, repeat: -1, ease: "Sine.easeInOut", delay: Math.random() * 1500 });
       this.torchGlows.push(gl);
     }
+    // Braseros des arènes à levier (vision du 07/12) : l'arène est éclairée, on en voit le fond en arrivant par le goulet
+    s.features?.forEach((f: any) => {
+      if (f.kind !== "lever") return;
+      for (const [ox, oy] of ARENA.pillars) {
+        const x = f.x + ox * TILE * 0.75, y = f.y + oy * TILE * 0.75;
+        const gl = this.add.image(x, y, "glow_w").setDepth(1).setBlendMode(Phaser.BlendModes.ADD).setTint(0xffa040).setScale(2.6).setAlpha(0.6);
+        this.tweens.add({ targets: gl, alpha: { from: 0.4, to: 0.6 }, scale: { from: 2.4, to: 2.8 }, duration: 160 + Math.random() * 160, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+        this.torchGlows.push(gl);
+      }
+    });
     // eau et lave : reflets animés tuile par tuile, halo au-dessus de la lave
     this.terrainN = makeTerrainTextures(this, this.biome);
     for (const t of decor.terrain) {

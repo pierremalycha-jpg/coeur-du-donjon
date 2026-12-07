@@ -4,6 +4,9 @@
 // ─────────────────────────────────────────────────────────────
 import { type Gear, type AffixKind, AFFIXES, rollGear, rollRarity, DROP_WEIGHTS, encodeGear, decodeGear, affixOf, slotIndex, gearName, AFFIX_CAP } from "../../../shared/loot";
 import { Room, type Client } from "colyseus";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Feature, GameState, Heart, Monster, Pickup, Player, Projectile, Prop, Trap, Zone } from "./schema";
 import {
   ARROW, CLASSES, GAME, HERO, HERO_PROJ, ITEMS, MAP_H, MAP_W, MONSTERS, MST, PATCH_RATE_MS, SERVER_TICK_MS, SKILLS, TILE, TRAPS, TST,
@@ -60,6 +63,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   grid: Grid | null = null;
   dungeon: Dungeon | null = null;
+  journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0 };   // journal de partie (vision : mesurer les 45 %)
   dmStreak = 0;            // victoires consécutives du Maître dans ce salon (handicap à partir de 2)
   lastLever: { x: number; y: number } | null = null;  // point de réapparition des héros (dernier levier actionné)
   gatesOpen = false;       // grilles de la chambre du cœur levées (tous les leviers actionnés)
@@ -367,6 +371,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.dmTalents.clear(); s.dmChoices.clear(); s.dmPicks = 0; s.possessed = false; s.possessId = "";
     s.dmKos = 0; s.dmRenown = 0;
     this.stats = newStats();
+    this.journal = { curve: [], levers: [], downs: [], sample: 0 };
     // Talents de départ du Maître (débloqués par sa renommée, choisis au salon)
     s.players.forEach((p) => {
       if (p.role !== "dm") return;
@@ -443,7 +448,28 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.clients.find((c) => c.sessionId === id)?.send("renown", { v: s.dmRenown, lvl: s.dmLevel, kos: s.dmKos, won: winner === "dm" });
     });
     this.broadcast("fx", { t: "end", w: winner });
-    this.broadcast("stats", this.endStats());
+    this.journal.curve.push(Math.max(0, Math.round((100 * s.heart.hp) / Math.max(1, s.heart.maxHp))));
+    const st = this.endStats();
+    this.broadcast("stats", st);
+    this.writeJournal(st);
+  }
+
+  /** Journal des vraies parties : une ligne JSON par partie (dossier CoeurDuDonjon de l'utilisateur, ou CDD_LOG). */
+  writeJournal(st: ReturnType<DungeonRoom["endStats"]>) {
+    if (process.env.CDD_TEST === "1" && !process.env.CDD_LOG) return;
+    try {
+      const file = process.env.CDD_LOG || path.join(os.homedir(), "CoeurDuDonjon", "parties.jsonl");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const s = this.state;
+      let bots = 0; s.players.forEach((p) => { if (p.bot) bots++; });
+      const line = {
+        date: new Date().toISOString(), minutes: Math.round(s.runTime / 60), biome: s.biome, heroes: st.heroes.length, bots,
+        winner: st.winner, why: st.why, time: st.time, heart: st.heart, curve: this.journal.curve, levers: this.journal.levers,
+        downs: this.journal.downs, dmLevel: s.dmLevel, lairs: this.stats.dm.lairs, streak: this.dmStreak,
+        heroLevels: st.heroes.map((h: any) => h.lvl), gear: [...s.players.values()].filter((p) => p.role === "hero").map((p) => [...p.gear].map((g) => decodeGear(g)?.r ?? -1)),
+      };
+      fs.appendFileSync(file, JSON.stringify(line) + "\n");
+    } catch { /* journal facultatif */ }
   }
 
   /** Fiche de statistiques de fin de partie, calculée pour tous (héros et Maître). */
@@ -467,7 +493,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     return {
       time: Math.round(this.elapsed), biome: s.biome, winner: s.winner, why: s.endWhy,
       heart: s.heart.maxHp ? Math.max(0, Math.round((100 * s.heart.hp) / s.heart.maxHp)) : 0,
-      levers, leversOf, heroes, dm,
+      levers, leversOf, heroes, dm, curve: this.journal.curve,
     };
   }
 
@@ -1287,6 +1313,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const panic = s.heart.hp < s.heart.maxHp * 0.5 ? GAME.panicRegen : 1;
         s.mana = Math.min(s.manaMax, s.mana + manaRegenAt(this.elapsed / s.runTime) * this.manaMult * panic * DM_T.regen(s.dmTalents) * dt);
         this.dmXp(DM_PROG.xpPassive * dt);
+        // courbe du cœur : un point toutes les 10 s (écran de fin et journal)
+        this.journal.sample -= dt;
+        if (this.journal.sample <= 0) { this.journal.sample = 10; this.journal.curve.push(Math.round((100 * s.heart.hp) / Math.max(1, s.heart.maxHp))); }
         this.pin.age += dt;
         if (s.possessed && !s.monsters.has(s.possessId)) this.release();
         this.updateHeroes(dt, true);
@@ -2089,7 +2118,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         s.mana = Math.min(s.manaMax, s.mana + v);
         this.dmXp(DM_PROG.xpKo);
         s.dmKos++;
-        heroStat(this.stats, id).downs++;
+        heroStat(this.stats, id).downs++; this.journal.downs.push(Math.round(this.elapsed));
         this.broadcast("fx", { t: "soul", x: p.x, y: p.y, v });
       }
     }
@@ -2472,6 +2501,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           s.features.forEach((o) => { if (o.kind === "lever") { total++; if (o.v >= 2) done++; } });
           this.broadcast("fx", { t: "lever", x: f.x, y: f.y, n: done, of: total });
           this.lastLever = { x: f.x, y: f.y };
+          this.journal.levers.push(Math.round(this.elapsed));
           // Reconstruction : le Maître touche de quoi riposter
           s.mana = Math.min(s.manaMax, s.mana + GAME.leverRefund * GAME.goldToMana);
           // Chaque levier est un palier : tous les héros choisissent une amélioration
