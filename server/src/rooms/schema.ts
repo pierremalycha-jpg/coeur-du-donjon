@@ -7,6 +7,7 @@ export const Player = schema({
   cls: t.string().default("warrior"),     // warrior | ranger | mage | priest
   color: t.uint8().default(0),
   connected: t.boolean().default(true),
+  hRank: t.uint8().default(0),            // rang de Renommée du héros (vision C11-B), annoncé au salon
   bot: t.boolean().default(false),        // héros-bot du mode solo (piloté par le serveur)
   // mouvement (doit correspondre à HeroMotion)
   x: t.number().default(0),
@@ -239,6 +240,7 @@ export const GameState = schema({
   rg: Reign,                               // siège, marées, sorts de doctrine (sous-état : GameState est limité à 64 champs)
   annexes: t.map(Annex),
   herses: t.map(Herse),
+  sluices: t.map(Herse),                   // écluses des Égouts (vision C13-C) : down = s d'inondation restantes
   features: t.map(Feature),
   zones: t.map(Zone),
   players: t.map(Player),

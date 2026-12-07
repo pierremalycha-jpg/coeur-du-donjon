@@ -10,6 +10,7 @@ import {
   BIOMES, BIOME_IDS, MIMIC, isBiome, type Biome, INVASION, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   DURATIONS, DEFAULT_MINUTES, isDuration, invasionCd,
   CHAMP, CHAMP_INFO, champMax, type ChampKind,
+  HERO_RENOWN, heroRankOf, heroRenownFor, legendaryCount, TRIAL, SHAPE,
   ANNEX, ANNEX_IDS, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, TIDE, NEMESIS, type DoctrineKind, type SiegeKind,
 } from "../../shared/constants";
 /** Ce qu'apporte chaque rang de repaires (bannière du Maître). */
@@ -25,7 +26,7 @@ import { Hand, type HandPose } from "./hand";
 import { startMenuFx } from "./menufx";
 import { closeAll, initNav, openOverlay, overlayOpen } from "./nav";
 import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Settings } from "./settings";
-import { addRenown, profile, toggleStart } from "./profile";
+import { addRenown, profile, toggleStart, heroProfile, addHeroRenown } from "./profile";
 import { renderEndStats, type EndStats } from "./endstats";
 import { loadFonts } from "./fonts";
 import { boot, goToHost, inviteLink, onHosting, parseInvite, renderInvite, setToast } from "./frontend";
@@ -241,7 +242,16 @@ function onJoined(r: Room<any, any>) {
     lastRenown = { before, ...m };
     renderRenown();
   });
-  r.onMessage("stats", (m: EndStats) => { lastStats = m; renderBoard(); });
+  r.onMessage("stats", (m: EndStats) => {
+    lastStats = m; renderBoard();
+    // Renommée du héros : gardée dans ce navigateur, de partie en partie
+    const mine = m.heroes.find((h) => h.id === r.sessionId);
+    if (mine && !mine.bot) {
+      const before = heroProfile.xp, won = m.winner === "heroes", v = heroRenownFor(mine, won);
+      addHeroRenown(v, won);
+      renderHeroRenown(before, v, mine, won);
+    }
+  });
   sendProfile(r);
   // Coupure réseau : le SDK se reconnecte tout seul (le serveur garde la place 20 s).
   // On ne rejoue pas une rafale de vieux déplacements à la reconnexion.
@@ -273,6 +283,25 @@ let profileSentAt = 0;
 function sendProfile(r: Room<any, any> | null = room) {
   profileSentAt = performance.now();
   r?.send("dmprofile", { xp: profile.xp, start: profile.start });
+  r?.send("hprofile", { rank: heroRankOf(heroProfile.xp) });
+}
+/** Écran de fin, côté héros : Renommée gagnée, titre, légendaires débloqués. */
+function renderHeroRenown(before: number, v: number, h: { levers: number; kills: number; heart: number }, won: boolean) {
+  const box = $("end-renown");
+  const H = HERO_RENOWN, r0 = heroRankOf(before), r1 = heroRankOf(heroProfile.xp), next = H.ranks[r1 + 1];
+  const parts = [`partie +${H.base}`];
+  if (h.levers) parts.push(`${h.levers} levier${h.levers > 1 ? "s" : ""} +${H.perLever * h.levers}`);
+  if (h.kills) parts.push(`${h.kills} monstres +${Math.round(H.perKill * Math.min(h.kills, H.maxKills))}`);
+  if (h.heart) parts.push(`cœur +${Math.round(H.perHeart * h.heart)}`);
+  if (won) parts.push(`victoire +${H.win}`);
+  const pct = (xp: number) => next ? Math.max(0, (100 * (xp - H.ranks[r1])) / (next - H.ranks[r1])) : 100;
+  box.innerHTML = `<b>Renommée +${v}</b><small>${parts.join(" · ")}</small>`
+    + `<div class="bar xp"><div style="width:${r1 > r0 ? 0 : pct(before)}%"></div></div>`
+    + `<span style="color:${H.colors[r1]}">${H.titles[r1]} — ${heroProfile.xp}${next ? ` / ${next}` : ""}</span>`
+    + (r1 > r0 ? `<span class="rankup">Nouveau titre : ${H.titles[r1]} !${legendaryCount(r1) > legendaryCount(r0) ? " Un nouveau légendaire de chaque sorte rejoint la réserve." : ""}</span>` : "");
+  const fill = box.querySelector<HTMLElement>(".bar > div")!;
+  requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = `${pct(heroProfile.xp)}%`; }));
+  if (r1 > r0) window.setTimeout(() => play("lvl"), 1400);
 }
 const talIcon = (id: string, cls = "") => `<img class="${cls}" src="/ui/talents/${id}.png" alt="" title="${TALENTS[id]?.name} — ${TALENTS[id]?.desc}">`;
 let metaKey = "";
@@ -378,7 +407,7 @@ function renderLobby(s: any) {
   const heroes = $("list-heroes"), dm = $("list-dm"), none = $("list-none");
   let nh = 0, nd = 0, key = "";
   s.players.forEach((p: any, id: string) => {
-    key += `${id}:${p.role}:${p.cls}:${p.color}:${p.name}:${p.dmRank}:${[...p.dmStart].join()}|`;
+    key += `${id}:${p.role}:${p.cls}:${p.color}:${p.name}:${p.dmRank}:${p.hRank}:${[...p.dmStart].join()}|`;
     if (p.role === "hero") nh++; else if (p.role === "dm") nd++;
   });
   if (key !== lobbyKey) {
@@ -386,7 +415,13 @@ function renderLobby(s: any) {
     heroes.replaceChildren(); dm.replaceChildren(); none.replaceChildren();
     s.players.forEach((p: any, id: string) => {
       const li = playerLi(p, id);
-      if (p.role === "hero") { li.append(` — ${classOf(p.cls).name}`); heroes.append(li); }
+      if (p.role === "hero") {
+        li.append(` — ${classOf(p.cls).name}`);
+        // titre de Renommée (vision C11-B)
+        const tt = document.createElement("small"); tt.textContent = ` · ${HERO_RENOWN.titles[p.hRank] ?? HERO_RENOWN.titles[0]}`;
+        tt.style.color = HERO_RENOWN.colors[p.hRank] ?? HERO_RENOWN.colors[0];
+        li.append(tt); heroes.append(li);
+      }
       else if (p.role === "dm") {
         const t = document.createElement("span");
         t.className = "ltitle";
@@ -610,7 +645,14 @@ function onFx(m: any) {
     ? `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"}…<small>Le cœur est à nouveau vulnérable</small>`
     : `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"} !<small>Le cœur est vulnérable — achevez-le !</small>`, 2800, "ic-boss");
   if (m.t === "pact" && m.id === room?.sessionId) banner(`Pacte scellé !<small>+${Math.round((ROOMS.altar.dmgMult - 1) * 100)} % de dégâts pour la partie… mais tu es maudit ${ROOMS.altar.curse} s</small>`, 2600, "ic-curse");
-  if (m.t === "pact" && meRole === "dm") toast("Un héros a passé un pacte à l'autel maudit.");
+  // ── Étape 3 de la vision : raccourcis, niches secrètes, écluses, Épreuve ──
+  if (m.t === "shortcut") banner(meRole === "dm" ? "Un raccourci s'ouvre…<small>Le levier a fait tomber un mur : les héros reviennent plus vite</small>" : "Un raccourci s'ouvre !<small>Le levier a fait tomber un mur : la route est plus courte</small>", 2400);
+  if (m.t === "hollow" && m.id === room?.sessionId) toast("Ce mur sonne creux… reste collé contre lui.");
+  if (m.t === "secret") toast(meRole === "dm" ? "Les héros ont trouvé une niche secrète." : "Niche secrète ! Un coffre doré vous attend.");
+  if (m.t === "sluice" && meRole === "hero") toast("Les écluses s'ouvrent : le couloir est inondé, on y avance lentement.");
+  if (m.t === "trial") banner(meRole === "dm" ? "L'Épreuve est éveillée<small>Ta meute d'élite défend l'autel</small>" : `L'Épreuve commence !<small>Abattez les ${m.n} monstres d'élite en ${TRIAL.time} s : deux objets rares, un seul à garder</small>`, 2600);
+  if (m.t === "trialwin") banner(meRole === "dm" ? "L'Épreuve est remportée…" : "Épreuve remportée !<small>Deux objets rares : prenez-en un, l'autre disparaît</small>", 2400);
+  if (m.t === "trialfail" && meRole === "hero") banner("Épreuve manquée<small>Le temps est écoulé</small>", 2000);
   // ── Étape 2 de la vision : siège, marées, territoire, herses, Némésis ──
   if (m.t === "siege") {
     if (meRole === "dm") banner(`Siège du cœur, palier ${m.n} !<small>Choisis ta défense en haut de l'écran</small>`, 2200, "ic-heart");

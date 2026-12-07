@@ -113,6 +113,22 @@ export const FALL = { minKnock: 300, dmg: 0.3, stun: 1.5 };
  * margin = dégagement minimal entre une arène et les autres salles,
  * pillars = piliers autour du levier (décalage depuis le centre, en tuiles).
  */
+/**
+ * Vision C12 : forme du donjon. Taille selon le nombre de héros (1, 2, 3-4), anneaux d'après la marche depuis l'entrée,
+ * boucles calculées, raccourcis ouverts par les leviers, niches secrètes, écluses des Égouts.
+ */
+export const SHAPE = {
+  size: [[80, 60], [104, 78], [128, 96]] as [number, number][],
+  rings: [0.33, 0.66] as [number, number],   // vestibule | carrefours et leviers | abords du cœur
+  ringLairTier: 0,        // anneau du vestibule : repaires au rang I, quel que soit le niveau du Maître
+  ringNearProd: 1.25,     // anneau des abords : +25 % de production
+  loops: 6, loopReach: 34, // boucles : 6 au plus, entre salles à moins de 34 tuiles l'une de l'autre
+  antechamber: 0.85,      // fontaine dans une salle proche du cœur (rang dans les salles triées par distance)
+  shortcutWall: 7, shortcutGain: 14,   // raccourci : un tunnel de 7 tuiles au plus, qui fait gagner 14 tuiles de marche (vers l'entrée ou le cœur)
+  secrets: 2, secretOpen: 1.0,   // s collé au mur pour l'ouvrir
+  sluices: 3, sluiceR: 4, sluiceOn: 12, sluiceCd: 35,
+};
+
 export const ARENA = {
   w: [15, 17] as [number, number],
   h: [11, 13] as [number, number],
@@ -705,6 +721,25 @@ export function dmStartValid(xp: number, start: unknown): string[] {
   return out;
 }
 export const RENOWN = { base: 20, perLevel: 12, perKo: 6, win: 40 };
+/**
+ * Vision C11-B : Renommée des héros, de partie en partie. Elle ne donne aucune puissance brute :
+ * des titres, et de nouveaux légendaires dans la réserve (2 de chaque au départ, tous au rang 2).
+ */
+export const HERO_RENOWN = {
+  ranks: [0, 80, 220, 450, 800],
+  titles: ["Vagabond", "Aventurier", "Pilleur de tombes", "Briseur de cœurs", "Légende du donjon"],
+  colors: ["#c8c0b0", "#8fd0ff", "#ffd84a", "#ff8a2a", "#ff5a8a"],
+  base: 15, perLever: 10, perKill: 0.25, perHeart: 1 / 150, win: 35, maxKills: 120,
+  legBase: 2,
+};
+export const heroRankOf = (xp: number) => { let r = 0; HERO_RENOWN.ranks.forEach((v, i) => { if (xp >= v) r = i; }); return r; };
+export const heroRenownFor = (h: { levers: number; kills: number; heart: number }, won: boolean) =>
+  Math.round(HERO_RENOWN.base + HERO_RENOWN.perLever * h.levers + HERO_RENOWN.perKill * Math.min(h.kills, HERO_RENOWN.maxKills) + HERO_RENOWN.perHeart * h.heart + (won ? HERO_RENOWN.win : 0));
+/** Légendaires disponibles dans la réserve selon le meilleur rang des héros présents. */
+export const legendaryCount = (bestRank: number) => Math.min(4, HERO_RENOWN.legBase + bestRank);
+
+/** Vision I9 : Épreuve (remplace l'autel du pacte) : un héros l'éveille, une meute d'élite surgit ; vaincue à temps, 2 objets rares, on en garde un. */
+export const TRIAL = { activate: 1.0, time: 45, pack: 3, perHero: 1, ring: 3.5 * TILE, rarity: 2 };
 /** Renommée gagnée par le Maître à la fin d'une partie. */
 export const renownFor = (level: number, kos: number, won: boolean) =>
   RENOWN.base + RENOWN.perLevel * (level - 1) + RENOWN.perKo * Math.min(kos, 20) + (won ? RENOWN.win : 0);

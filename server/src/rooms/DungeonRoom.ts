@@ -2,6 +2,7 @@
 //  DungeonRoom — une partie : salon → préparation → run → fin.
 //  Le serveur fait autorité sur toute la simulation.
 // ─────────────────────────────────────────────────────────────
+import { SHAPE, TRIAL, legendaryCount } from "../../../shared/constants";
 import { SIEGE, SIEGE_IDS, type SiegeKind, TIDE, ANNEX, type AnnexKind, isAnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, NECRO_RISE, WARCRY, NEMESIS, nemesisName } from "../../../shared/constants";
 import { type Gear, type AffixKind, AFFIXES, rollGear, rollRarity, DROP_WEIGHTS, encodeGear, decodeGear, affixOf, slotIndex, gearName, AFFIX_CAP } from "../../../shared/loot";
 import { Room, type Client } from "colyseus";
@@ -19,6 +20,7 @@ import {
   CHAMP, CHAMP_INFO, CRATE, FALL, champMax, isChamp,
   type ItemKind, type MonsterKind, type Role, type TomeKind,
 } from "../../../shared/constants";
+import { ringField, WATER } from "../../../shared/dungeon";
 import { CHASM, FLOOR, GATE, WALL, Grid, LAVA, bfs, nearChasm, biomeOfSeed, flameDir, generateDungeon, lineOfSight, lineOfWalk, moveCircle, roomCenter, tileInRect, type Dungeon } from "../../../shared/dungeon";
 import { stepHero, type HeroInput } from "../../../shared/movement";
 import { HeroBots, botClasses, botName } from "./herobots";
@@ -89,7 +91,15 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   flights = new Map<string, { sx: number; sy: number; t: number; dur: number }>();   // caisses en vol
   corpses: { x: number; y: number; t: number }[] = []; // squelettes tombés (le nécromancien les relève)
   bossId = "";              // boss du Maître (vide tant qu'il dort)
-  altarT = new Map<string, number>();   // temps passé par chaque héros sur l'autel
+  altarT = new Map<string, number>();
+  // vision, étape 3 : anneaux, raccourcis, niches secrètes, Épreuve, paires d'objets, légendaires débloqués
+  rings = new Int8Array(0);
+  shortcuts: { room: number; tiles: number[] }[] = [];
+  secrets: { door: number[]; tx: number; ty: number; t: number; open: boolean; hinted: Set<string> }[] = [];
+  pairs = new Map<string, string>();
+  trial: { fid: string; mids: Set<string>; t: number } | null = null;
+  legN = 4;
+  testSeed: number | undefined;   // temps passé par chaque héros sur l'autel
   healAcc = new Map<string, number>();  // soins de fontaine pas encore affichés
   bossWoken = false;
   shieldFx = 0;
@@ -142,6 +152,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (p?.role === "dm" && this.state.phase === "lobby" && isDoctrine(m?.k)) this.state.doctrine = m.k;
     });
     this.onMessage("dm", (c, m: any) => this.onDmAction(c, m));
+    // Renommée du héros (vision C11-B) : annoncée au salon ; elle ne donne que des titres et des légendaires de plus
+    this.onMessage("hprofile", (c, m: any) => {
+      const p = this.state.players.get(c.sessionId);
+      if (p && this.state.phase === "lobby") p.hRank = Math.max(0, Math.min(4, Math.floor(Number(m?.rank) || 0)));
+    });
     this.onMessage("ready", (c) => {
       const p = this.state.players.get(c.sessionId);
       if (p?.role === "dm" && this.state.phase === "prep") this.startRun();
@@ -189,8 +204,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.heroHp === "number") this.state.players.forEach((p) => { if (p.role === "hero" && p.alive) p.hp = Math.min(p.maxHp, m.heroHp); });
       if (m?.kill) this.state.players.forEach((p, id) => { if (p.role === "hero" && p.alive) { p.invuln = 0; p.dashT = 0; this.damageHero(id, p, 99999, 0, 0, 0); } });
       if (m?.orb && isNum(m.orb.x) && isNum(m.orb.y)) { const pk = new Pickup(); pk.kind = "orb"; pk.x = m.orb.x; pk.y = m.orb.y; this.state.pickups.set(this.newId("p"), pk); }
-      if (typeof m?.drop === "number" && isNum(m.x) && isNum(m.y)) this.dropGear(m.x, m.y, rollGear(Math.max(0, Math.min(3, m.drop)), 5, m.slot ?? "weapon"));
-      if (typeof m?.gear === "number") this.state.players.forEach((p, id) => { if (p.role === "hero") this.equipGear(id, p, rollGear(Math.max(0, Math.min(3, m.gear)), 3, "weapon"), p.x, p.y); });
+      if (typeof m?.drop === "number" && isNum(m.x) && isNum(m.y)) this.dropGear(m.x, m.y, this.gear(Math.max(0, Math.min(3, m.drop)), 5, m.slot ?? "weapon"));
+      if (typeof m?.gear === "number") this.state.players.forEach((p, id) => { if (p.role === "hero") this.equipGear(id, p, this.gear(Math.max(0, Math.min(3, m.gear)), 3, "weapon"), p.x, p.y); });
       if (typeof m?.give === "string" && m.give in ITEMS) this.state.players.forEach((p) => { if (p.role === "hero") this.applyItem(p, m.give); });
       if (typeof m?.tome === "string" && (TOME_IDS as string[]).includes(m.tome)) this.state.players.forEach((p) => { if (p.role === "hero") { p.tome = m.tome; p.tomeN = 3; } });
       if (typeof m?.mana === "number") this.state.mana = m.mana;
@@ -213,6 +228,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.cdChamp === "number") this.state.cdChamp = m.cdChamp;
       if (typeof m?.tideT === "number") this.state.rg.tideT = m.tideT;
       if (isDoctrine(m?.doctrine)) this.state.doctrine = m.doctrine;
+      if (typeof m?.seed === "number") this.testSeed = m.seed >>> 0;
       if (m?.spawn && m.spawn.k in MONSTERS && isNum(m.spawn.x) && isNum(m.spawn.y)) this.spawnMonster(m.spawn.k, m.spawn.x, m.spawn.y, false);
     });
   }
@@ -319,15 +335,32 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     });
     if (this.countRole("hero") === 0) return;
 
-    const seed = (Math.random() * 0xffffffff) >>> 0;
+    const seed = this.testSeed ?? (Math.random() * 0xffffffff) >>> 0;
     this.bots.reset();
     const s0 = this.state;
-    const d = generateDungeon(seed, isBiome(s0.biomePick) ? s0.biomePick : biomeOfSeed(seed));
+    // vision C12 : la carte grandit avec le nombre de héros (environ 100 s de marche par tournée)
+    const d = generateDungeon(seed, isBiome(s0.biomePick) ? s0.biomePick : biomeOfSeed(seed), this.countRole("hero"));
     s0.biome = d.biome;
     this.dungeon = d;
     this.gatesOpen = d.gates.length === 0;
     this.lastLever = null;
     this.grid = new Grid(d.w, d.h, d.tiles);
+    {
+      const ec = roomCenter(d.rooms[d.entrance]), hc = roomCenter(d.rooms[d.heartRoom]);
+      this.rings = ringField(this.grid, ec, hc);
+      this.shortcuts = d.shortcuts.map((x) => ({ ...x }));
+      this.secrets = d.secrets.map((x) => ({ ...x, t: 0, open: false, hinted: new Set<string>() }));
+      let best = 0;
+      s0.players.forEach((p) => { if (p.role === "hero") best = Math.max(best, p.hRank); });
+      this.legN = legendaryCount(best);
+      this.pairs.clear(); this.trial = null;
+      s0.sluices.clear();
+      for (const sl of d.sluices) {
+        const z = new Herse();
+        z.x = (sl.tx + 0.5) * TILE; z.y = (sl.ty + 0.5) * TILE; z.tiles = sl.tiles.join(",");
+        s0.sluices.set(this.newId("e"), z);
+      }
+    }
     const s = this.state;
     s.seed = seed;
     s.mapW = d.w; s.mapH = d.h;
@@ -562,6 +595,18 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   }
 
   /** Lâche un objet au sol : les héros voient sa carte flottante et l'équipent en maintenant F. */
+  /** Tirage d'un objet, avec les légendaires débloqués par la Renommée des héros présents. */
+  gear(r: number, il: number, slot?: Gear["s"]) { return rollGear(r, il, slot, this.legN); }
+
+  /** Un objet d'une paire (Épreuve) est pris : l'autre disparaît. */
+  unpair(pid: string) {
+    const o = this.pairs.get(pid);
+    if (!o) return;
+    this.pairs.delete(pid); this.pairs.delete(o);
+    const pk = this.state.pickups.get(o);
+    if (pk) { this.state.pickups.delete(o); this.broadcast("fx", { t: "vanish", x: pk.x, y: pk.y }); }
+  }
+
   dropGear(x: number, y: number, g: Gear) {
     const pk = new Pickup();
     pk.kind = "item"; pk.x = x; pk.y = y; pk.data = encodeGear(g);
@@ -609,6 +654,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (Math.hypot(h.x - pk.x, h.y - pk.y) > 40) return;
     const g = decodeGear(pk.data);
     this.state.pickups.delete(pid);
+    this.unpair(pid);
     if (g) this.equipGear(c.sessionId, h, g, pk.x, pk.y);
   }
 
@@ -637,6 +683,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (m.a === "order") return this.bossOrder(m.k, m.x, m.y, err);
     if (m.a === "slap") return this.slap(m.id, err);
     if (m.a === "hlower") return this.lowerHerse(m.id, err);
+    if (m.a === "sluice") return this.openSluice(m.id, err);
     if (m.a === "lift" || m.a === "drop" || m.a === "throw") return this.handProp(m.a, m.id, m.x, m.y, err);
     if (m.a === "wave" && s.phase !== "run") return err("Les pillards attendent l'ouverture des portes.");
     const assault = this.gatesOpen && s.phase === "run";
@@ -1371,6 +1418,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.updateTides(dt);
         this.updateAnnexes(dt);
         this.updateHerses(dt);
+        this.updateSecrets(dt);
+        this.updateSluices(dt);
+        this.updateTrial(dt);
         if (s.phase === "run" && s.timer <= 0) { s.timer = 0; this.endGame("dm"); }
         break;
       }
@@ -1980,7 +2030,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // Némésis vaincue : le héros récupère son dû
     if (m.nem) {
       const victim = this.state.players.get(m.nem);
-      this.dropGear(m.x, m.y, rollGear(rollRarity(DROP_WEIGHTS.nemesis), this.itemLevel()));
+      this.dropGear(m.x, m.y, this.gear(rollRarity(DROP_WEIGHTS.nemesis), this.itemLevel()));
       this.broadcast("fx", { t: "nemdown", x: m.x, y: m.y, n: m.nemName, id: m.nem, by: killer });
       const kn = this.state.players.get(killer)?.name;
       this.tell(`${m.nemName} tombe${kn ? ` sous les coups de ${kn}` : ""}${victim && kn !== victim.name ? `, qui venge ${victim.name}` : " : vengeance"} !`, "nemdown");
@@ -2009,13 +2059,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
     // Un champion vaincu garde toujours un coffre
     if (sc.champ) {
-      this.dropGear(m.x, m.y, rollGear(rollRarity(DROP_WEIGHTS.gold), this.itemLevel()));
-      for (let i = 0; i < 3; i++) this.dropGear(m.x + Math.cos(i * 2.1) * 22, m.y + Math.sin(i * 2.1) * 22, rollGear(rollRarity(DROP_WEIGHTS.chest), this.itemLevel()));
+      this.dropGear(m.x, m.y, this.gear(rollRarity(DROP_WEIGHTS.gold), this.itemLevel()));
+      for (let i = 0; i < 3; i++) this.dropGear(m.x + Math.cos(i * 2.1) * 22, m.y + Math.sin(i * 2.1) * 22, this.gear(rollRarity(DROP_WEIGHTS.chest), this.itemLevel()));
       return;
     }
     // Les ogres gardent parfois un coffre (le Maître arme aussi les héros en les posant…)
     if (m.kind === "brute" && !sc.lair && Math.random() < LOOT.bruteChest) {
-      this.dropGear(m.x, m.y, rollGear(rollRarity(DROP_WEIGHTS.brute), this.itemLevel()));
+      this.dropGear(m.x, m.y, this.gear(rollRarity(DROP_WEIGHTS.brute), this.itemLevel()));
       return;
     }
     // Orbe de vie : petite récompense immédiate du combat (pas sur les rejetons : la marée en sèmerait partout)
@@ -2245,7 +2295,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       sc.atkCd -= dt;
       if (m.frozen > 0) m.frozen = Math.max(0, m.frozen - dt);
       if (m.haste > 0) m.haste = Math.max(0, m.haste - dt);
-      const speed = def.speed * (m.frozen > 0 ? SKILLS.slowFactor : 1) * (m.haste > 0 ? HAND.slapSpeed : 1) * (m.cry > 0 ? WARCRY.speed : 1);
+      const speed = def.speed * (m.frozen > 0 ? SKILLS.slowFactor : 1) * (m.haste > 0 ? HAND.slapSpeed : 1) * (m.cry > 0 ? WARCRY.speed : 1)
+        * (!isBoss(m.kind) && g.terrainAt(m.x, m.y) === WATER ? TERRAIN.waterSlow : 1);   // vision C13 : l'eau ralentit aussi les monstres
 
       if (m.kind === "lair") { sc.kbx = sc.kby = 0; continue; }   // immobile : ni IA ni recul
       let target: Player | null = null, td = Infinity;
@@ -2567,6 +2618,15 @@ export class DungeonRoom extends Room<{ state: GameState }> {
             p.picks += HERO.leverPerk;
             if (p.choices.length === 0) this.rollChoices(p);
           });
+          // vision C3-B : le levier ouvre son raccourci (un mur qui s'effondre vers l'entrée ou le cœur)
+          const sc = this.shortcuts.find((x) => this.dungeon!.rooms[x.room].x === f.rx && this.dungeon!.rooms[x.room].y === f.ry);
+          if (sc) {
+            for (const i of sc.tiles) this.grid!.tiles[i] = FLOOR;
+            s.tiles = this.grid!.toString(); this.flowTimer = 0;
+            const mid = sc.tiles[sc.tiles.length >> 1], gw = this.grid!.w;
+            this.broadcast("fx", { t: "shortcut", x: (mid % gw + 0.5) * TILE, y: (Math.floor(mid / gw) + 0.5) * TILE, n: sc.tiles.length });
+            this.shortcuts = this.shortcuts.filter((x) => x !== sc);
+          }
           if (done === total) this.openGates();
         }
       } else if (f.kind === "prison" && f.v < 2) {
@@ -2589,18 +2649,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           else this.healAcc.set(id, acc);
         });
       } else if (f.kind === "altar" && f.v === 0) {
-        const A = ROOMS.altar;
+        // Épreuve (vision I9) : un héros reste 1 s sur l'autel, une meute d'élite surgit autour
         s.players.forEach((p, id) => {
           if (f.v !== 0) return;
-          const on = p.role === "hero" && p.alive && Math.hypot(p.x - f.x, p.y - f.y) < A.radius;
+          const on = p.role === "hero" && p.alive && Math.hypot(p.x - f.x, p.y - f.y) < ROOMS.altar.radius;
           const t = on ? (this.altarT.get(id) ?? 0) + dt : 0;
           this.altarT.set(id, t);
-          if (t >= A.activate) {
-            f.v = 1;
-            p.dmgMult *= A.dmgMult;
-            p.cursed = A.curse;
-            this.broadcast("fx", { t: "pact", id, x: f.x, y: f.y });
-          }
+          if (t >= TRIAL.activate) this.startTrial(fid, f, p.name);
         });
       }
     });
@@ -2740,11 +2795,12 @@ export class DungeonRoom extends Room<{ state: GameState }> {
             const g = decodeGear(pk.data);
             if (!g || decodeGear(h.gear[slotIndex(g.s)])) continue;
             s.pickups.delete(pid);
+            this.unpair(pid);
             this.equipGear(hid, h, g, pk.x, pk.y);
             continue;
           }
           // coffre : il s'ouvre et lâche son objet (tiré maintenant, à la mesure de l'avancée de la partie)
-          const item = this.chestItems.get(pid) ?? rollGear(rollRarity(pk.kind === "chest_gold" ? DROP_WEIGHTS.gold : DROP_WEIGHTS.chest), this.itemLevel());
+          const item = this.chestItems.get(pid) ?? this.gear(rollRarity(pk.kind === "chest_gold" ? DROP_WEIGHTS.gold : DROP_WEIGHTS.chest), this.itemLevel());
           heroStat(this.stats, hid).chests++;
           this.chestItems.delete(pid);
           s.pickups.delete(pid);
@@ -3116,9 +3172,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.monsters.forEach((m, id) => {
       if (m.kind !== "lair" || !isLairKind(m.sub)) return;
       const def = LAIR_KINDS[m.sub];
-      const nest = this.annexAt(m.x, m.y)?.kind === "nest" ? ANNEX.nest : 1;
-      const per = Math.max(1, Math.round((TIDE.every / (def.every * LAIR.every[tier])) * LAIR.burst[tier] / 2 * nest)) * mult;
-      const cap = Math.round(lairCap(m.sub, tier) * (1 + TIDE.heldCap * (mult - 1)) * nest);
+      // vision C12 : au vestibule, un repaire reste au rang I ; aux abords du cœur, il produit 25 % de plus
+      const ring = this.ringAt(m.x, m.y), lt = ring === 0 ? Math.min(tier, SHAPE.ringLairTier) : tier;
+      const nest = (this.annexAt(m.x, m.y)?.kind === "nest" ? ANNEX.nest : 1) * (ring === 2 ? SHAPE.ringNearProd : 1);
+      const per = Math.max(1, Math.round((TIDE.every / (def.every * LAIR.every[lt])) * LAIR.burst[lt] / 2 * nest)) * mult;
+      const cap = Math.round(lairCap(m.sub, lt) * (1 + TIDE.heldCap * (mult - 1)) * nest);
       let alive = kids.get(id) ?? 0, made = 0;
       for (let i = 0; i < per && alive < cap && s.monsters.size < GAME.maxMonsters; i++) {
         this.spawnKid(m, id, tier);
@@ -3146,6 +3204,118 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const mo = s.monsters.get(mid)!;
     if (Math.random() < DM_T.elite(s.dmTalents) + LAIR.elite[tier]) { mo.elite = true; mo.hp = mo.maxHp = Math.round(mo.maxHp * ELITE.hp); }
     return mid;
+  }
+
+  // ═══════════════════ Vision, étape 3 : « le donjon a une forme » ═══════════════════
+
+  /** Anneau d'une position : 0 vestibule, 1 carrefours, 2 abords du cœur. */
+  ringAt(x: number, y: number) {
+    const g = this.grid;
+    if (!g || !this.rings.length) return 1;
+    return Math.max(0, this.rings[Math.floor(y / TILE) * g.w + Math.floor(x / TILE)] ?? 1);
+  }
+
+  /** Niches secrètes : un héros collé au mur qui sonne creux l'ouvre ; on l'entend d'un peu plus loin. */
+  updateSecrets(dt: number) {
+    const s = this.state, g = this.grid!;
+    for (const sc of this.secrets) {
+      if (sc.open) continue;
+      const di = sc.door[0], dx = ((di % g.w) + 0.5) * TILE, dy = (Math.floor(di / g.w) + 0.5) * TILE;
+      let near = false;
+      s.players.forEach((p, id) => {
+        if (p.role !== "hero" || !p.alive) return;
+        const d = Math.hypot(p.x - dx, p.y - dy);
+        if (d < 3 * TILE && !sc.hinted.has(id)) { sc.hinted.add(id); this.broadcast("fx", { t: "hollow", id, x: dx, y: dy }); }
+        if (d < TILE * 0.5 + HERO.radius + 6) near = true;
+      });
+      sc.t = near ? sc.t + dt : Math.max(0, sc.t - dt);
+      if (sc.t < SHAPE.secretOpen) continue;
+      sc.open = true;
+      for (const i of sc.door) g.tiles[i] = FLOOR;
+      s.tiles = g.toString(); this.flowTimer = 0;
+      this.addChest((sc.tx + 0.5) * TILE, (sc.ty + 0.5) * TILE, this.gear(rollRarity(DROP_WEIGHTS.gold), this.itemLevel()), true);
+      this.broadcast("fx", { t: "secret", x: dx, y: dy });
+      this.tell("Un mur s'effondre : une niche secrète !", "secret");
+    }
+  }
+
+  /** Écluses (Égouts) : un clic de la main du Maître inonde le tronçon de couloir quelques secondes. */
+  openSluice(id: unknown, err: (m: string) => void) {
+    const s = this.state;
+    const z = typeof id === "string" ? s.sluices.get(id) : undefined;
+    if (!z) return err("Vise une écluse.");
+    if (s.phase !== "run") return err("Les écluses s'ouvrent une fois les portes ouvertes.");
+    if (z.down > 0) return;
+    if (z.cd > 0) return err(`Écluse prête dans ${Math.ceil(z.cd)} s.`);
+    const g = this.grid!;
+    for (const i of z.tiles.split(",").map(Number)) if (g.tiles[i] === FLOOR) g.tiles[i] = WATER;
+    s.tiles = g.toString();
+    z.down = SHAPE.sluiceOn; z.cd = SHAPE.sluiceCd;
+    this.broadcast("fx", { t: "sluice", x: z.x, y: z.y });
+    this.handFx(z.x, z.y, "cast");
+  }
+
+  updateSluices(dt: number) {
+    const s = this.state, g = this.grid!, d = this.dungeon!;
+    s.sluices.forEach((z) => {
+      if (z.cd > 0) z.cd = Math.max(0, z.cd - dt);
+      if (z.down <= 0) return;
+      z.down -= dt;
+      if (z.down > 0) return;
+      z.down = 0;
+      // l'eau se retire : le sol d'origine revient (les canaux du lieu restent de l'eau)
+      const plan = d.tiles;
+      for (const i of z.tiles.split(",").map(Number)) if (g.tiles[i] === WATER && plan[i] === FLOOR) g.tiles[i] = FLOOR;
+      s.tiles = g.toString();
+      this.broadcast("fx", { t: "sluiceoff", x: z.x, y: z.y });
+    });
+  }
+
+  /** Épreuve : la meute d'élite surgit en cercle autour de l'autel. */
+  startTrial(fid: string, f: Feature, who: string) {
+    const s = this.state;
+    f.v = 1;
+    const n = TRIAL.pack + TRIAL.perHero * this.countRole("hero");
+    const kinds: MonsterKind[] = ["brute", "archer", "grunt", "grunt", "archer", "necro"];
+    const mids = new Set<string>();
+    for (let i = 0, tries = 0; i < n && tries < 80; tries++) {
+      const rr = TRIAL.ring * (tries < 20 ? 1 : tries < 50 ? 0.7 : 0.45);
+      const a = (i / n) * Math.PI * 2 + tries * 0.37, x = f.x + Math.cos(a) * rr, y = f.y + Math.sin(a) * rr;
+      const k = kinds[i % kinds.length];
+      if (!this.grid!.isFloorAt(x, y) || this.grid!.circleHitsWall(x, y, MONSTERS[k].radius)) continue;
+      const mid = this.spawnMonster(k, x, y, true, true);
+      const mo = s.monsters.get(mid)!;
+      mo.elite = true; mo.hp = mo.maxHp = Math.round(mo.maxHp * ELITE.hp);
+      const sc = this.ms.get(mid); if (sc) sc.aggro = true;
+      mids.add(mid); i++;
+    }
+    this.trial = { fid, mids, t: TRIAL.time };
+    this.broadcast("fx", { t: "trial", x: f.x, y: f.y, n: mids.size, d: TRIAL.time });
+    this.tell(`${who} éveille l'Épreuve : ${mids.size} monstres d'élite surgissent.`, "trial");
+  }
+
+  updateTrial(dt: number) {
+    const tr = this.trial;
+    if (!tr) return;
+    const s = this.state, f = s.features.get(tr.fid);
+    if (!f) { this.trial = null; return; }
+    for (const id of [...tr.mids]) if (!s.monsters.has(id)) tr.mids.delete(id);
+    tr.t -= dt;
+    f.v = 1 + Math.max(0, tr.t) / TRIAL.time * 0.99;   // 1 → 2 : temps restant (affichage)
+    if (tr.mids.size === 0) {
+      // réussie : deux objets rares, on n'en garde qu'un
+      f.v = 2; this.trial = null;
+      const slots = (["weapon", "armor", "charm"] as const).slice().sort(() => Math.random() - 0.5);
+      const a = this.dropGear(f.x - 26, f.y + 18, this.gear(TRIAL.rarity, this.itemLevel() + 1, slots[0]));
+      const b = this.dropGear(f.x + 26, f.y + 18, this.gear(TRIAL.rarity, this.itemLevel() + 1, slots[1]));
+      this.pairs.set(a, b); this.pairs.set(b, a);
+      this.broadcast("fx", { t: "trialwin", x: f.x, y: f.y });
+      this.tell("Épreuve remportée : deux objets rares, un seul à prendre.", "trial");
+    } else if (tr.t <= 0) {
+      f.v = 2; this.trial = null;
+      this.broadcast("fx", { t: "trialfail", x: f.x, y: f.y });
+      this.tell("Épreuve manquée : la meute est toujours là.", "trial");
+    }
   }
 
   // ── C6 · Territoire ─────────────────────────────────────────
@@ -3200,7 +3370,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       a.v = foes === 0 && on ? Math.min(1, a.v + (dt / ANNEX.purify) * (1 + 0.5 * (on - 1))) : Math.max(0, a.v - dt * 0.3);
       if (a.v >= 1) {
         a.v = 2;
-        this.addChest(a.x, a.y + 20, rollGear(rollRarity(DROP_WEIGHTS.gold), this.itemLevel()), true);
+        this.addChest(a.x, a.y + 20, this.gear(rollRarity(DROP_WEIGHTS.gold), this.itemLevel()), true);
         this.broadcast("fx", { t: "purify", x: a.x, y: a.y, k: a.kind });
         const hn = s.players.get(who)?.name ?? "Les héros";
         this.tell(`${hn} purifie le ${ANNEX.info[a.kind as AnnexKind].name.toLowerCase()} du Maître.`, "purify");
@@ -3246,6 +3416,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const test = new Grid(g.w, g.h, g.tiles.slice());
     for (const i of [...this.herseTiles, ...pick.t]) test.tiles[i] = WALL;
     for (const gt of d.gates) test.tiles[gt.i] = gt.t;
+    for (const sc of this.secrets) for (const i of sc.door) test.tiles[i] = FLOOR;   // niches secrètes : comptées comme ouvertes
     const flow = new Int32Array(g.w * g.h);
     const ec = roomCenter(d.rooms[d.entrance]);
     bfs(test, [ec], flow);

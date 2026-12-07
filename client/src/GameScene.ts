@@ -11,9 +11,9 @@ import {
   ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, isBiome, type Biome, type TomeKind,
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
-  ANNEX, ANNEX_IDS, type AnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, type SiegeKind,
+  ANNEX, ANNEX_IDS, type AnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, type SiegeKind, TRIAL,
 } from "../../shared/constants";
-import { FLOOR, GATE, Grid, LAVA, WATER, bfs, flameDir, nearChasm, tileInRect, type Rect } from "../../shared/dungeon";
+import { FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, flameDir, nearChasm, ringField, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
 import { HERO_FRAMES, MON_FRAMES, heroTexKey, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
 import type { HeroDir } from "./pixelart";
@@ -170,6 +170,8 @@ export class GameScene extends Phaser.Scene {
   zones = new Map<string, Phaser.GameObjects.Image>();
   feats = new Map<string, FeatView>();
   annexViews = new Map<string, FeatView>();
+  baseTiles: number[] = [];                       // tuiles à la construction : murs effondrés, inondations
+  shapeG?: Phaser.GameObjects.Graphics;           // anneaux, éboulis des raccourcis, eau des écluses
   herseG?: Phaser.GameObjects.Graphics;
   nemLabels = new Map<string, Phaser.GameObjects.Text>();
   /** Grilles de la chambre du cœur (une image par tuile fermée) et dernière carte reçue. */
@@ -489,6 +491,7 @@ export class GameScene extends Phaser.Scene {
     const s = this.state;
     this.clearWorld(true);
     this.grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
+    this.baseTiles = [...this.grid.tiles];
     const er = s.entranceRoom;
     this.entrance = er && er.length === 4 ? { x: er[0], y: er[1], w: er[2], h: er[3] } : null;
     this.exitDist = s.exitX > 0 ? bfs(this.grid, [{ tx: Math.floor(s.exitX / TILE), ty: Math.floor(s.exitY / TILE) }]) : null;
@@ -794,6 +797,7 @@ export class GameScene extends Phaser.Scene {
     this.gateImgs.forEach((g) => g.destroy()); this.gateImgs.clear(); this.lastTiles = "";
     this.annexViews.forEach((v) => { v.img.destroy(); v.glow.destroy(); v.g.destroy(); v.label?.destroy(); }); this.annexViews.clear();
     this.herseG?.destroy(); this.herseG = undefined;
+    this.shapeG?.destroy(); this.shapeG = undefined;
     this.nemLabels.forEach((t) => t.destroy()); this.nemLabels.clear();
     this.torchGlows.forEach((g) => g.destroy()); this.torchGlows = [];
     this.parallax.forEach((l) => l.ts.destroy()); this.parallax = [];
@@ -845,6 +849,7 @@ export class GameScene extends Phaser.Scene {
         this.gateImgs.delete(i);
         this.tweens.add({ targets: img, y: img.y - TILE, alpha: 0, duration: 900, ease: "Quad.easeIn", onComplete: () => img.destroy() });
       }
+      this.drawShape();
       // herse abaissée ou grilles retombées : les barreaux tombent du plafond
       this.grid.tiles.forEach((t, i) => {
         if (t !== GATE || this.gateImgs.has(i)) return;
@@ -1674,6 +1679,35 @@ export class GameScene extends Phaser.Scene {
     return this.exitDist[Math.floor(y / TILE) * this.grid.w + Math.floor(x / TILE)] ?? -1;
   }
 
+  /** Vision C12 : teinte des anneaux (Maître), murs effondrés (raccourcis, niches), couloirs inondés (écluses). */
+  drawShape() {
+    const s = this.state, g = this.grid;
+    if (!g) return;
+    if (!this.shapeG) this.shapeG = this.add.graphics().setDepth(1.5);
+    const sg = this.shapeG; sg.clear();
+    // anneaux : vestibule bleuté, abords du cœur rougeoyants (le Maître lit où ses repaires valent le plus)
+    if (this.role === "dm" && s.entranceX > 0 && s.heart) {
+      const rf = ringField(g, { tx: Math.floor(s.entranceX / TILE), ty: Math.floor(s.entranceY / TILE) }, { tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) });
+      for (let i = 0; i < rf.length; i++) {
+        if (rf[i] !== 0 && rf[i] !== 2) continue;
+        sg.fillStyle(rf[i] === 0 ? 0x60a0ff : 0xff4030, 0.07).fillRect((i % g.w) * TILE, Math.floor(i / g.w) * TILE, TILE, TILE);
+      }
+    }
+    for (let i = 0; i < g.tiles.length; i++) {
+      const was = this.baseTiles[i], now = g.tiles[i];
+      const x = (i % g.w) * TILE, y = Math.floor(i / g.w) * TILE;
+      if (was === WALL && now === FLOOR) {
+        // mur effondré : sol d'éboulis
+        sg.fillStyle(0x2a2420, 1).fillRect(x, y, TILE, TILE);
+        sg.fillStyle(0x4a4038, 1);
+        for (let k = 0; k < 5; k++) sg.fillRect(x + ((i * 7 + k * 11) % 26) + 2, y + ((i * 13 + k * 5) % 26) + 2, 4, 3);
+      } else if (was !== WATER && now === WATER) {
+        sg.fillStyle(0x2a6a7a, 0.75).fillRect(x, y, TILE, TILE);
+        sg.fillStyle(0x80d0e0, 0.35).fillRect(x + 4, y + ((i * 5) % 20) + 4, 14, 2);
+      }
+    }
+  }
+
   // ── Territoire du Maître : salles annexées (autel purifiable) et herses ──
   syncTerritory(_dt: number) {
     const s = this.state, t = this.time.now / 1000;
@@ -1715,6 +1749,15 @@ export class GameScene extends Phaser.Scene {
     if (!this.herseG) this.herseG = this.add.graphics().setDepth(9);
     const g = this.herseG; g.clear();
     if (!this.grid) return;
+    // écluses (Égouts) : une vanne au mur ; le Maître la voit prête ou en recharge
+    s.sluices?.forEach((z: any) => {
+      const ready = z.cd <= 0, on = z.down > 0;
+      if (this.role !== "dm" && !on) return;
+      const col = on ? 0x60d0ff : ready ? 0x9fe0c0 : 0x4a6a60;
+      g.lineStyle(3, col, 0.9).strokeCircle(z.x, z.y, 10);
+      g.lineStyle(2, col, 0.9).beginPath(); g.moveTo(z.x - 10, z.y); g.lineTo(z.x + 10, z.y); g.moveTo(z.x, z.y - 10); g.lineTo(z.x, z.y + 10); g.strokePath();
+      if (on) g.lineStyle(2, 0x60d0ff, 0.5).strokeCircle(z.x, z.y, 18 + 4 * Math.sin(t * 4));
+    });
     s.herses?.forEach((h: any) => {
       if (h.down > 0) return;
       const warn = h.warn > 0;
@@ -1769,7 +1812,7 @@ export class GameScene extends Phaser.Scene {
             deco.push(this.add.image(tx * TILE, ty * TILE, "gold").setDepth(3).setScale(0.7 + Math.random() * 0.4).setFlipX(Math.random() < 0.5));
           }
         }
-        const NAMES: Record<string, string> = { fountain: "Fontaine de soin", altar: "Autel maudit", treasure: "Salle au trésor", library: "Bibliothèque", forge: "Forge", prison: "Prison", lever: "Levier" };
+        const NAMES: Record<string, string> = { fountain: "Fontaine de soin", altar: "Épreuve", treasure: "Salle au trésor", library: "Bibliothèque", forge: "Forge", prison: "Prison", lever: "Levier" };
         const name = NAMES[f.kind] ?? f.kind;
         const label = this.add.text(f.x, f.y - 40, name, {
           fontFamily: PIXEL_FONT, fontSize: "11px", color: "#e8dcc0", stroke: "#000", strokeThickness: 3, resolution: 2,
@@ -1792,6 +1835,13 @@ export class GameScene extends Phaser.Scene {
             this.tweens.add({ targets: d, x: d.x + (Math.random() - 0.5) * 36, y: f.y - 8, alpha: 0.2, duration: 420, ease: "Quad.easeIn", onComplete: () => d.destroy() });
           }
         }
+      } else if (f.kind === "altar" && f.v >= 1 && f.v < 2) {
+        // Épreuve en cours : cercle rouge et temps restant
+        const k = f.v - 1;
+        v.img.setTexture("altar");
+        v.glow.setVisible(true).setTint(0xff4040).setAlpha(0.6 + 0.3 * Math.sin(t * 8));
+        v.g.lineStyle(3, 0xff4040, 0.8).beginPath();
+        v.g.arc(f.x, f.y, TRIAL.ring, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); v.g.strokePath();
       } else if (f.kind === "altar") {
         const used = f.v >= 1;
         v.img.setTexture(used ? "altar_used" : "altar");
@@ -2151,6 +2201,12 @@ export class GameScene extends Phaser.Scene {
 
   /** Clic de la main vide : saisit le piège survolé ou gifle le monstre survolé. Vrai si le clic est consommé. */
   /** Herse la plus proche du point (1,5 case), ou null. */
+  sluiceNear(x: number, y: number): string | null {
+    let best: string | null = null, bd = 1.5 * TILE;
+    this.state.sluices?.forEach((z: any, id: string) => { const d = Math.hypot(z.x - x, z.y - y); if (d < bd) { bd = d; best = id; } });
+    return best;
+  }
+
   herseNear(x: number, y: number): string | null {
     let best: string | null = null, bd = 1.5 * TILE;
     this.state.herses?.forEach((hz: any, id: string) => { const d = Math.hypot(hz.x - x, hz.y - y); if (d < bd) { bd = d; best = id; } });
@@ -2164,6 +2220,8 @@ export class GameScene extends Phaser.Scene {
       const wp0 = p.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
       const hz = this.herseNear(wp0.x, wp0.y);
       if (hz && (!h || h.t !== "prop")) { this.room.send("dm", { a: "hlower", id: hz, x: wp0.x, y: wp0.y }); this.onHand("place"); return true; }
+      const sl = this.sluiceNear(wp0.x, wp0.y);
+      if (sl && (!h || h.t !== "prop")) { this.room.send("dm", { a: "sluice", id: sl, x: wp0.x, y: wp0.y }); this.onHand("place"); return true; }
     }
     if (!h || !this.room) return false;
     if (h.t === "trap") {
@@ -3159,6 +3217,36 @@ export class GameScene extends Phaser.Scene {
         play("anvil", m);
         break;
       }
+      // ── Étape 3 de la vision ──
+      case "shortcut":
+        this.ring(m.x, m.y, 90, 0xffd040, 900);
+        this.burst(m.x, m.y, 0x8a7a6a, 30, 220);
+        if (this.role === "dm" || this.heroCanSee(m.x, m.y)) this.shake(300, 0.008);
+        play("rocks", m);
+        break;
+      case "secret":
+        this.ring(m.x, m.y, 60, 0xffe080, 700);
+        this.burst(m.x, m.y, 0x8a7a6a, 18, 160);
+        play("rocks", m, 0.7); play("rare", m, 0.6);
+        break;
+      case "hollow": if (m.id === this.room?.sessionId) play("tick", m, 0.8); break;
+      case "sluice":
+        this.ring(m.x, m.y, 110, 0x60d0ff, 800);
+        play("splat", m); play("rumble", m, 0.4);
+        break;
+      case "sluiceoff": break;
+      case "trial":
+        this.ring(m.x, m.y, TRIAL.ring, 0xff4040, 900);
+        this.shake(260, 0.006);
+        play("roar", m); play("elite", m);
+        break;
+      case "trialwin":
+        this.ring(m.x, m.y, 100, 0xffd84a, 900);
+        this.burst(m.x, m.y, 0xffd84a, 30, 240);
+        play("rare", m);
+        break;
+      case "trialfail": play("wail", m, 0.6); break;
+      case "vanish": this.burst(m.x, m.y, 0xb0a0ff, 14, 120); break;
       // ── Étape 2 de la vision ──
       case "siege": play("heartbeat", undefined, 0.8); this.shake(260, 0.005); break;
       case "siegepick": play("order"); break;

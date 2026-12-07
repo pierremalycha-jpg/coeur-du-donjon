@@ -30,7 +30,7 @@ const hx = me().x, hy = me().y;
 let far = { x: 0, y: 0 };
 for (let ty = 2; ty < s.mapH - 2 && !far.x; ty++) for (let tx = 2; tx < s.mapW - 2; tx++) {
   const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE;
-  if (grid.circleHitsWall(x, y, 22) || tileInRect(tx, ty, entrance, 1)) continue;
+  if (grid.circleHitsWall(x, y, 22) || tileInRect(tx, ty, entrance, 1) || grid.tiles[ty * grid.w + tx] !== 1) continue;   // sol sec (ni eau ni lave)
   if (Math.hypot(x - hx, y - hy) < 16 * TILE || Math.hypot(x - s.heart.x, y - s.heart.y) < 4 * TILE) continue;
   far = { x, y }; break;
 }
@@ -38,7 +38,7 @@ for (let ty = 2; ty < s.mapH - 2 && !far.x; ty++) for (let tx = 2; tx < s.mapW -
 let far2 = { x: 0, y: 0 };
 for (let ty = 2; ty < s.mapH - 2 && !far2.x; ty++) for (let tx = 2; tx < s.mapW - 2; tx++) {
   const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE;
-  if (grid.circleHitsWall(x, y, 22) || tileInRect(tx, ty, entrance, 1)) continue;
+  if (grid.circleHitsWall(x, y, 22) || tileInRect(tx, ty, entrance, 1) || grid.tiles[ty * grid.w + tx] !== 1) continue;   // sol sec (ni eau ni lave)
   if (Math.hypot(x - hx, y - hy) < 16 * TILE || Math.hypot(x - s.heart.x, y - s.heart.y) < 4 * TILE) continue;
   const d = Math.hypot(x - far.x, y - far.y);
   if (d < 2 * TILE || d > 8 * TILE) continue;

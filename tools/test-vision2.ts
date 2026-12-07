@@ -58,11 +58,13 @@ const herseLine = (tx: number, ty: number) => {
   };
   return [line(1, 0), line(0, 1)].filter(Boolean).sort((a: any, b: any) => a.length - b.length)[0] as number[] | undefined;
 };
+const ent = [{ tx: Math.floor(s.entranceX / TILE), ty: Math.floor(s.entranceY / TILE) }];
+const base = bfs(new Grid(g.w, g.h, g.tiles.map((t) => (t === GATE ? FLOOR : t))), ent);   // les niches secrètes sont déjà isolées
 const cuts = (line: number[]) => {
   const test = new Grid(g.w, g.h, g.tiles.map((t) => (t === GATE ? FLOOR : t)));
   for (const i of line) test.tiles[i] = WALL;
-  const flow = bfs(test, [{ tx: Math.floor(s.entranceX / TILE), ty: Math.floor(s.entranceY / TILE) }]);
-  return test.tiles.some((t, i) => t === FLOOR && flow[i] < 0);
+  const flow = bfs(test, ent);
+  return test.tiles.some((t, i) => t === FLOOR && flow[i] < 0 && base[i] >= 0 && !line.includes(i));
 };
 const cutSpot = shuffled.find(([x, y]) => { const l = herseLine(x, y); return l && cuts(l); });
 if (cutSpot) { dm.send("dm", { a: "herse", k: "herse", x: (cutSpot[0] + 0.5) * TILE, y: (cutSpot[1] + 0.5) * TILE }); await sleep(150); }
@@ -115,9 +117,11 @@ check(`salle purifiée (${aid}) → coffre`, an.v >= 2 && (fx.purify ?? 0) >= 1)
 
 // Némésis : le monstre qui met le héros K.O. prend un nom
 dm.send("test", { clear: true }); await sleep(100);
-dm.send("test", { spawn: { k: "grunt", x: me().x + 20, y: me().y }, heroHp: 1 });
 t = Date.now();
-while (Date.now() - t < 6000 && me().alive) await sleep(100);
+while (Date.now() - t < 8000 && me().alive) {
+  if (![...s.monsters.values()].some((m: any) => m.kind === "grunt")) for (const [dx, dy] of [[24, 0], [-24, 0], [0, 24], [0, -24]]) dm.send("test", { spawn: { k: "grunt", x: me().x + dx, y: me().y + dy } });
+  dm.send("test", { heroHp: 1 }); await sleep(150);
+}
 await sleep(200);
 const nem = [...s.monsters.values()].find((m: any) => m.nem);
 check(`Némésis : ${nem?.nemName ?? "aucune"}`, !!nem && !!nem.nemName && (fx.nemesis ?? 0) >= 1);

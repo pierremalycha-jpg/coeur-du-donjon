@@ -44,22 +44,13 @@ dm.send("test", { tp: { x: F.x + 20, y: F.y + 10 } });
 check(`la fontaine soigne (PV 20 → ${Math.round(me().hp)}, effet ${fx["heal:fountain"] ?? 0})`, me().hp > 30 && (fx["heal:fountain"] ?? 0) > 0);
 check(`la fontaine se vide (${Math.round(v0)} → ${Math.round(F.v)})`, F.v < v0);
 
-// Autel : pacte après 1 s sur place → dégâts ×1,25, malédiction
-const mult0 = me().dmgMult;
+// Épreuve (vision I9, remplace l'autel du pacte) : 1 s sur l'autel → une meute d'élite surgit
 const t = Date.now();
-while (Date.now() - t < 2500 && !fx.pact) { dm.send("test", { tp: { x: A.x, y: A.y + 6 }, heroHp: 999 }); await sleep(100); }
-await sleep(150);   // le message d'effet arrive avant le patch d'état
-check(`pacte à l'autel (dégâts ×${(me().dmgMult / mult0).toFixed(2)}, maudit ${me().cursed.toFixed(1)} s)`, (fx.pact ?? 0) === 1 && Math.abs(me().dmgMult / mult0 - ROOMS.altar.dmgMult) < 1e-3 && me().cursed > 0);
-check("l'autel est épuisé après usage", A.v === 1);
-await sleep(1500);
-check("un seul pacte par autel", (fx.pact ?? 0) === 1);
-
-// Maudit : la fontaine ne soigne plus
-dm.send("test", { heroHp: 20 });
-const hpC = 20;
-const t2 = Date.now();
-while (Date.now() - t2 < 1500) { dm.send("test", { tp: { x: F.x + 20, y: F.y + 10 } }); await sleep(100); }
-check(`maudit : la fontaine ne soigne pas (PV ${hpC} → ${Math.round(me().hp)})`, me().hp <= hpC + 0.5);
+while (Date.now() - t < 2500 && !fx.trial) { dm.send("test", { tp: { x: A.x, y: A.y + 6 }, heroHp: 999 }); await sleep(100); }
+await sleep(200);
+check(`Épreuve éveillée (${fx.trial ?? 0}), autel en cours (${A.v.toFixed(2)})`, (fx.trial ?? 0) === 1 && A.v >= 1 && A.v < 2);
+dm.send("test", { clear: true }); await sleep(400);
+check("Épreuve remportée : l'autel est épuisé", A.v === 2 && (fx.trialwin ?? 0) === 1);
 
 let t3 = Date.now();
 // Forge : 1,5 s à l'enclume → les affixes de l'arme sont relancés (jamais en baisse) et l'arme gagne +1
@@ -74,7 +65,7 @@ await sleep(150);
 const w1 = JSON.parse(me().gear[0] || "null");
 check(`forge : arme +${me().wl}, affixes ${w1 ? w1.a.map((a: any) => a[1]).join("/") : "?"} (avant ${w0 ? w0.a.map((a: any) => a[1]).join("/") : "?"})`,
   (fx.forge ?? 0) === 1 && me().wl === 1 && !!w1 && w1.a.every((a: any, i: number) => a[1] >= w0.a[i][1]));
-check("l'ancienne arme ne reste pas au sol", ![...s.pickups.values()].some((p: any) => p.kind === "item"));
+check("l'ancienne arme ne reste pas au sol", ![...s.pickups.values()].some((p: any) => p.kind === "item" && p.data === JSON.stringify(w0)));   // (les objets de l'Épreuve, eux, attendent)
 
 console.log(ok ? "\nTout est bon." : "\nCertains contrôles ont échoué.");
 await hero.leave(); await dm.leave();

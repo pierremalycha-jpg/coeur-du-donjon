@@ -10,7 +10,7 @@
 //    chiffres de dégâts, noms des alliés.
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
-import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
+import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
@@ -729,7 +729,11 @@ export class FpsMode {
           prog = sc.roomProg.get(id) ?? 0; name = lib ? "Bibliothèque : un sort de grimoire" : "Forge : améliorer l'arme"; break;
         }
         case "fountain": r = ROOMS.fountain.radius; col = 0x60b0ff; done = f.v <= 15; prog = f.v / ROOMS.fountain.capacity; name = "Fontaine de soin"; break;
-        case "altar": r = ROOMS.altar.radius; col = 0xc070ff; done = f.v >= 1; name = done ? "" : "Autel maudit : force contre malédiction"; break;
+        case "altar":
+          // Épreuve (vision I9) : en attente, en cours (cercle rouge et temps restant), finie
+          if (f.v >= 1 && f.v < 2) { decals.push({ x: f.x, y: f.y, r: TRIAL.ring, color: 0xff4040, a: 0.7, ring: true }); name = "Épreuve : abattez la meute !"; prog = f.v - 1; col = 0xff4040; r = 0; }
+          else { r = ROOMS.altar.radius; col = 0xff7050; done = f.v >= 2; name = done ? "" : "Épreuve : une meute d'élite, deux objets rares"; }
+          break;
         case "treasure": name = "Salle au trésor"; break;
       }
       if (r && !done) decals.push({ x: f.x, y: f.y, r, color: col, a: 0.55, ring: true });

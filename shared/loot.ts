@@ -55,7 +55,8 @@ export function rollRarity(w: readonly number[]) {
 }
 
 /** Crée un objet. ilvl (1–10) suit l'avancée de la partie : le butin s'améliore minute après minute. */
-export function rollGear(rarity: number, ilvl: number, slot: GearSlot = pick(GEAR_SLOTS)): Gear {
+/** legN : légendaires débloqués par la Renommée des héros (vision C11-B), les premiers de chaque liste. */
+export function rollGear(rarity: number, ilvl: number, slot: GearSlot = pick(GEAR_SLOTS), legN = 4): Gear {
   let r = rarity;
   if (r === 3 && LEGENDARY[slot].length === 0) r = 2;
   const g: Gear = { s: slot, r, a: [], il: Math.max(1, Math.min(10, Math.round(ilvl))) };
@@ -63,7 +64,7 @@ export function rollGear(rarity: number, ilvl: number, slot: GearSlot = pick(GEA
   g.a.push([SLOT_MAIN[slot], Math.round(AFFIXES[SLOT_MAIN[slot]].roll(g.il) * boost)]);
   const extras = [...SLOT_EXTRA[slot]].sort(() => Math.random() - 0.5).slice(0, Math.min(r, 2));
   for (const k of extras) g.a.push([k, Math.round(AFFIXES[k].roll(g.il) * (0.6 + 0.1 * r))]);
-  if (r === 3) g.leg = pick(LEGENDARY[slot]);
+  if (r === 3) g.leg = pick(LEGENDARY[slot].slice(0, Math.max(1, legN)));
   return g;
 }
 
