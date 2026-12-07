@@ -59,6 +59,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   grid: Grid | null = null;
   dungeon: Dungeon | null = null;
+  dmStreak = 0;            // victoires consécutives du Maître dans ce salon (handicap à partir de 2)
+  lastLever: { x: number; y: number } | null = null;  // point de réapparition des héros (dernier levier actionné)
   gatesOpen = false;       // grilles de la chambre du cœur levées (tous les leviers actionnés)
   flow = new Int32Array(MAP_W * MAP_H);
   flowTimer = 0;
@@ -298,6 +300,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s0.biome = d.biome;
     this.dungeon = d;
     this.gatesOpen = d.gates.length === 0;
+    this.lastLever = null;
     this.grid = new Grid(d.w, d.h, d.tiles);
     const s = this.state;
     s.seed = seed;
@@ -366,7 +369,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (h) { h.queue.length = 0; h.atkCd = 0; h.combo = 0; h.comboT = 0; h.hitN = 0; }
     });
 
-    s.gold = GAME.prepGold;
+    s.gold = GAME.prepGold - (this.dmStreak >= 2 ? GAME.streakMalus : 0);
     s.mana = GAME.manaStart;
     s.manaMax = GAME.manaMax;
     s.dmLevel = 1; s.dmXp = 0; s.dmXpNext = dmXpForLevel(1);
@@ -405,6 +408,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   }
 
   startRun() {
+    // L'or épargné en préparation devient du mana : épargner est un choix
+    const st = this.state;
+    if (st.gold > 0) { st.mana = Math.min(st.manaMax, st.mana + st.gold * GAME.goldToMana); this.broadcast("fx", { t: "savings", v: Math.round(st.gold * GAME.goldToMana) }); st.gold = 0; }
     this.state.phase = "run";
     this.state.timer = this.state.runTime;
     this.elapsed = 0;
@@ -433,6 +439,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   endGame(winner: "heroes" | "dm", why: "heart" | "time" | "invasion" = winner === "heroes" ? "heart" : "time") {
     if (this.state.phase !== "run") return;
     this.state.endWhy = why;
+    this.dmStreak = winner === "dm" ? this.dmStreak + 1 : 0;
     this.state.phase = "end";
     this.state.winner = winner;
     this.state.timer = GAME.endTime;
@@ -1346,7 +1353,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   respawnHero(p: Player) {
     const s = this.state;
-    p.x = s.entranceX; p.y = s.entranceY;
+    // Réapparition au dernier levier actionné (sinon à l'entrée) : mourir ne coûte plus une minute de marche
+    const lv = this.lastLever;
+    if (lv) { p.x = lv.x + (Math.random() - 0.5) * 30; p.y = lv.y + 30 + Math.random() * 10; if (this.grid?.circleHitsWall(p.x, p.y, HERO.radius)) { p.x = lv.x; p.y = lv.y; } }
+    else { p.x = s.entranceX; p.y = s.entranceY; }
     p.hp = p.maxHp; p.alive = true; p.invuln = 1.5; p.respawn = 0;
     p.dashT = 0; p.kbx = 0; p.kby = 0;
     this.broadcast("fx", { t: "respawn", x: p.x, y: p.y });
@@ -1875,6 +1885,12 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.addChest(m.x, m.y, Math.random() < 0.3 ? pick(WEAPON_ITEMS) : pick(COMMON_ITEMS), false);
       return;
     }
+    // Orbe de vie : petite récompense immédiate du combat (pas sur les rejetons : la marée en sèmerait partout)
+    if (!sc.lair && m.kind !== "lair" && m.kind !== "scout" && Math.random() < GAME.orbChance) {
+      const pk = new Pickup();
+      pk.kind = "orb"; pk.x = m.x + 8; pk.y = m.y;
+      this.state.pickups.set(this.newId("p"), pk);
+    }
     if (m.kind === "lair" || Math.random() < (sc.lair ? LAIR.kidPotion : GAME.potionDropChance)) {   // un repaire détruit lâche toujours une potion
       const pk = new Pickup();
       pk.kind = "potion"; pk.x = m.x; pk.y = m.y;
@@ -2387,6 +2403,15 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           let done = 0, total = 0;
           s.features.forEach((o) => { if (o.kind === "lever") { total++; if (o.v >= 2) done++; } });
           this.broadcast("fx", { t: "lever", x: f.x, y: f.y, n: done, of: total });
+          this.lastLever = { x: f.x, y: f.y };
+          // Reconstruction : le Maître touche de quoi riposter
+          s.mana = Math.min(s.manaMax, s.mana + GAME.leverRefund * GAME.goldToMana);
+          // Chaque levier est un palier : tous les héros choisissent une amélioration
+          s.players.forEach((p) => {
+            if (p.role !== "hero") return;
+            p.picks += HERO.leverPerk;
+            if (p.choices.length === 0) this.rollChoices(p);
+          });
           if (done === total) this.openGates();
         }
       } else if (f.kind === "prison" && f.v < 2) {
@@ -2546,6 +2571,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           if (h.hp >= h.maxHp || h.cursed > 0) continue;
           h.hp = Math.min(h.maxHp, h.hp + 50);
           this.broadcast("fx", { t: "item", id: hid, k: "potion", x: pk.x, y: pk.y });
+        } else if (pk.kind === "orb") {
+          if (h.hp >= h.maxHp || h.cursed > 0) continue;
+          const v = Math.round(h.maxHp * GAME.orbHeal);
+          h.hp = Math.min(h.maxHp, h.hp + v);
+          this.broadcast("fx", { t: "heal", id: hid, x: h.x, y: h.y - 20, v, src: "orb" });
         } else if (this.mimics.has(pid)) {
           this.wakeMimic(pid, pk, hid, h);
           continue;

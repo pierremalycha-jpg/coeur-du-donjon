@@ -593,9 +593,11 @@ export class FpsMode {
     });
     // Coffres, potions
     // coffres (comme sur la carte, on sait où ils sont) : reflets dessinés par l'interface, même dans le noir
-    s.pickups?.forEach((p: any) => { if (p.kind !== "potion" && near(p.x, p.y, 11)) this.chestPts.push({ x: p.x, y: p.y, gold: p.kind === "chest_gold" }); });
+    s.pickups?.forEach((p: any) => { if (p.kind !== "potion" && p.kind !== "orb" && near(p.x, p.y, 11)) this.chestPts.push({ x: p.x, y: p.y, gold: p.kind === "chest_gold" }); });
     sc.pickups.forEach((img) => {
       const sp = add(img);
+      // orbe de vie : lueur rouge, se voit dans le noir
+      if (sp && img.texture.key === "potion" && (img as any).tintTopLeft === 0xff3048) { sp.bright = true; sp.aura = 0xff3048; lights.push({ x: img.x, y: img.y, r: 1.6 * TILE, k: 0.5 }); }
       // un coffre se repère de loin : petite lueur autour et reflets (dessinés par l'interface)
       if (sp && img.texture.key === "chest") {
         sp.size = Math.max(sp.size ?? 0, 0.5);

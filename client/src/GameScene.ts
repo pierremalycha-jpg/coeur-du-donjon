@@ -663,7 +663,7 @@ export class GameScene extends Phaser.Scene {
     let best: { id: string; x: number; y: number } | null = null, bd = 26;
     this.state.pickups.forEach((p: any, id: string) => {
       const d = Math.hypot(p.x - x, p.y - y);
-      if (p.kind !== "potion" && d < bd) { bd = d; best = { id, x: p.x, y: p.y }; }
+      if (p.kind !== "potion" && p.kind !== "orb" && d < bd) { bd = d; best = { id, x: p.x, y: p.y }; }
     });
     return best;
   }
@@ -1534,12 +1534,14 @@ export class GameScene extends Phaser.Scene {
 
     sync<any>(s.pickups, this.pickups,
       (p) => {
-        const img = this.add.image(p.x, p.y, p.kind === "potion" ? "potion" : "chest").setDepth(4);
+        const orb = p.kind === "orb";
+        const img = this.add.image(p.x, p.y, p.kind === "potion" || orb ? "potion" : "chest").setDepth(4);
+        if (orb) img.setTint(0xff3048).setScale(0.75);   // orbe de vie : petite fiole rouge vif
         if (p.kind === "chest_gold") img.setTint(0xffe080).setScale(1.12);   // coffre de la salle au trésor : objet rare
         return img;
       },
       (img, p, id) => {
-        if (p.kind === "potion") img.y = p.y + Math.sin(this.time.now / 250) * 2;
+        if (p.kind === "potion" || p.kind === "orb") img.y = p.y + Math.sin(this.time.now / 250) * 2;
         else if (this.role === "dm") {
           // le Maître voit ses coffres piégés : dents visibles, teinte violette, respiration
           const mim = this.mimicIds.has(id);
@@ -1550,6 +1552,7 @@ export class GameScene extends Phaser.Scene {
         }
         const vis = this.heroCanSee(p.x, p.y);
         img.setVisible(vis);
+        if (vis && p.kind === "orb" && Math.random() < dt * 5) this.ember(p.x, p.y - 2, 0xff4060, 18);
         if (vis && p.kind === "chest_gold" && Math.random() < dt * 4) this.ember(p.x, p.y - 4, 0xffe080, 26);
       });
   }
@@ -1891,7 +1894,7 @@ export class GameScene extends Phaser.Scene {
     if (this.tool.a === "mimic") {
       // tous les coffres piégeables sont entourés ; celui visé s'ouvre sur ses dents
       s.pickups.forEach((p: any, id: string) => {
-        if (p.kind !== "potion" && !this.mimicIds.has(id)) g.lineStyle(1.5, 0xc9a0ff, 0.5 + 0.2 * Math.sin(this.time.now / 200)).strokeCircle(p.x, p.y, 20);
+        if (p.kind !== "potion" && p.kind !== "orb" && !this.mimicIds.has(id)) g.lineStyle(1.5, 0xc9a0ff, 0.5 + 0.2 * Math.sin(this.time.now / 200)).strokeCircle(p.x, p.y, 20);
       });
       const c = this.chestAt(x, y);
       if (c) { g.lineStyle(2, col, 0.9).strokeCircle(c.x, c.y, 22); g.fillStyle(col, 0.18).fillCircle(c.x, c.y, 22); this.showGhost("mon_mimic", c.x, c.y - 4, !!why); }
@@ -2741,6 +2744,7 @@ export class GameScene extends Phaser.Scene {
       case "skill": this.skillFx(m); break;
       case "heal":
         this.floatText(m.x, m.y, `+${m.v}`, m.src === "fountain" ? "#8fd8ff" : "#7dff8a", 15, 900);
+        if (m.src === "orb") { this.burst(m.x, m.y + 16, 0xff4060, 8, 90); if (m.id === this.me) play("potion"); }
         if (m.src === "fountain") { this.burst(m.x, m.y + 16, 0x9fd8ff, 6, 80); if (m.id === this.me) play("fountain"); }
         else if (m.id === this.me) play("heal");
         break;

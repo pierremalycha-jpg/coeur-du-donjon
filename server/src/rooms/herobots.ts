@@ -76,7 +76,7 @@ export class HeroBots {
     const cx = team.reduce((a, p) => a + p.x, 0) / team.length, cy = team.reduce((a, p) => a + p.y, 0) / team.length;
     let best: { id: string; x: number; y: number; lever: boolean } | null = null, bd = Infinity;
     if (s.runTime - s.timer < EXPLORE_TIME * paceOf(s.runTime)) s.pickups.forEach((p, id) => {
-      if (p.kind === "potion") return;
+      if (p.kind === "potion" || p.kind === "orb") return;
       const d = Math.hypot(p.x - cx, p.y - cy);
       if (d < bd) { bd = d; best = { id, x: p.x, y: p.y, lever: false }; }
     });

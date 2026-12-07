@@ -165,7 +165,7 @@ export function installMinimap(scene: GameScene) {
     if (role === "dm") s.traps.forEach((t: any) => square(t.x, t.y, 3, "#ff8a3a"));
     // coffres : toujours visibles (c'est l'appât de l'exploration) ; potions une fois vues
     s.pickups.forEach((pk: any, id: string) => {
-      if (pk.kind === "potion") { if (seenAt(pk.x, pk.y)) dot(pk.x, pk.y, 3, "#e05a6a"); return; }
+      if (pk.kind === "potion" || pk.kind === "orb") { if (seenAt(pk.x, pk.y)) dot(pk.x, pk.y, 3, "#e05a6a"); return; }
       const mimic = role === "dm" && scene.mimicIds.has(id);
       square(pk.x, pk.y, pk.kind === "chest_gold" ? 6 : 5, mimic ? "#b06bff" : pk.kind === "chest_gold" ? "#ffe27a" : "#e8b65a");
     });

@@ -16,7 +16,10 @@ export const PATCH_RATE_MS = 1000 / 30;
 
 export const GAME = {
   maxHeroes: 4,
-  prepTime: 45,           // s — phase de préparation du Maître du Donjon
+  prepTime: 90,           // s — phase de préparation du Maître du Donjon (45 avant la vision du 07/12 : plus de temps pour bâtir)
+  goldToMana: 0.5,        // l'or non dépensé en préparation devient du mana à l'ouverture des portes (2 or = 1 mana)
+  leverRefund: 60,        // or de reconstruction à chaque levier perdu, aussitôt converti en mana
+  streakMalus: 50,        // un Maître qui a gagné ses 2 dernières parties démarre avec 50 d'or de moins
   runTime: 600,           // s — temps imparti aux héros par défaut (10 min, choisi au salon : voir DURATIONS)
   endTime: 30,            // s — écran de fin (et statistiques) avant retour au salon
   heartHp: 7000,             // PV du cœur pour 1 héros (8500 avant le 1er test réel du 06/12 : héros trop désavantagés)
@@ -39,6 +42,8 @@ export const GAME = {
   trapMinDist: 4 * TILE,
   maxMonsters: 220,       // plafond, repaires et rejetons compris (110 avant le 06/12 au soir : Pierre veut 3 à 4 fois plus de repaires)
   potionDropChance: 0.2,
+  orbChance: 0.05,        // orbe de vie lâché par un monstre posé (jamais par un rejeton de repaire)
+  orbHeal: 0.15,          // … qui rend 15 % des PV max à qui le ramasse
 };
 
 // ── Durée des parties ─────────────────────────────────────────
@@ -149,8 +154,9 @@ export const HERO = {
   comboMult: 1.7,
   comboKnock: 520,
   respawn: 4,               // s (6 avant le 1er test réel)
-  xpBase: 170,
-  xpPerLevel: 100,
+  xpBase: 60,               // 170 avant la vision du 07/12 : un niveau toutes les 60-75 s (pilier « plus fort chaque minute »)
+  xpPerLevel: 35,           // 100 avant
+  leverPerk: 1,             // chaque levier actionné offre un choix d'amélioration à tous les héros
   shareXp: 0.5,             // part d'XP donnée aux autres héros
 };
 
@@ -611,7 +617,7 @@ export const LAIR = {
   elite: [0, 0, 0.1, 0.2],           // chance d'élite en plus du talent
   max: [12, 16, 24, 32],             // repaires en même temps (3/4/6/8 avant le 06/12 au soir : Pierre en veut 3 à 4 fois plus)
   xpSpawn: 2,                        // XP du Maître par rejeton produit
-  kidXp: 0.4,                        // un rejeton rapporte 40 % de l'XP normale aux héros (sinon la marée les ferait exploser de niveau)
+  kidXp: 0.8,                        // un rejeton rapporte 40 % de l'XP normale aux héros (sinon la marée les ferait exploser de niveau)
   kidPotion: 0.05,                   // … et lâche rarement une potion
 };
 export const LAIR_ROMAN = ["I", "II", "III", "IV"];
