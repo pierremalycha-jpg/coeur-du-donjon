@@ -77,7 +77,7 @@ dm.send("test", { clear: true, mana: 9999 }); await sleep(150);
 for (let i = 0; i < 12; i++) dm.send("dm", { a: "spawn", k: "grunt", x: far.x + (i % 4) * 4 - 6, y: far.y + Math.floor(i / 4) * 4 - 4 });
 await sleep(300);
 const grunts = [...s.monsters.values()].filter((m: any) => m.kind === "grunt");
-const base = Math.round(MONSTERS.grunt.hp * DM_T.monHp(s.dmTalents));
+const base = Math.round(MONSTERS.grunt.hp * DM_T.monHp(s.dmTalents) * (s.doctrine === "necro" ? 0.9 : 1));   // Nécromant : PV −10 %
 const elites = grunts.filter((m: any) => m.elite);
 check(`Horde aguerrie : sbire à ${base} PV au lieu de ${MONSTERS.grunt.hp}`, grunts.some((m: any) => !m.elite && m.maxHp === base));
 check(`Élites : ${elites.length}/12 sbires d'élite (PV ×${ELITE.hp})`, elites.length > 0 && elites.every((m: any) => m.maxHp === Math.round(base * ELITE.hp)) && (fx.elite ?? 0) === elites.length);

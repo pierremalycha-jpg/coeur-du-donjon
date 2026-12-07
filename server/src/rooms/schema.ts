@@ -61,6 +61,9 @@ export type Player = SchemaType<typeof Player>;
 
 export const Monster = schema({
   kind: t.string().default("grunt"),
+  nem: t.string().default(""),            // némésis : id du héros qu'il a abattu
+  nemName: t.string().default(""),
+  cry: t.float32().default(0),            // s de Cri de guerre
   x: t.number().default(0),
   y: t.number().default(0),
   hp: t.number().default(0),
@@ -146,6 +149,41 @@ export const Heart = schema({
 }, "Heart");
 export type Heart = SchemaType<typeof Heart>;
 
+/** Salle annexée par le Maître (vision C6) : rect en tuiles, autel au centre ; v = purification 0–1, 2 = purifiée. */
+export const Annex = schema({
+  kind: t.string().default("nest"),
+  x: t.number().default(0), y: t.number().default(0),
+  rx: t.uint16().default(0), ry: t.uint16().default(0), rw: t.uint16().default(0), rh: t.uint16().default(0),
+  v: t.float32().default(0),
+}, "Annex");
+export type Annex = SchemaType<typeof Annex>;
+
+/** Herse posée par le Maître (vision C13) : tuiles « a,b,c », abaissée (down > 0) ou en recharge. */
+export const Herse = schema({
+  x: t.number().default(0), y: t.number().default(0),
+  tiles: t.string().default(""),
+  vert: t.boolean().default(false),        // barreaux alignés verticalement (couloir est-ouest)
+  warn: t.float32().default(0),
+  down: t.float32().default(0),
+  cd: t.float32().default(0),
+}, "Herse");
+export type Herse = SchemaType<typeof Herse>;
+
+/** Règne du Maître (vision, étape 2) : siège du cœur, marées, recharges des sorts de doctrine. */
+export const Reign = schema({
+  siege: t.array("string"),                // défenses proposées au Maître (palier de siège en attente)
+  siegeT: t.float32().default(0),          // s pour choisir
+  siegeStep: t.uint8().default(0),         // paliers déjà franchis
+  heartShield: t.float32().default(0),     // s de bouclier du cœur
+  collapse: t.float32().default(0),        // s avant que les grilles effondrées se relèvent
+  tideT: t.float32().default(0),           // s avant la prochaine marée
+  tideHold: t.boolean().default(false),    // le Maître retient ses marées
+  tideHeld: t.uint8().default(0),          // marées retenues
+  cdRaise: t.float32().default(0),
+  cdWarcry: t.float32().default(0),
+}, "Reign");
+export type Reign = SchemaType<typeof Reign>;
+
 export const GameState = schema({
   phase: t.string().default("lobby"),
   timer: t.float32().default(0),
@@ -195,6 +233,12 @@ export const GameState = schema({
   dmTalents: t.map("uint8"),              // talent → rangs
   dmChoices: t.array("string"),           // 3 talents proposés
   dmPicks: t.uint8().default(0),          // niveaux en attente de choix
+  // vision, étape 2
+  assault: t.boolean().default(false),     // grilles du cœur levées (assaut final)
+  doctrine: t.string().default("necro"),   // doctrine du Maître (choisie au salon)
+  rg: Reign,                               // siège, marées, sorts de doctrine (sous-état : GameState est limité à 64 champs)
+  annexes: t.map(Annex),
+  herses: t.map(Herse),
   features: t.map(Feature),
   zones: t.map(Zone),
   players: t.map(Player),

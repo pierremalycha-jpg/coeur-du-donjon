@@ -10,7 +10,7 @@
 //    chiffres de dégâts, noms des alliés.
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
-import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
+import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
@@ -566,11 +566,13 @@ export class FpsMode {
         // cible sous le réticule
         if (alive && dist < 9 * TILE && Math.abs(rel) < bestAim && lineOfSight(sc.grid!, cx, cy, m.x, m.y)) {
           bestAim = Math.abs(rel);
-          this.target = { name: MONSTERS[m.kind as MonsterKind]?.name ?? "", hp: m.hp / Math.max(1, m.maxHp) };
+          this.target = { name: m.nem ? `${m.nemName}, Némésis` : MONSTERS[m.kind as MonsterKind]?.name ?? "", hp: m.hp / Math.max(1, m.maxHp) };
         }
         // à portée de mêlée
         const def = MONSTERS[m.kind as MonsterKind];
         if (melee && alive && dist < reach.range + (def?.radius ?? 12) && (Math.abs(rel) < reach.halfArc || dist < (def?.radius ?? 12) + HERO.radius + 4)) this.inReach = true;
+        if (m.nem) sp.aura = 0xff8030;
+        if (m.cry > 0) sp.aura = 0xff4020;
         if (id === possessed) {
           sp.aura = 0x9a6cff;
           lights.push({ x: m.x, y: m.y, r: 3 * TILE, k: 0.5 });
@@ -663,6 +665,18 @@ export class FpsMode {
       if (f?.kind === "lever" && f.v < 2 && near(f.x, f.y, 24)) this.beams.push({ x: f.x, y: f.y });
       for (const d of v.deco) add(d);
       if (v.glow.visible && near(v.glow.x, v.glow.y)) lights.push({ x: v.glow.x, y: v.glow.y, r: v.glow.displayWidth / 2, k: 0.5 * v.glow.alpha });
+    });
+    // Salles annexées : l'autel du Maître luit à la couleur de sa fonction ; cercle de purification au sol
+    sc.annexViews.forEach((v, id) => {
+      const a = s.annexes?.get(id);
+      if (!a) return;
+      const sp = add(v.img);
+      if (sp) sp.size = 0.8;
+      if (a.v >= 2) return;
+      const col = (v.img as any).tintTopLeft ?? 0xb060ff;
+      lights.push({ x: a.x, y: a.y, r: 3 * TILE, k: 0.6 });
+      decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: col, a: 0.12 + 0.25 * a.v, prog: a.v > 0 ? a.v : undefined });
+      decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: col, a: 0.6, ring: true });
     });
     // Cœur du donjon
     if (sc.heartImg) {

@@ -140,8 +140,10 @@ await sleep(300);
 // ── Bourrasque : repousse ───────────────────────────────────
 const g0 = { x: heroP().x, y: heroP().y };
 dm.send("test", { mana: 120 });
+dm.send("test", { doctrine: "warlord" }); await sleep(100);
 dm.send("dm", { a: "spell", k: "gust", x: g0.x - 30, y: g0.y }); await sleep((SPELLS.gust.delay + 0.6) * 1000);
 check(`Bourrasque : héros repoussé de ${Math.round(Math.hypot(heroP().x - g0.x, heroP().y - g0.y))} px`, Math.hypot(heroP().x - g0.x, heroP().y - g0.y) > 30);
+dm.send("test", { doctrine: "necro" });
 
 // ── Caisse : saisie, lancer, impact ─────────────────────────
 dm.send("test", { heroHp: 999, mana: 120 });

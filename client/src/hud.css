@@ -220,3 +220,32 @@ body #palette .slot > span.champ-badge { display: block; position: absolute; rig
 #loot-card .lc-foot em { color: #7dff8a; font-style: normal; }
 #loot-card kbd { border: 1px solid #a89f90; border-radius: 3px; padding: 0 4px; color: #fff; }
 #loot-card .lc-hold { position: absolute; left: 0; bottom: 0; height: 3px; width: calc(var(--hold, 0) * 100%); background: var(--rar); }
+
+/* ── Siège du cœur : trois défenses au choix (Maître) ── */
+#siege-pick { position: absolute; top: 330px; left: 50%; transform: translateX(-50%); display: none; flex-direction: column; align-items: center; gap: 6px; padding: 10px 14px; background: rgba(20, 8, 16, .88); border: 1px solid #c04060; border-radius: 8px; box-shadow: 0 0 24px rgba(200, 40, 80, .35); pointer-events: auto; z-index: 6; }
+#siege-pick.on { display: flex; animation: siegeIn .35s ease-out; }
+#siege-pick h4 { margin: 0; font-size: 15px; color: #ffb0c0; letter-spacing: .5px; }
+#siege-pick .opts { display: flex; gap: 8px; }
+#siege-pick button { width: 190px; text-align: left; padding: 8px 10px; background: #2a1020; border: 1px solid #803050; color: #f0dde4; border-radius: 6px; cursor: pointer; font: inherit; font-size: 12px; line-height: 1.3; }
+#siege-pick button:hover { background: #401830; border-color: #ff6090; }
+#siege-pick button b { display: block; font-size: 14px; color: #ffd0a0; margin-bottom: 3px; }
+#siege-pick small { color: #c8a0b0; font-size: 12px; }
+#siege-pick.wait button { pointer-events: none; opacity: .75; }
+@keyframes siegeIn { from { opacity: 0; transform: translate(-50%, -12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+/* ── Marées (Maître) ── */
+#tide { display: none; align-items: center; gap: 6px; font-size: 13px; color: #d8c8ff; text-shadow: 0 1px 2px #000; padding: 2px 8px; border: 1px solid #4a3a70; border-radius: 12px; background: rgba(16, 10, 30, .7); cursor: pointer; pointer-events: auto; }
+#tide.on { display: flex; }
+#tide i { width: 10px; height: 10px; border-radius: 50%; background: #7a60ff; box-shadow: 0 0 6px #7a60ff; }
+#tide.hold { border-color: #ff9040; color: #ffd0a0; }
+#tide.hold i { background: #ff9040; box-shadow: 0 0 8px #ff9040; animation: tidePulse .8s infinite alternate; }
+#tide b { font-size: 11px; padding: 0 4px; border: 1px solid currentColor; border-radius: 3px; opacity: .8; }
+@keyframes tidePulse { to { transform: scale(1.4); } }
+
+/* ── Récit de fin de partie ── */
+.es-story { list-style: none; margin: 6px 0 8px; padding: 0; font-size: 12px; text-align: left; max-height: 150px; overflow-y: auto; }
+.es-story li { padding: 2px 0; color: #d8cce0; border-bottom: 1px solid rgba(255,255,255,.05); }
+.es-story time { display: inline-block; width: 38px; color: #8a7a9a; font-variant-numeric: tabular-nums; }
+.es-story .k-nemdown, .es-story .k-nemesis { color: #ffb070; }
+.es-story .k-siege, .es-story .k-gates { color: #ff90a8; }
+.es-story .k-purify { color: #a0e8ff; }
+.es-story .k-end { color: #fff; font-weight: bold; }

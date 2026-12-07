@@ -77,6 +77,11 @@ export function renderEndStats(box: HTMLElement, st: EndStats | null, meId: stri
       + `<line x1="0" y1="${Hh / 2}" x2="${W}" y2="${Hh / 2}" stroke="rgba(255,255,255,.15)" stroke-dasharray="3 3"/>`
       + `<polyline points="${pts}" fill="none" stroke="#ff5060" stroke-width="2"/></svg><small>Cœur au fil de la partie</small></div>`;
   }
+  // récit : les moments marquants, dans l'ordre (leviers, siège, Némésis, marées lâchées…)
+  const story = (st as any).story as { t: number; k: string; text: string }[] | undefined;
+  if (story?.length) {
+    html += `<ol class="es-story">${story.map((e) => `<li class="k-${esc(e.k)}"><time>${clock(e.t)}</time> ${esc(e.text)}</li>`).join("")}</ol>`;
+  }
   const H = st.heroes;
   if (H.length) {
     const showHeal = H.some((h) => h.heal > 0);

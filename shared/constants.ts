@@ -468,7 +468,7 @@ export const auraRadius = (p: Perks) => SKILLS.auraRadius * (1 + 0.4 * perkCount
 export const splashRadius = (p: Perks) => HERO_PROJ.fire.splash * (1 + 0.4 * perkCount(p, "inferno"));
 
 // ── Sorts du Maître du Donjon (phase d'exploration uniquement) ─
-export type SpellKind = "dark" | "curse" | "rocks" | "freeze" | "gust";
+export type SpellKind = "dark" | "curse" | "rocks" | "freeze" | "gust" | "raise" | "warcry";
 export const SPELL_IDS: SpellKind[] = ["dark", "curse", "rocks", "freeze", "gust"];
 export const SPELLS = {
   dark: {
@@ -498,6 +498,9 @@ export const SPELLS = {
     name: "Bourrasque", cost: 25, cd: 14, delay: 0.7, radius: 110, dmg: 6, knock: 900,
     desc: "Un souffle repousse les héros loin du point visé : vers un piège, la lave ou tes monstres",
   },
+  // pouvoirs exclusifs des doctrines (vision C4)
+  raise: { name: "Relever les morts", cost: 35, cd: 18, radius: 4 * TILE, n: 5, desc: "Nécromant : relève jusqu'à 5 squelettes tombés autour du point visé" },
+  warcry: { name: "Cri de guerre", cost: 30, cd: 20, radius: 5 * TILE, dur: 8, desc: "Seigneur de guerre : tes monstres autour du point visé gagnent +40 % de vitesse et +30 % de dégâts pendant 8 s" },
 } as const;
 
 /** Rayon de vision des héros selon les Ténèbres (dark = temps restant) et la Lanterne. */
@@ -748,4 +751,86 @@ export const CRATE = {
   crate: { radius: 42, dmg: 22, knock: 460 },
   barrel: { radius: 64, dmg: 30, knock: 560 },
   liftZ: 26,                  // px de hauteur quand la main la tient (les héros la voient flotter)
+};
+
+// ═════════════════════════════════════════════════════════════
+//  Vision du 07/12, étape 2 : « le Maître règne jusqu'au bout »
+// ═════════════════════════════════════════════════════════════
+
+// ── C9 · Siège du cœur en 3 paliers ─────────────────────────────
+// À l'ouverture des grilles puis à 66 % et 33 % des PV du cœur, le Maître choisit une défense parmi 3.
+export type SiegeKind = "boss" | "collapse" | "horde";
+export const SIEGE_IDS: SiegeKind[] = ["boss", "collapse", "horde"];
+export const SIEGE = {
+  at: [1, 0.66, 0.33],      // paliers (part des PV du cœur ; 1 = ouverture des grilles)
+  choose: 12,               // s pour choisir, sinon la première défense est prise
+  shield: 8,                // s de bouclier du cœur (« réveil » quand le boss est déjà levé)
+  collapse: 15,             // s pendant lesquelles les grilles retombent
+  hordeMult: 2,             // horde = 2 meutes de squelettes, gratuites
+  info: {
+    boss: { name: "Réveil du gardien", desc: "Ton boss se lève tout de suite (s'il est déjà levé : le cœur est invulnérable 8 s)." },
+    collapse: { name: "Effondrement", desc: "Les grilles retombent 15 s : le cœur est hors d'atteinte, les héros sont coupés en deux." },
+    horde: { name: "Renfort de la horde", desc: "Deux meutes de squelettes surgissent près des héros, et toutes tes marées sont lâchées." },
+  } as Record<SiegeKind, { name: string; desc: string }>,
+};
+
+// ── C7 · Marées des repaires ────────────────────────────────────
+// Les repaires ne produisent plus en continu : une marée toutes les 40 s, annoncée aux héros par un grondement.
+// Le Maître peut retenir jusqu'à 2 marées (les repaires gonflent à vue) pour les lâcher au moment choisi (touche X).
+export const TIDE = { every: 40, warn: 2, maxHeld: 2, first: 6, heldCap: 0.5 };
+
+// ── C6 · Territoire : salles annexées, purifiables par les héros ─
+export type AnnexKind = "nest" | "ossuary" | "altar";
+export const ANNEX_IDS: AnnexKind[] = ["nest", "ossuary", "altar"];
+export const ANNEX = {
+  max: 3,
+  prepCost: 80, cost: 60,         // or en préparation, mana ensuite
+  purify: 3,                      // s sur l'autel de la salle vidée de ses monstres
+  radius: 1.4 * TILE,             // rayon de l'autel
+  nest: 1.4,                      // × production des repaires de la salle
+  altarMana: 1,                   // mana/s
+  info: {
+    nest: { name: "Nid", desc: "Les repaires de la salle produisent 40 % de monstres en plus à chaque marée." },
+    ossuary: { name: "Ossuaire", desc: "Les squelettes tués dans la salle se relèvent une fois, 3 s plus tard." },
+    altar: { name: "Autel noir", desc: "+1 mana par seconde tant que la salle n'est pas purifiée." },
+  } as Record<AnnexKind, { name: string; desc: string }>,
+};
+export const isAnnexKind = (k: unknown): k is AnnexKind => typeof k === "string" && (ANNEX_IDS as string[]).includes(k);
+
+// ── C13-B · Herses posées par le Maître ─────────────────────────
+// En préparation, sur un goulet (2 à 4 cases de large) qui laisse toujours un autre chemin.
+// En partie, un clic de la main l'abaisse 15 s (recharge 40 s), après 0,6 s d'annonce.
+export const HERSE = { max: 4, prepCost: 40, maxLen: 4, down: 15, cd: 40, warn: 0.6 };
+
+// ── C4 · Doctrines du Maître (choisies au salon, affichées aux héros) ──
+export type DoctrineKind = "necro" | "warlord";
+export const DOCTRINE_IDS: DoctrineKind[] = ["necro", "warlord"];
+export const DOCTRINES: Record<DoctrineKind, { name: string; passive: string; spells: string[]; annex: AnnexKind; weak: string }> = {
+  necro: {
+    name: "Nécromant",
+    passive: "Un squelette sur trois se relève une fois après sa mort.",
+    spells: ["dark", "raise"],
+    annex: "ossuary",
+    weak: "Ses monstres ont 10 % de PV en moins.",
+  },
+  warlord: {
+    name: "Seigneur de guerre",
+    passive: "Champions : +1 en même temps et +25 % de PV.",
+    spells: ["gust", "warcry"],
+    annex: "nest",
+    weak: "Ses pièges coûtent 30 % de plus.",
+  },
+};
+export const isDoctrine = (k: unknown): k is DoctrineKind => typeof k === "string" && (DOCTRINE_IDS as string[]).includes(k);
+export const NECRO_RISE = 0.33;
+export const WARCRY = { speed: 1.4, dmg: 1.3 };
+
+// ── C10 · Némésis ───────────────────────────────────────────────
+export const NEMESIS = { hp: 1.5, xp: 3 };
+const NEM_A = ["Grokk", "Morvax", "Skarn", "Vilgor", "Thrask", "Uldra", "Brok", "Zéphyr", "Kragg", "Ossian"];
+const NEM_B = ["Mangeur d'Archères", "Briseur de Boucliers", "Fléau des Mages", "Tueur de Prêtres", "Croque-Héros", "l'Implacable", "le Rancunier"];
+export const nemesisName = (cls: string, seed: number) => {
+  const a = NEM_A[seed % NEM_A.length];
+  const b = cls === "ranger" ? NEM_B[0] : cls === "warrior" ? NEM_B[1] : cls === "mage" ? NEM_B[2] : cls === "priest" ? NEM_B[3] : NEM_B[4 + (seed % 3)];
+  return `${a}, ${b}`;
 };

@@ -19,7 +19,7 @@ for (let k = 0; k < 6 && !grid; k++) {
   for (const c of [dm, hero]) for (const t of ["fx", "mimics", "err", "stats", "renown"]) c.onMessage(t, () => {});
   dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" }); hero.send("cls", { cls: "warrior" });
   await sleep(300);
-  dm.send("start"); await sleep(500);
+  dm.send("doctrine", { k: "warlord" }); await sleep(100); dm.send("start"); await sleep(500);
   s = dm.state;
   if (s.tiles.includes(String.fromCharCode(48 + CHASM))) grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
   else { await hero.leave(); await dm.leave(); }

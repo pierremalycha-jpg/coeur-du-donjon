@@ -91,7 +91,9 @@
         <div class="pick-row"><h3>Boss</h3><div id="boss-pick" class="boss-pick"></div></div>
         <div class="pick-row"><h3>Lieu</h3><div id="biome-pick" class="biome-pick"></div></div>
         <div class="pick-row"><h3>Durée</h3><div id="time-pick" class="time-pick"></div></div>
+        <div class="pick-row"><h3>Doctrine</h3><div id="doc-pick" class="biome-pick"></div></div>
         <p id="boss-desc" class="boss-desc"></p>
+        <p id="doc-desc" class="boss-desc"></p>
         <p id="biome-desc" class="boss-desc"></p>
         <details id="dm-meta">
           <summary><span>Renommée</span> <span id="meta-title"></span></summary>
@@ -125,6 +127,7 @@
     </div>
     <ul id="team"></ul>
     <div id="banner"></div>
+    <div id="siege-pick"><h4></h4><div class="opts"></div><small></small></div>
     <div id="countdown"></div>
 
     <div id="hero-hud">
@@ -159,6 +162,7 @@
             <div class="bar xp"><div id="dm-xp"></div></div>
             <div id="dm-tal"></div>
           </div>
+          <div id="tide" title="Marées : toutes les 40 s, tes repaires lâchent leurs monstres d'un coup. X : retenir la prochaine (jusqu'à 2) pour lâcher une grosse vague plus tard ; X de nouveau : tout lâcher maintenant."><i></i><span></span><b>X</b></div>
           <span id="dm-hint"></span>
           <button id="btn-ready" class="primary small">Ouvrir le donjon</button>
         </div>
@@ -248,6 +252,7 @@
           <li><b>Brisez le cœur</b>. S'il se réveille, abattez d'abord son boss.</li>
           <li>Les <b>champions</b> (nom en couleur, couronne) gardent des lieux clés : leur attaque spéciale est toujours annoncée au sol. Vaincus, ils lâchent un coffre. Un cercle de <b>givre</b> ou une caisse qui arrive : sortez de la zone.</li>
           <li><b>Gardez la sortie</b> : arrêtez les <b>pillards</b> (orange sur la carte) avant la porte. Mieux vaut y aller à deux.</li>
+          <li><b>Salles annexées</b> (autel coloré) : videz la salle de ses monstres et restez sur l'autel pour la <b>purifier</b> : un coffre. Un <b>grondement</b> annonce une marée de monstres. Le monstre qui vous met K.O. devient votre <b>Némésis</b> : abattez-le pour un gros butin.</li>
         </ol>
         <dl class="keys">
           <dt><kbd>Souris</kbd> <kbd>←</kbd><kbd>→</kbd></dt><dd>Regarder (à gauche, à droite, en haut, en bas) et viser (clic pour capturer la souris)</dd>
@@ -265,8 +270,12 @@
       <div class="howto-page" id="howto-dm" hidden>
         <p class="goal">Protège le <b>Cœur</b> jusqu'à la fin du temps, ou <b>envahis le monde extérieur</b>.</p>
         <ol class="steps">
-          <li><b>Préparation</b> : pose des <b>repaires</b> et des pièges avec ton or, puis ouvre le donjon.</li>
-          <li>Un <b>repaire</b> produit des monstres en continu. Il monte de rang avec ton niveau (I à IV) : la fin de partie devient une marée.</li>
+          <li><b>Au salon</b>, choisis ta <b>doctrine</b> : Nécromant ou Seigneur de guerre (deux sorts, une annexe moins chère, une faiblesse que les héros connaissent).</li>
+          <li><b>Préparation</b> (90 s) : pose des <b>repaires</b>, des pièges, des <b>herses</b> en travers des couloirs, et <b>annexe</b> des salles. L'or non dépensé devient de la mana.</li>
+          <li>Les repaires lâchent leurs monstres par <b>marées</b>, toutes les 40 s. <kbd>X</kbd> retient une marée (jusqu'à 2) pour une grosse vague au bon moment.</li>
+          <li><b>Salles annexées</b> : Nid (+40 % de monstres), Ossuaire (les squelettes se relèvent), Autel noir (+1 mana/s). Les héros les purifient en restant sur l'autel, salle vidée.</li>
+          <li><b>Siège</b> : quand les grilles s'ouvrent, puis à 66 % et 33 % du cœur, choisis une défense (réveil du gardien, effondrement, horde).</li>
+          <li>Le monstre qui met un héros K.O. devient sa <b>Némésis</b> : plus fort, il le traque.</li>
           <li><b>En partie</b>, dépense ta mana : nouveaux repaires hors de vue des héros, et sorts.</li>
           <li><b>Invasion</b> (<kbd>V</kbd>) : lâche des pillards vers la sortie. Jauge pleine : tu gagnes. Chambre du cœur ouverte : <b>assaut final</b>, V lâche une horde sur les héros et tous tes rejetons foncent sur eux.</li>
           <li><b>Champions</b> (<kbd>B</kbd>) : des mini-boss qui gardent un lieu, dès la préparation. <kbd>B</kbd> encore : champion suivant.</li>
@@ -277,7 +286,8 @@
           <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Repaires : squelettes, archers, ogres, nécromanciens</dd>
           <dt><kbd>5</kbd>–<kbd>8</kbd></dt><dd>Pièges : pointes, flammes, trappe, mimique (sur un coffre)</dd>
           <dt><kbd>B</kbd></dt><dd>Champion : ogre, roi des os, chevalier noir</dd>
-          <dt><kbd>9</kbd><kbd>0</kbd> <kbd>G</kbd><kbd>F</kbd></dt><dd>Sorts · 9 : Ténèbres · 0 : Marquer une proie · G : Gel · F : Bourrasque</dd>
+          <dt><kbd>0</kbd> <kbd>G</kbd> <kbd>9</kbd><kbd>F</kbd><kbd>J</kbd></dt><dd>Sorts · 0 : Marquer une proie · G : Gel · Nécromant : 9 Ténèbres, J Relever les morts · Seigneur de guerre : F Bourrasque, J Cri de guerre</dd>
+          <dt><kbd>C</kbd> <kbd>H</kbd> <kbd>X</kbd></dt><dd>Annexer une salle (C encore : fonction suivante) · herse (préparation ; en jeu, clic dessus pour l'abaisser) · retenir / lâcher les marées</dd>
           <dt><kbd>V</kbd></dt><dd>Meute de pillards (invasion), puis horde pendant l'assaut final</dd>
           <dt><kbd>Clic gauche</kbd></dt><dd>Poser · main vide : déplacer un piège, gifler un monstre, lancer une caisse</dd>
           <dt><kbd>Clic droit</kbd></dt><dd>Annuler</dd>
