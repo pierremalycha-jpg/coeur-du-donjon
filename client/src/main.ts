@@ -683,7 +683,7 @@ function onFx(m: any) {
     banner(`<span class="rar ${d.rarity}">${d.rarity === "epic" ? "Relique légendaire" : "Arme rare"}</span>${d.name}<small>${d.desc}</small>`, 2600, `items/${m.k}`);
   }
   if (m.t === "read" && mine) banner(`Grimoire : ${m.n}<small>${m.d} — 3 charges, touche F</small>`, 2600, "items/library");
-  if (m.t === "forge" && mine) banner(`Arme forgée +${m.l} !<small>${m.w ? "Dégâts et effet de ton arme renforcés" : "+5 dégâts (trouve une arme rare pour en profiter encore plus)"}</small>`, 2400, "items/forge");
+  if (m.t === "forge" && mine) banner(`Arme reforgée !<small>${m.af ? `Affixe relancé : ${m.af}` : "Son affixe le plus faible est relancé"}</small>`, 2400, "items/forge");
   if (m.t === "phoenix" && mine) banner("Renaissance !<small>La Plume de phénix t'a relevé… elle est consumée</small>", 2400, "items/phoenix");
   if (m.t === "free") {
     if (meRole === "dm") banner("Le prisonnier s'est évadé !<small>Un chevalier combat désormais aux côtés des héros</small>", 2400, "items/prison");

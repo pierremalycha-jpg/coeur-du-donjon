@@ -7,7 +7,7 @@
 //    pièges ; un clic sur la carte y envoie la caméra.
 // ─────────────────────────────────────────────────────────────
 import { HERO_COLORS, TILE, isBoss, isChamp, CHAMP_INFO, type ChampKind } from "../../shared/constants";
-import { CHASM, FLOOR, GATE, LAVA, WALL, WATER } from "../../shared/dungeon";
+import { CHASM, FLOOR, GATE, LAVA, WALL, WATER, lineOfSight } from "../../shared/dungeon";
 import { LAIR_TINT, type GameScene } from "./GameScene";
 import "./minimap.css";
 
@@ -85,6 +85,9 @@ export function installMinimap(scene: GameScene) {
         if (explored[i]) continue;
         const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
         if (dx * dx + dy * dy > r2) continue;
+        // pas à travers les murs : on ne dévoile que ce que l'équipe voit (un mur, depuis sa face visible)
+        const dl = Math.hypot(dx, dy) || 1, back = scene.grid && scene.grid.tileAt(x, y) === WALL ? 0.7 : 0;
+        if (scene.grid && !lineOfSight(scene.grid, cx * TILE, cy * TILE, (x + 0.5 - dx / dl * back) * TILE, (y + 0.5 - dy / dl * back) * TILE)) continue;
         explored[i] = 1;
         fogImg!.data[i * 4 + 3] = 0;
         fogDirty = true;

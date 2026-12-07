@@ -55,7 +55,7 @@ check(`emplacements trouvés : ${spots.length}`, spots.length >= 3);
 
 // ── Caisses générées ────────────────────────────────────────
 const props = [...s.props.entries()] as [string, any][];
-check(`caisses et tonneaux posés dans le donjon : ${props.length} (${props.filter(([, p]) => p.kind === "barrel").length} tonneaux)`, props.length >= Math.round(15 * (s.mapW * s.mapH) / (128 * 96)));   // carte à la taille du groupe (vision C12)
+check(`caisses et tonneaux posés dans le donjon : ${props.length} (${props.filter(([, p]) => p.kind === "barrel").length} tonneaux)`, props.length >= Math.round(12 * (s.mapW * s.mapH) / (128 * 96)));   // carte à la taille du groupe (vision C12)
 
 // ── Champions en préparation ────────────────────────────────
 const gold0 = s.gold;

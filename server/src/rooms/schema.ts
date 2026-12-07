@@ -182,6 +182,7 @@ export const Reign = schema({
   tideHeld: t.uint8().default(0),          // marées retenues
   cdRaise: t.float32().default(0),
   cdWarcry: t.float32().default(0),
+  chokes: t.string().default(""),          // seuils à herse « tx,ty;… » (milieux, en tuiles), désignés par le générateur
 }, "Reign");
 export type Reign = SchemaType<typeof Reign>;
 
@@ -203,7 +204,6 @@ export const GameState = schema({
   dark: t.float32().default(0),            // s restantes de Ténèbres
   cdDark: t.float32().default(0),          // recharges des sorts du Maître
   cdCurse: t.float32().default(0),
-  cdRocks: t.float32().default(0),
   cdFreeze: t.float32().default(0),
   cdGust: t.float32().default(0),
   cdChamp: t.float32().default(0),         // s avant de pouvoir poser un autre champion

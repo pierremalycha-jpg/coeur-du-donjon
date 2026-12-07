@@ -212,7 +212,6 @@ const dmLoop = every(() => {
     return;
   }
   // sorts du Maître (quand ils sont prêts et que la mana le permet)
-  if (s.cdRocks <= 0 && s.mana >= 50 && Math.random() < 0.5) { dm.send("dm", { a: "spell", k: "rocks", x: me.x, y: me.y }); return; }
   if (s.cdCurse <= 0 && s.mana >= 60) { dm.send("dm", { a: "spell", k: "curse", x: me.x + 10, y: me.y }); return; }
   if (s.cdDark <= 0 && s.mana >= 75) { dm.send("dm", { a: "spell", k: "dark", x: me.x, y: me.y }); return; }
   if (lairs) {

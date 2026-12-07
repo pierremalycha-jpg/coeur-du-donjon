@@ -46,6 +46,13 @@ check(`salle annexée (${s.annexes.size}), payée ${gold0 - s.gold} or`, s.annex
 // Herses : une refusée parce qu'elle couperait le donjon, une posée ailleurs
 gold0 = s.gold;
 const n0 = errs.length;
+// seuils désignés par le générateur (passages étroits à l'entrée des salles) : les seuls endroits permis
+const chokes = String(s.rg.chokes || "").split(";").filter(Boolean).map((p) => p.split(",").map(Number));
+check(`seuils à herse désignés (${chokes.length})`, chokes.length >= 6);
+const far = shuffled.find(([x, y]) => chokes.every(([cx, cy]) => Math.hypot(cx - x, cy - y) > 4));
+if (far) { dm.send("dm", { a: "herse", k: "herse", x: (far[0] + 0.5) * TILE, y: (far[1] + 0.5) * TILE }); await sleep(120); }
+check(`herse refusée hors d'un seuil (${errs.slice(n0).join(" / ") || "aucun refus"})`, errs.slice(n0).some((e) => e.includes("seuil")));
+// un seuil qui couperait le donjon (cul-de-sac) est refusé ; un autre est accepté
 const herseLine = (tx: number, ty: number) => {
   const line = (dx: number, dy: number) => {
     const out = [ty * g.w + tx];
@@ -66,17 +73,18 @@ const cuts = (line: number[]) => {
   const flow = bfs(test, ent);
   return test.tiles.some((t, i) => t === FLOOR && flow[i] < 0 && base[i] >= 0 && !line.includes(i));
 };
-const cutSpot = shuffled.find(([x, y]) => { const l = herseLine(x, y); return l && cuts(l); });
+const at = ([x, y]: number[]) => [Math.floor(x), Math.floor(y)] as const;
+const cutSpot = chokes.find((c) => { const l = herseLine(...at(c)); return l && cuts(l); });
 if (cutSpot) { dm.send("dm", { a: "herse", k: "herse", x: (cutSpot[0] + 0.5) * TILE, y: (cutSpot[1] + 0.5) * TILE }); await sleep(150); }
-check(`herse refusée quand elle couperait le donjon (${errs.slice(n0).join(" / ") || "aucun refus"})`, errs.slice(n0).some((e) => e.includes("couperait")));
-for (const [x, y] of shuffled) {
+check(`seuil en cul-de-sac refusé (${cutSpot ? errs.slice(n0).filter((e) => !e.includes("seuil")).join(" / ") || "aucun refus" : "aucun sur cette carte"})`, !cutSpot || errs.slice(n0).some((e) => e.includes("couperait")));
+for (const c of chokes) {
   if (s.herses.size) break;
-  const l = herseLine(x, y);
-  if (!l || cuts(l)) continue;
-  dm.send("dm", { a: "herse", k: "herse", x: (x + 0.5) * TILE, y: (y + 0.5) * TILE }); await sleep(40);
+  const l = herseLine(...at(c));
+  if (l && cuts(l)) continue;
+  dm.send("dm", { a: "herse", k: "herse", x: (c[0] + 0.5) * TILE, y: (c[1] + 0.5) * TILE }); await sleep(60);
 }
 await sleep(200);
-check(`herse posée (${s.herses.size}), payée ${gold0 - s.gold} or`, s.herses.size >= 1 && s.gold < gold0);
+check(`herse posée sur un seuil (${s.herses.size}), payée ${gold0 - s.gold} or`, s.herses.size >= 1 && s.gold < gold0);
 // un repaire, pour les marées
 for (const [x, y] of shuffled.slice(0, 300)) {
   if ([...s.monsters.values()].some((m: any) => m.kind === "lair")) break;
@@ -93,6 +101,8 @@ dm.send("test", { tideT: 0.05 }); await sleep(400);
 check(`marée mise en réserve (${s.rg.tideHeld})`, s.rg.tideHeld === 1 && (fx.tide ?? 0) === 0);
 const mons0 = s.monsters.size;
 dm.send("tide"); await sleep(400);
+check("marée annoncée avant de déferler", (fx.tide ?? 0) === 0 && (fx.rumble ?? 0) >= 1);
+await sleep(TIDE.warn * 1000 + 300);
 check(`marées lâchées d'un coup : ${s.monsters.size - mons0} monstres`, s.rg.tideHeld === 0 && (fx.tide ?? 0) === 1 && s.monsters.size > mons0);
 
 // Sorts de doctrine : le Cri de guerre est refusé au Nécromant
@@ -133,7 +143,7 @@ check(`siège, palier ${s.rg.siegeStep} : ${[...s.rg.siege].join(", ")}`, s.rg.s
 dm.send("siege", { k: "horde" }); await sleep(300);
 check("défense choisie (horde)", s.rg.siege.length === 0);
 dm.send("test", { heart: Math.round(s.heart.maxHp * 0.6) }); await sleep(400);
-check(`palier ${s.rg.siegeStep} proposé`, s.rg.siegeStep === 2 && s.rg.siege.length === 3);
+check(`palier ${s.rg.siegeStep} proposé sans redite (${[...s.rg.siege].join(", ")})`, s.rg.siegeStep === 2 && s.rg.siege.length === 2 && ![...s.rg.siege].includes("horde"));
 dm.send("siege", { k: "collapse" }); await sleep(300);
 check(`Effondrement : grilles retombées (${Math.round(s.rg.collapse)} s)`, s.rg.collapse > 0 && !s.assault);
 

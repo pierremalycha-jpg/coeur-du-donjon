@@ -63,8 +63,8 @@ t3 = Date.now();
 while (Date.now() - t3 < 3000 && !fx.forge) { dm.send("test", { tp: { x: G.x, y: G.y + 8 }, heroHp: 999 }); await sleep(100); }
 await sleep(150);
 const w1 = JSON.parse(me().gear[0] || "null");
-check(`forge : arme +${me().wl}, affixes ${w1 ? w1.a.map((a: any) => a[1]).join("/") : "?"} (avant ${w0 ? w0.a.map((a: any) => a[1]).join("/") : "?"})`,
-  (fx.forge ?? 0) === 1 && me().wl === 1 && !!w1 && w1.a.every((a: any, i: number) => a[1] >= w0.a[i][1]));
+check(`forge : un affixe relancé, sans bonus cumulé (+${me().wl}), affixes ${w1 ? w1.a.map((a: any) => a[1]).join("/") : "?"} (avant ${w0 ? w0.a.map((a: any) => a[1]).join("/") : "?"})`,
+  (fx.forge ?? 0) === 1 && me().wl === 0 && w1.a.filter((a: any, i: number) => a[1] !== w0.a[i][1]).length <= 1 && !!w1 && w1.a.every((a: any, i: number) => a[1] >= w0.a[i][1]));
 check("l'ancienne arme ne reste pas au sol", ![...s.pickups.values()].some((p: any) => p.kind === "item" && p.data === JSON.stringify(w0)));   // (les objets de l'Épreuve, eux, attendent)
 
 console.log(ok ? "\nTout est bon." : "\nCertains contrôles ont échoué.");

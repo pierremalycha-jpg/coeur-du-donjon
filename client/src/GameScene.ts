@@ -89,7 +89,7 @@ const isTeam = (p: any) => p.role === "hero" || p.role === "ally";
 
 /** Recharge restante d'un sort (lue dans l'état synchronisé). */
 export function spellCd(s: any, k: string): number {
-  return k === "dark" ? s.cdDark : k === "curse" ? s.cdCurse : k === "freeze" ? s.cdFreeze : k === "gust" ? s.cdGust : k === "raise" ? s.rg?.cdRaise : k === "warcry" ? s.rg?.cdWarcry : s.cdRocks;
+  return k === "dark" ? s.cdDark : k === "curse" ? s.cdCurse : k === "freeze" ? s.cdFreeze : k === "gust" ? s.cdGust : k === "raise" ? s.rg?.cdRaise : k === "warcry" ? s.rg?.cdWarcry : 0;
 }
 export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any, nHeroes = 4, doctrine = "") {
   if (t.a === "spell") return SPELLS[t.k as SpellKind].cost;
@@ -1685,12 +1685,14 @@ export class GameScene extends Phaser.Scene {
     if (!g) return;
     if (!this.shapeG) this.shapeG = this.add.graphics().setDepth(1.5);
     const sg = this.shapeG; sg.clear();
-    // anneaux : vestibule bleuté, abords du cœur rougeoyants (le Maître lit où ses repaires valent le plus)
-    if (this.role === "dm" && s.entranceX > 0 && s.heart) {
+    // anneaux : vestibule bleuté, abords du cœur rougeoyants (le Maître lit où ses repaires valent le plus,
+    // les héros sentent qu'ils approchent du cœur : teinte plus discrète pour eux)
+    const ringA = this.role === "dm" ? 0.07 : 0.045;
+    if (s.entranceX > 0 && s.heart) {
       const rf = ringField(g, { tx: Math.floor(s.entranceX / TILE), ty: Math.floor(s.entranceY / TILE) }, { tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) });
       for (let i = 0; i < rf.length; i++) {
         if (rf[i] !== 0 && rf[i] !== 2) continue;
-        sg.fillStyle(rf[i] === 0 ? 0x60a0ff : 0xff4030, 0.07).fillRect((i % g.w) * TILE, Math.floor(i / g.w) * TILE, TILE, TILE);
+        sg.fillStyle(rf[i] === 0 ? 0x60a0ff : 0xff4030, ringA).fillRect((i % g.w) * TILE, Math.floor(i / g.w) * TILE, TILE, TILE);
       }
     }
     for (let i = 0; i < g.tiles.length; i++) {
@@ -1732,8 +1734,13 @@ export class GameScene extends Phaser.Scene {
       v.g.clear();
       v.img.setTexture(pure ? "altar_used" : "altar").setAlpha(pure ? 0.6 : 1);
       v.glow.setVisible(!pure).setAlpha(0.4 + 0.25 * Math.sin(t * 2.4));
-      v.label?.setText(pure ? "Purifiée" : ANNEX.info[a.kind as AnnexKind]?.name ?? "").setVisible(this.role !== "hero" || settings.heroView !== "fps");
-      if (pure) return;
+      v.label?.setText(pure ? "Purifiée" : ANNEX.info[a.kind as AnnexKind]?.name ?? "").setVisible(true);
+      if (pure) {
+        // salle reprise par les héros : liseré doré, lisible pour tous
+        v.g.lineStyle(3, 0xffd870, 0.55).strokeRect(a.rx * TILE + 3, a.ry * TILE + 3, a.rw * TILE - 6, a.rh * TILE - 6);
+        v.g.fillStyle(0xffd870, 0.06).fillRect(a.rx * TILE, a.ry * TILE, a.rw * TILE, a.rh * TILE);
+        return;
+      }
       // la salle annexée : liseré à la couleur de sa fonction, et l'autel à purifier
       v.g.lineStyle(3, col, 0.5 + 0.15 * Math.sin(t * 2)).strokeRect(a.rx * TILE + 3, a.ry * TILE + 3, a.rw * TILE - 6, a.rh * TILE - 6);
       v.g.fillStyle(col, 0.08).fillRect(a.rx * TILE, a.ry * TILE, a.rw * TILE, a.rh * TILE);
@@ -1749,6 +1756,15 @@ export class GameScene extends Phaser.Scene {
     if (!this.herseG) this.herseG = this.add.graphics().setDepth(9);
     const g = this.herseG; g.clear();
     if (!this.grid) return;
+    // seuils à herse : marqués pour le Maître pendant la préparation (les seuls endroits où poser une herse)
+    if (this.role === "dm" && s.phase === "prep" && s.rg?.chokes) {
+      const hot = this.tool?.a === "herse";
+      for (const c of this.chokeList()) {
+        const x = (c.tx + 0.5) * TILE, y = (c.ty + 0.5) * TILE;
+        g.lineStyle(2, 0xc0c0d8, hot ? 0.75 + 0.2 * Math.sin(t * 4) : 0.25).strokeRect(x - 9, y - 9, 18, 18);
+        if (hot) g.lineStyle(2, 0xc0c0d8, 0.6).beginPath().moveTo(x - 5, y - 9).lineTo(x - 5, y + 9).moveTo(x + 5, y - 9).lineTo(x + 5, y + 9).strokePath();
+      }
+    }
     // écluses (Égouts) : une vanne au mur ; le Maître la voit prête ou en recharge
     s.sluices?.forEach((z: any) => {
       const ready = z.cd <= 0, on = z.down > 0;
@@ -2207,6 +2223,12 @@ export class GameScene extends Phaser.Scene {
     return best;
   }
 
+  private chokeCache = { k: "", v: [] as { tx: number; ty: number }[] };
+  chokeList() {
+    const k = this.state.rg?.chokes ?? "";
+    if (k !== this.chokeCache.k) this.chokeCache = { k, v: k ? k.split(";").map((p: string) => { const [tx, ty] = p.split(",").map(Number); return { tx, ty }; }) : [] };
+    return this.chokeCache.v;
+  }
   herseNear(x: number, y: number): string | null {
     let best: string | null = null, bd = 1.5 * TILE;
     this.state.herses?.forEach((hz: any, id: string) => { const d = Math.hypot(hz.x - x, hz.y - y); if (d < bd) { bd = d; best = id; } });
@@ -2315,7 +2337,8 @@ export class GameScene extends Phaser.Scene {
     if (this.tool.a === "herse") {
       if (s.phase === "run") return this.herseNear(x, y) ? null : "Vise une de tes herses pour l'abaisser.";
       if ((s.herses?.size ?? 0) >= HERSE.max) return `Pas plus de ${HERSE.max} herses.`;
-      return g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE)) ? null : "Vise le sol d'un passage étroit.";
+      const tx = x / TILE - 0.5, ty = y / TILE - 0.5;
+      return this.chokeList().some((c) => Math.hypot(c.tx - tx, c.ty - ty) < 2.2) ? null : "Vise un seuil marqué (passage étroit à l'entrée d'une salle).";
     }
     if (this.tool.a === "annex") return g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE)) ? null : "Vise une salle.";
     if (this.tool.a === "champ") {
@@ -3212,7 +3235,7 @@ export class GameScene extends Phaser.Scene {
         const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
         this.sparks(m.x, m.y - 12, 0, -1, 0xffb040, 20, 260);
         this.ring(m.x, m.y, 36, 0xff9040, 400);
-        this.floatText(x, y - 34, `Arme forgée +${m.l} !`, "#ffb060", 16, 1600);
+        this.floatText(x, y - 34, "Arme reforgée !", "#ffb060", 16, 1600);
         if (this.heroCanSee(m.x, m.y)) this.shake(120, 0.004);
         play("anvil", m);
         break;

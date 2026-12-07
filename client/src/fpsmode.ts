@@ -672,7 +672,15 @@ export class FpsMode {
       if (!a) return;
       const sp = add(v.img);
       if (sp) sp.size = 0.8;
-      if (a.v >= 2) return;
+      if (a.v >= 2) {
+        // salle purifiée : braseros dorés aux quatre coins et cercle sacré au sol, lisibles de loin
+        lights.push({ x: a.x, y: a.y, r: 3.5 * TILE, k: 0.7 });
+        decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: 0xffd870, a: 0.18 });
+        decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: 0xffe8a0, a: 0.7, ring: true });
+        for (const [cx, cy] of [[a.rx + 1, a.ry + 1], [a.rx + a.rw - 2, a.ry + 1], [a.rx + 1, a.ry + a.rh - 2], [a.rx + a.rw - 2, a.ry + a.rh - 2]])
+          lights.push({ x: (cx + 0.5) * TILE, y: (cy + 0.5) * TILE, r: 2 * TILE, k: 0.55 + 0.1 * Math.sin(performance.now() / 160 + cx) });
+        return;
+      }
       const col = (v.img as any).tintTopLeft ?? 0xb060ff;
       lights.push({ x: a.x, y: a.y, r: 3 * TILE, k: 0.6 });
       decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: col, a: 0.12 + 0.25 * a.v, prog: a.v > 0 ? a.v : undefined });
@@ -1076,6 +1084,15 @@ export class FpsMode {
     g.globalAlpha = 1;
     // autres leviers : petits losanges ternes (direction à vol d'oiseau)
     for (const o of gi.others) if (inBand(o.bearing)) this.diamond(g, xOf(o.bearing), cy, 5, "rgba(255,208,64,.45)");
+    // Némésis : le monstre qui m'a tué me traque, son cap est sur la boussole (pilier « duel lisible »)
+    sc.state.monsters?.forEach((mo: any) => {
+      if (mo.nem !== sc.me || mo.hp <= 0) return;
+      const a = Math.atan2(mo.y - sc.pred.y, mo.x - sc.pred.x);
+      const x = inBand(a) ? xOf(a) : (wrap(a - this.yaw) > 0 ? cx + BW / 2 - 8 : cx - BW / 2 + 8);
+      this.diamond(g, x, cy, 7 + 1.5 * Math.sin(now * 6), "#ff6030");
+      g.font = `bold 11px ${PIXEL_FONT}`; g.lineWidth = 3; g.strokeStyle = "#000";
+      g.strokeText("Némésis", x, cy - 18); g.fillStyle = "#ff9070"; g.fillText("Némésis", x, cy - 18);
+    });
     g.restore();
     // cap de l'objectif : losange sur la bande, ou flèche au bord s'il est derrière
     if (m) {

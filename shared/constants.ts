@@ -62,7 +62,7 @@ export const paceOf = (runTime: number) => Math.max(0.25, runTime / PACE_REF);
 export const heartPace = (runTime: number) => Math.pow(paceOf(runTime), 0.75);
 
 /** Salles spéciales placées par la génération du donjon. */
-export type FeatureKind = "fountain" | "altar" | "treasure" | "library" | "forge" | "prison" | "lever";
+export type FeatureKind = "fountain" | "altar" | "treasure" | "forge" | "lever";
 export const ROOMS = {
   // Fontaine de soin : soigne les héros proches, puis se tarit (se remplit lentement)
   fountain: { radius: 1.7 * TILE, heal: 14, capacity: 260, refill: 2.5 },
@@ -484,8 +484,8 @@ export const auraRadius = (p: Perks) => SKILLS.auraRadius * (1 + 0.4 * perkCount
 export const splashRadius = (p: Perks) => HERO_PROJ.fire.splash * (1 + 0.4 * perkCount(p, "inferno"));
 
 // ── Sorts du Maître du Donjon (phase d'exploration uniquement) ─
-export type SpellKind = "dark" | "curse" | "rocks" | "freeze" | "gust" | "raise" | "warcry";
-export const SPELL_IDS: SpellKind[] = ["dark", "curse", "rocks", "freeze", "gust"];
+export type SpellKind = "dark" | "curse" | "freeze" | "gust" | "raise" | "warcry";
+export const SPELL_IDS: SpellKind[] = ["dark", "curse", "freeze", "gust"];
 export const SPELLS = {
   dark: {
     name: "Ténèbres", cost: 45, cd: 35, dur: 9,
@@ -637,7 +637,7 @@ export const LAIR = {
   elite: [0, 0, 0.1, 0.2],           // chance d'élite en plus du talent
   max: [12, 16, 24, 32],             // repaires en même temps (3/4/6/8 avant le 06/12 au soir : Pierre en veut 3 à 4 fois plus)
   xpSpawn: 2,                        // XP du Maître par rejeton produit
-  kidXp: 0.8,                        // un rejeton rapporte 40 % de l'XP normale aux héros (sinon la marée les ferait exploser de niveau)
+  kidXp: 0.8,                        // un rejeton rapporte 80 % de l'XP normale aux héros (vision C2 : progression ressentie, sans exploser de niveau)
   kidPotion: 0.05,                   // … et lâche rarement une potion
 };
 export const LAIR_ROMAN = ["I", "II", "III", "IV"];

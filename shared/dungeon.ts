@@ -37,6 +37,8 @@ export interface Dungeon {
   secrets: { door: number[]; tx: number; ty: number }[];
   /** Écluses des Égouts (C13-C) : couloirs que le Maître inonde un moment. */
   sluices: { tx: number; ty: number; tiles: number[] }[];
+  /** Seuils à herse : passages de 1 à 4 tuiles au débouché d'une salle (tx, ty = milieu, en tuiles). */
+  chokes: { tiles: number[]; tx: number; ty: number }[];
 }
 
 /** Taille de la carte selon le nombre de héros (vision C12) : environ 100 s de marche par tournée. */
@@ -781,7 +783,28 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
       if (sel.length >= 8) sluices.push({ tx: p.tx, ty: p.ty, tiles: sel });
     }
   }
-  return { w, h, tiles, rooms, entrance, heartRoom, chests, special, gates, shapes: [...shaped].map(([room, kind]) => ({ room, kind })), biome, shortcuts, secrets, sluices };
+  // Seuils à herse (C13) : chaque passage étroit (≤ 4 tuiles) qui débouche d'une salle, mur à chaque bout.
+  // Le Maître ne pose ses herses que là : des points de contrôle lisibles, pensés par le donjon.
+  const chokes: Dungeon["chokes"] = [];
+  const wallAt = (x: number, y: number) => x < 0 || y < 0 || x >= w || y >= h || tiles[y * w + x] === WALL;
+  rooms.forEach((r) => {
+    const sides: [number, number][][] = [[], [], [], []];
+    for (let x = r.x - 1; x <= r.x + r.w; x++) { sides[0].push([x, r.y - 1]); sides[1].push([x, r.y + r.h]); }
+    for (let y = r.y - 1; y <= r.y + r.h; y++) { sides[2].push([r.x - 1, y]); sides[3].push([r.x + r.w, y]); }
+    for (const side of sides) for (let k = 0; k < side.length;) {
+      if (wallAt(side[k][0], side[k][1])) { k++; continue; }
+      let e = k; while (e < side.length && !wallAt(side[e][0], side[e][1])) e++;
+      const run = side.slice(k, e).map(([x, y]) => y * w + x);
+      if (k > 0 && e < side.length && run.length <= 4 && run.every((i) => tiles[i] === FLOOR || tiles[i] === WATER)
+        && !run.some((i) => rooms.some((o) => tileInRect(i % w, Math.floor(i / w), o)))
+        && !chokes.some((c) => c.tiles.some((i) => run.includes(i)))) {
+        const xs = run.map((i) => i % w), ys = run.map((i) => Math.floor(i / w));
+        chokes.push({ tiles: run, tx: (Math.min(...xs) + Math.max(...xs)) / 2, ty: (Math.min(...ys) + Math.max(...ys)) / 2 });
+      }
+      k = e;
+    }
+  });
+  return { w, h, tiles, rooms, entrance, heartRoom, chests, special, gates, shapes: [...shaped].map(([room, kind]) => ({ room, kind })), biome, shortcuts, secrets, sluices, chokes };
 }
 
 interface BiomeCtx { w: number; h: number; tiles: Uint8Array; rooms: Rect[]; corr: Uint8Array; plain: (room: number) => boolean }
