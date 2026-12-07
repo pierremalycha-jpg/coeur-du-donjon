@@ -401,12 +401,11 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
   // fontaine dans l'antichambre : une des salles les plus proches du cœur (anneau des abords, vision C12)
   if (others.length) special.push({ kind: "fountain", room: take(Math.floor(others.length * SHAPE.antechamber)).i });
   if (others.length) special.push({ kind: "altar", room: take(Math.floor(rnd() * others.length)).i });
-  // Prison plutôt loin, bibliothèque et forge n'importe où (on garde quelques salles ordinaires)
-  // Prison (chevalier allié) et bibliothèque (grimoires) retirées par la vision du 07/12 : moins de systèmes, mieux liés.
+  // Prison (chevalier allié), bibliothèque (grimoires) et forge retirées (vision et simplification du 07/12).
   // Les tirages restent faits pour que les graines gardent la même carte ; les salles redeviennent ordinaires.
   if (others.length > 2) take(Math.floor(others.length * (0.5 + 0.5 * rnd())));
   if (others.length > 2) take(Math.floor(rnd() * others.length));
-  if (others.length > 2) special.push({ kind: "forge", room: take(Math.floor(rnd() * others.length)).i });
+  if (others.length > 2) take(Math.floor(rnd() * others.length));
   for (const i of leverRooms) special.push({ kind: "lever", room: i });
   const isSpecial = (i: number) => special.some((sp) => sp.room === i);
 

@@ -34,7 +34,7 @@ dm.send("dmprofile", { xp: "n'importe quoi", start: "reserves" });
 await sleep(200);
 check("profil invalide : rang 1, rien au départ", meDm().dmRank === 0 && meDm().dmStart.length === 0);
 dm.send("dmprofile", { xp: 900, start: ["reserves", "reserves", "hourglass", "fangs", "traps"] });
-hero.send("dmprofile", { xp: 5000, start: ["colossus", "tyrant"] });
+hero.send("dmprofile", { xp: 5000, start: ["colossus"] });
 await sleep(200);
 check(`900 de renommée : ${DM_RANKS[meDm().dmRank].title}, départ [${[...meDm().dmStart]}] (sans doublon ni Sablier, 2 emplacements)`,
   meDm().dmRank === 4 && [...meDm().dmStart].join() === "reserves,fangs");

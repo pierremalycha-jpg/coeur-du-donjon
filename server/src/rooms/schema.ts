@@ -50,9 +50,6 @@ export const Player = schema({
   gCdr: t.uint8().default(0),              // % de réduction de recharge de compétence
   gArmor: t.uint8().default(0),            // % de dégâts subis en moins
   ward: t.float32().default(0),            // Égide : s avant que le bouclier revienne (0 = prêt)
-  tome: t.string().default(""),            // sort de grimoire (TomeKind) ou ""
-  tomeN: t.uint8().default(0),             // charges restantes du grimoire
-  tomeCd: t.float32().default(0),
   usedRooms: t.uint8().default(0),         // 1 = bibliothèque lue, 2 = arme forgée
   // renommée du Maître (profil envoyé par le client, revalidé par le serveur)
   dmRank: t.uint8().default(0),            // rang (indice dans DM_RANKS)
@@ -178,8 +175,6 @@ export const Reign = schema({
   heartShield: t.float32().default(0),     // s de bouclier du cœur
   collapse: t.float32().default(0),        // s avant que les grilles effondrées se relèvent
   tideT: t.float32().default(0),           // s avant la prochaine marée
-  tideHold: t.boolean().default(false),    // le Maître retient ses marées
-  tideHeld: t.uint8().default(0),          // marées retenues
   cdRaise: t.float32().default(0),
   cdWarcry: t.float32().default(0),
   chokes: t.string().default(""),          // seuils à herse « tx,ty;… » (milieux, en tuiles), désignés par le générateur
@@ -204,13 +199,13 @@ export const GameState = schema({
   dark: t.float32().default(0),            // s restantes de Ténèbres
   cdDark: t.float32().default(0),          // recharges des sorts du Maître
   cdCurse: t.float32().default(0),
+  cdOrder0: t.float32().default(0),        // recharges des attaques du boss incarné (R, T, Y)
+  cdOrder1: t.float32().default(0),
+  cdOrder2: t.float32().default(0),
   cdFreeze: t.float32().default(0),
   cdGust: t.float32().default(0),
   cdChamp: t.float32().default(0),         // s avant de pouvoir poser un autre champion
   cdThrow: t.float32().default(0),         // s avant le prochain lancer de caisse
-  cdOrder0: t.float32().default(0),        // recharges des ordres au boss
-  cdOrder1: t.float32().default(0),
-  cdOrder2: t.float32().default(0),
   bossKind: t.string().default("boss"),     // boss choisi par le Maître
   biomePick: t.string().default("random"), // lieu choisi par le Maître dans le salon (« random » = au hasard)
   biome: t.string().default("crypt"),      // lieu de la partie en cours

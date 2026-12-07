@@ -62,7 +62,7 @@ export const paceOf = (runTime: number) => Math.max(0.25, runTime / PACE_REF);
 export const heartPace = (runTime: number) => Math.pow(paceOf(runTime), 0.75);
 
 /** Salles spéciales placées par la génération du donjon. */
-export type FeatureKind = "fountain" | "altar" | "treasure" | "forge" | "lever";
+export type FeatureKind = "fountain" | "altar" | "treasure" | "lever";
 export const ROOMS = {
   // Fontaine de soin : soigne les héros proches, puis se tarit (se remplit lentement)
   fountain: { radius: 1.7 * TILE, heal: 14, capacity: 260, refill: 2.5 },
@@ -485,7 +485,7 @@ export const splashRadius = (p: Perks) => HERO_PROJ.fire.splash * (1 + 0.4 * per
 
 // ── Sorts du Maître du Donjon (phase d'exploration uniquement) ─
 export type SpellKind = "dark" | "curse" | "freeze" | "gust" | "raise" | "warcry";
-export const SPELL_IDS: SpellKind[] = ["dark", "curse", "freeze", "gust"];
+export const SPELL_IDS: SpellKind[] = ["freeze", "gust"];   // simplification du 07/12 : Ténèbres et Marquer retirés
 export const SPELLS = {
   dark: {
     name: "Ténèbres", cost: 45, cd: 35, dur: 9,
@@ -547,7 +547,6 @@ export const TALENTS: Record<string, TalentDef> = {
   arcane: { name: "Arcanes interdites", desc: "Recharge des sorts −25 %", max: 2 },
   souls: { name: "Moisson d'âmes", desc: "Un héros abattu rend +60 % de mana", max: 2 },
   colossus: { name: "Boss colossal", desc: "Ton boss a +20 % de PV max", max: 2 },
-  tyrant: { name: "Tyran", desc: "Ordres au boss : recharge −30 %, coût −20 %", max: 1 },
   elite: { name: "Élites", desc: "20 % de chances qu'un monstre invoqué soit une élite (PV ×2, dégâts +30 %)", max: 2 },
   dread: { name: "Regard de l'abîme", desc: "Tu peux faire surgir les monstres 15 % plus près des héros", max: 2 },
 };
@@ -566,8 +565,6 @@ export const DM_T = {
   spellCd: (t: Talents) => 1 - 0.25 * tk(t, "arcane"),
   soul: (t: Talents) => Math.round(GAME.soulMana * (1 + 0.6 * tk(t, "souls"))),
   bossHp: (t: Talents) => 1 + 0.2 * tk(t, "colossus"),
-  orderCd: (t: Talents) => (tk(t, "tyrant") ? 0.7 : 1),
-  orderCost: (t: Talents) => (tk(t, "tyrant") ? 0.8 : 1),
   elite: (t: Talents) => 0.2 * tk(t, "elite"),
   spawnDist: (t: Talents) => 1 - 0.15 * tk(t, "dread"),
 };
@@ -702,7 +699,7 @@ export const DM_RANKS: DmRank[] = [
   { xp: 450, title: "Maître des ombres", slots: 1, unlock: ["horde", "souls"] },
   { xp: 800, title: "Tyran des profondeurs", slots: 2, unlock: ["fangs", "arcane"] },
   { xp: 1300, title: "Fléau des héros", slots: 2, unlock: ["elite", "dread"] },
-  { xp: 2000, title: "Souverain de l'abîme", slots: 2, unlock: ["colossus", "tyrant"] },
+  { xp: 2000, title: "Souverain de l'abîme", slots: 2, unlock: ["colossus"] },
 ];
 /** Rang (indice dans DM_RANKS) atteint avec cette renommée. */
 export function dmRankOf(xp: number) {
@@ -812,11 +809,12 @@ export const SIEGE = {
 // ── C7 · Marées des repaires ────────────────────────────────────
 // Les repaires ne produisent plus en continu : une marée toutes les 40 s, annoncée aux héros par un grondement.
 // Le Maître peut retenir jusqu'à 2 marées (les repaires gonflent à vue) pour les lâcher au moment choisi (touche X).
-export const TIDE = { every: 40, warn: 2, maxHeld: 2, first: 6, heldCap: 0.5 };
+export const TIDE = { every: 40, warn: 2, first: 6 };
 
 // ── C6 · Territoire : salles annexées, purifiables par les héros ─
-export type AnnexKind = "nest" | "ossuary" | "altar";
-export const ANNEX_IDS: AnnexKind[] = ["nest", "ossuary", "altar"];
+// Simplification du 07/12 : une seule sorte de salle annexée (le Nid), plus de choix à faire défiler.
+export type AnnexKind = "nest";
+export const ANNEX_IDS: AnnexKind[] = ["nest"];
 export const ANNEX = {
   max: 3,
   prepCost: 80, cost: 60,         // or en préparation, mana ensuite
@@ -825,9 +823,7 @@ export const ANNEX = {
   nest: 1.4,                      // × production des repaires de la salle
   altarMana: 1,                   // mana/s
   info: {
-    nest: { name: "Nid", desc: "Les repaires de la salle produisent 40 % de monstres en plus à chaque marée." },
-    ossuary: { name: "Ossuaire", desc: "Les squelettes tués dans la salle se relèvent une fois, 3 s plus tard." },
-    altar: { name: "Autel noir", desc: "+1 mana par seconde tant que la salle n'est pas purifiée." },
+    nest: { name: "Nid", desc: "Les repaires de la salle produisent 40 % de monstres en plus, et tu gagnes +1 mana/s tant qu'elle n'est pas purifiée." },
   } as Record<AnnexKind, { name: string; desc: string }>,
 };
 export const isAnnexKind = (k: unknown): k is AnnexKind => typeof k === "string" && (ANNEX_IDS as string[]).includes(k);
@@ -840,19 +836,18 @@ export const HERSE = { max: 4, prepCost: 40, maxLen: 4, down: 15, cd: 40, warn: 
 // ── C4 · Doctrines du Maître (choisies au salon, affichées aux héros) ──
 export type DoctrineKind = "necro" | "warlord";
 export const DOCTRINE_IDS: DoctrineKind[] = ["necro", "warlord"];
-export const DOCTRINES: Record<DoctrineKind, { name: string; passive: string; spells: string[]; annex: AnnexKind; weak: string }> = {
+// Simplification du 07/12 : une doctrine = un passif + UN pouvoir (touche J) + une faiblesse.
+export const DOCTRINES: Record<DoctrineKind, { name: string; passive: string; spells: string[]; weak: string }> = {
   necro: {
     name: "Nécromant",
     passive: "Un squelette sur trois se relève une fois après sa mort.",
-    spells: ["dark", "raise"],
-    annex: "ossuary",
+    spells: ["raise"],
     weak: "Ses monstres ont 10 % de PV en moins.",
   },
   warlord: {
     name: "Seigneur de guerre",
     passive: "Champions : +1 en même temps et +25 % de PV.",
-    spells: ["gust", "warcry"],
-    annex: "nest",
+    spells: ["warcry"],
     weak: "Ses pièges coûtent 30 % de plus.",
   },
 };

@@ -256,7 +256,7 @@ body[data-phase="prep"] #dm-boss { display: grid; }
 /* ── Ordres au boss (Maître) ── */
 #dm-orders { display: none; gap: 8px; margin-bottom: 8px; }
 #dm-orders.show { display: flex; }
-#dm-orders::before { content: "Ordres au boss :"; align-self: center; font-size: 11px; color: #ff9aa8; white-space: nowrap; }
+#dm-orders::before { content: "Attaques du boss :"; align-self: center; font-size: 11px; color: #ff9aa8; white-space: nowrap; }
 .slot.order { position: relative; overflow: hidden; border-color: #7a2a3a; flex-direction: column; gap: 0; padding: 5px 6px; justify-content: center; }
 .slot.order .cost { color: #b9a0ff; }
 .slot.order::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--cd, 0) * 100%);

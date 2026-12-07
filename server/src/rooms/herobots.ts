@@ -205,7 +205,7 @@ export class HeroBots {
         if (p.cls === "priest") k = this.alive().some((o) => o.hp < o.maxHp * 0.6 && Math.hypot(o.x - p.x, o.y - p.y) < 160) ? 1 : 0;
         else k = tgt && !hitHeart && td < (p.cls === "ranger" ? 220 : 100) ? 1 : 0;
       }
-      const q = p.tomeN > 0 && tgt && !hitHeart && Math.random() < 0.02 ? 1 : 0;
+      const q = 0;
       // esquive de temps en temps quand un monstre colle de trop près
       const d = tgt && !hitHeart && td < 45 && Math.random() < 0.02 ? 1 : 0;
       inp.mx = mx; inp.my = my; inp.a = tgt ? 1 : 0; inp.k = k; inp.q = q; inp.d = d; inp.r = aim;

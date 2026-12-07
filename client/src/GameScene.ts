@@ -39,12 +39,11 @@ export const TOOLS: Tool[] = [
   { a: "trap", k: "pit", label: TRAPS.pit.name, key: "7" },
   // la Mimique est le 4e piège (vision du 07/12 : moins de verbes)
   { a: "mimic", k: "mimic", label: "Mimique", key: "8" },
-  { a: "spell", k: "dark", label: SPELLS.dark.name, key: "9" },
-  { a: "spell", k: "curse", label: SPELLS.curse.name, key: "0" },
+  // simplification du 07/12 : trois sorts (Gel, Bourrasque, pouvoir de la doctrine sur J)
   { a: "spell", k: "freeze", label: SPELLS.freeze.name, key: "g" },
   { a: "spell", k: "gust", label: SPELLS.gust.name, key: "f" },
   { a: "wave", k: "scout", label: "Meute de pillards", key: "v" },
-  // vision, étape 2 : territoire (C : salle suivante), herses (préparation), pouvoirs de doctrine
+  // territoire (une seule sorte de salle annexée), herses (préparation), pouvoir de doctrine
   { a: "annex", k: "nest", label: "Nid", key: "c" },
   { a: "herse", k: "herse", label: "Herse", key: "h" },
   { a: "spell", k: "raise", label: SPELLS.raise.name, key: "j" },
@@ -63,11 +62,11 @@ export const LAIR_TINT: Record<string, number> = { grunt: 0xf4ecd0, archer: 0xb8
 export const lairCount = (s: any) => { let n = 0; s?.monsters?.forEach((m: any) => { if (m.kind === "lair") n++; }); return n; };
 /** Héros dans la partie (la taille d'une meute de pillards en dépend). */
 export const heroCount = (s: any) => { let n = 0; s?.players?.forEach((p: any) => { if (p.role === "hero") n++; }); return Math.max(1, n); };
-/** Ordres au boss réveillé (le nom dépend du boss choisi). */
+/** Attaques du boss : seulement quand le Maître l'incarne (E), lancées vers la souris (simplification du 07/12). */
 export const ORDER_TOOLS: Tool[] = [
-  { a: "order", k: "0", label: "Ordre 1", key: "r" },
-  { a: "order", k: "1", label: "Ordre 2", key: "t" },
-  { a: "order", k: "2", label: "Ordre 3", key: "y" },
+  { a: "order", k: "0", label: "Attaque 1", key: "r" },
+  { a: "order", k: "1", label: "Attaque 2", key: "t" },
+  { a: "order", k: "2", label: "Attaque 3", key: "y" },
 ];
 export const orderCd = (s: any, k: string): number => s[`cdOrder${k}`] ?? 0;
 /** Boss réveillé (ou null). */
@@ -93,19 +92,19 @@ export function spellCd(s: any, k: string): number {
 }
 export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any, nHeroes = 4, doctrine = "") {
   if (t.a === "spell") return SPELLS[t.k as SpellKind].cost;
-  if (t.a === "annex") return Math.round((prep ? ANNEX.prepCost : ANNEX.cost) * (isDoctrine(doctrine) && DOCTRINES[doctrine].annex === t.k ? 0.5 : 1));
+  if (t.a === "annex") return prep ? ANNEX.prepCost : ANNEX.cost;
   if (t.a === "herse") return prep ? Math.round(HERSE.prepCost * DM_T.cost(tal)) : 0;
   if (t.a === "wave") return Math.round(INVASION.costPer * packSize(nHeroes) * DM_T.cost(tal));
   if (t.a === "move") return prep ? 0 : HAND.moveCost;
   if (t.a === "champ") return Math.round((prep ? CHAMP.prepCost : CHAMP.cost) * DM_T.cost(tal));
   if (t.a === "throw") return CRATE.cost;
   if (t.a === "mimic") return Math.round((prep ? MIMIC.prepCost : MIMIC.cost) * DM_T.cost(tal));
-  if (t.a === "order") return Math.round(BOSS_ORDERS[(isBoss(bossKind) ? bossKind : "boss")][Number(t.k)].cost * DM_T.orderCost(tal));
+  if (t.a === "order") return Math.round(BOSS_ORDERS[(isBoss(bossKind) ? bossKind : "boss")][Number(t.k)].cost);
   const def = t.a === "lair" ? LAIR_KINDS[t.k as keyof typeof LAIR_KINDS] : TRAPS[t.k as TrapKind];
   return Math.round((prep ? def.prepCost : def.cost) * DM_T.cost(tal));
 }
 /** Coût d'un ordre au boss, talents du Maître compris. */
-export const orderCost = (s: any, kind: string, k: number) => Math.round(BOSS_ORDERS[kind as "boss"][k].cost * DM_T.orderCost(s?.dmTalents));
+export const orderCost = (s: any, kind: string, k: number) => Math.round(BOSS_ORDERS[kind as "boss"][k].cost);
 
 interface HeroView {
   c: Phaser.GameObjects.Container;
@@ -296,8 +295,7 @@ export class GameScene extends Phaser.Scene {
           if (e.key === "Escape") this.togglePossess();
           return;
         }
-        if (key === "x") { this.room?.send("tide"); return; }
-        const t = TOOLS.find((t) => t.key === key && toolAllowed(t, this.state.doctrine)) ?? ORDER_TOOLS.find((t) => t.key === key);
+        const t = TOOLS.find((t) => t.key === key && toolAllowed(t, this.state.doctrine));
         if (t) this.pickTool(t);
         if (e.key === "Escape") { if (this.tool) this.onHand("cancel"); this.setTool(null); }
       }
@@ -390,13 +388,6 @@ export class GameScene extends Phaser.Scene {
       this.tool = prev;
       if (err) { this.onError(err); return; }
       this.room!.send("dm", { a: "order", k: "2", x: b.x, y: b.y });
-      return;
-    }
-    // Annexer : la case déjà choisie passe à la fonction de salle suivante
-    if (t.a === "annex" && this.tool === t) {
-      t.k = ANNEX_IDS[(ANNEX_IDS.indexOf(t.k as AnnexKind) + 1) % ANNEX_IDS.length];
-      t.label = ANNEX.info[t.k as AnnexKind].name;
-      this.setTool(t);
       return;
     }
     // Champion : la case déjà choisie passe au champion suivant au lieu de se refermer
@@ -3282,7 +3273,6 @@ export class GameScene extends Phaser.Scene {
         if (this.role === "hero") { this.shake(m.big ? 700 : 420, m.big ? 0.008 : 0.004); play("rumble", undefined, m.big ? 0.9 : 0.55); }
         break;
       case "tide": if (this.role === "dm" && m.n > 0) play("spawn", undefined, 0.6); break;
-      case "tidehold": if (this.role === "dm") play("tick"); break;
       case "annex":
         this.ring(m.x, m.y, 80, 0xb060ff, 800);
         if (this.role === "dm" || this.heroCanSee(m.x, m.y)) play("pact", m, 0.6);

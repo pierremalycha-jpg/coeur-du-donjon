@@ -1,5 +1,5 @@
 // Test de l'étape 3 de la vision du 07/12 : taille de carte selon les héros, raccourci ouvert par un levier,
-// niche secrète, écluse des Égouts, Épreuve (meute d'élite, deux objets rares, un seul gardé), Renommée des héros.
+// niche secrète, écluse des Égouts, Épreuve (meute d'élite, un objet rare), Renommée des héros.
 // Usage : CDD_TEST=1 npm start, puis  npx tsx tools/test-vision3.ts
 import { Client } from "../client/node_modules/@colyseus/sdk/build/index.mjs";
 import { SHAPE, TILE, heroRankOf, heroRenownFor, legendaryCount } from "../shared/constants";
@@ -90,7 +90,7 @@ await sleep(300);
 check(`niche secrète : mur creux entendu (${fx.hollow ?? 0}), ouverte (${fx.secret ?? 0}), coffre doré`, (fx.hollow ?? 0) >= 1 && (fx.secret ?? 0) >= 1 && Number(s.tiles[di]) === FLOOR
   && [...s.pickups.values()].some((p: any) => p.kind === "chest_gold" && Math.hypot(p.x - (sec.tx + 0.5) * TILE, p.y - (sec.ty + 0.5) * TILE) < TILE));
 
-// Épreuve : la meute surgit, on l'abat, deux objets rares, un seul gardé
+// Épreuve : la meute surgit, on l'abat, un objet rare
 const trial = [...s.features.values()].find((f: any) => f.kind === "altar") as any;
 check("une Épreuve sur la carte", !!trial);
 if (trial) {
@@ -100,12 +100,7 @@ if (trial) {
   check(`Épreuve éveillée : ${elites} monstres d'élite`, (fx.trial ?? 0) >= 1 && elites >= 4);
   dm.send("test", { clear: true }); await sleep(400);
   const items = [...s.pickups.entries()].filter(([, p]: any) => p.kind === "item" && JSON.parse(p.data).r === 2) as [string, any][];
-  check(`Épreuve remportée : ${items.length} objets rares`, (fx.trialwin ?? 0) >= 1 && items.length === 2);
-  if (items.length === 2) {
-    dm.send("test", { tp: { x: items[0][1].x, y: items[0][1].y } }); await sleep(150);
-    hero.send("equip", { id: items[0][0] }); await sleep(400);
-    check("un objet pris, l'autre disparaît", !s.pickups.has(items[1][0]) && (fx.vanish ?? 0) >= 1);
-  }
+  check(`Épreuve remportée : ${items.length} objet rare`, (fx.trialwin ?? 0) >= 1 && items.length === 1);
 }
 void g0; void SHAPE; void ringField;
 console.log(ok ? "\nTOUT EST BON" : "\nDES ÉCHECS");

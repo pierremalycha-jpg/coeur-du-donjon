@@ -84,23 +84,8 @@ while (Date.now() - t < 6000 && !fx.soul) { dm.send("test", { tp: spot, heroHp: 
 check(`héros K.O. → mana du Maître (${Math.round(s.mana)})`, (fx.soul ?? 0) > 0 && s.mana >= GAME.soulMana - 1);
 while (!me().alive) await sleep(200);
 
-// ── Grimoire : météore, chaîne d'éclairs, bénédiction ──
-dm.send("test", { clear: true });
-await sleep(100);
-for (const tome of ["meteor", "chain", "ward"]) {
-  dm.send("test", { tome, spawn: { k: "brute", x: spot.x + 90, y: spot.y } });
-  place();
-  await sleep(250);
-  const before = { ...fx };
-  for (let i = 0; i < 20; i++) { place(); input({ q: i === 2 ? 1 : 0, r: 0 }); await sleep(16); }
-  await sleep(900);
-  const key = tome === "meteor" ? "meteor" : tome === "chain" ? "zap" : "ward";
-  check(`grimoire ${tome} : effet « ${key} », charges ${me().tomeN}`, (fx[key] ?? 0) > (before[key] ?? 0) && me().tomeN === 2);
-  dm.send("test", { clear: true });
-  await sleep(100);
-}
 
-// ── Ordres du Maître au boss réveillé ──
+// ── Attaques du boss : seulement en l'incarnant (E) ──
 dm.send("test", { wake: true, mana: 120 });
 await sleep(400);
 const boss: any = [...s.monsters.values()].find((m: any) => isBoss(m.kind));
@@ -108,6 +93,11 @@ check(`boss réveillé (${boss?.kind})`, !!boss);
 if (boss) {
   const O = BOSS_ORDERS[boss.kind as "boss"];
   while (boss.st !== MST.MOVE) await sleep(50);
+  dm.send("dm", { a: "order", k: "0", x: boss.x + 120, y: boss.y }); await sleep(150);
+  check(`attaque refusée sans incarner le boss (« ${errs[errs.length - 1]} »)`, /Incarne/.test(errs[errs.length - 1] ?? ""));
+  const bid = [...s.monsters.entries()].find(([, m]: any) => m === boss)![0];
+  dm.send("possess", { on: true, id: bid }); await sleep(300);
+  check("boss incarné", s.possessed === true);
   const m0 = s.mana;
   dm.send("dm", { a: "order", k: "0", x: boss.x + 120, y: boss.y });
   await sleep(150);

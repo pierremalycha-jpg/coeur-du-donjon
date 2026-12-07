@@ -97,10 +97,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   rings = new Int8Array(0);
   shortcuts: { room: number; tiles: number[] }[] = [];
   secrets: { door: number[]; tx: number; ty: number; t: number; open: boolean; hinted: Set<string> }[] = [];
-  pairs = new Map<string, string>();
   trial: { fid: string; mids: Set<string>; t: number } | null = null;
   legN = 4;
-  tideRelease = 0;                    // s avant le lâcher des marées retenues (annoncé)
   siegeUsed = new Set<string>();      // défenses de siège déjà prises : jamais deux fois la même
   testSeed: number | undefined;   // temps passé par chaque héros sur l'autel
   healAcc = new Map<string, number>();  // soins de fontaine pas encore affichés
@@ -118,7 +116,6 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   mimicLoot = new Map<string, { item: Gear | "potion" | null; gold: boolean }>();   // mimique réveillée → butin rendu à sa mort
   roomT = new Map<string, number>();    // temps passé par un héros sur une salle (clé « salle:héros »)
   as = new Map<string, AllyScratch>();  // chevaliers libérés
-  meteors: Meteor[] = [];
   pin = { mx: 0, my: 0, a: 0, r: 0, age: 9 };   // entrées du Maître quand il incarne son boss
   bots = new HeroBots(this);                     // héros-bots du mode solo
   soloBots = 0;                                  // partie créée en solo : nombre de bots à ajouter au premier joueur
@@ -149,7 +146,6 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.onMessage("in", (c, m: any) => this.onInput(c, m));
     this.onMessage("equip", (c, m: any) => this.onEquip(c, m));
     this.onMessage("siege", (c, m: any) => this.pickSiege(c, m?.k));
-    this.onMessage("tide", (c) => this.toggleTide(c));
     this.onMessage("doctrine", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
       if (p?.role === "dm" && this.state.phase === "lobby" && isDoctrine(m?.k)) this.state.doctrine = m.k;
@@ -210,7 +206,6 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.drop === "number" && isNum(m.x) && isNum(m.y)) this.dropGear(m.x, m.y, this.gear(Math.max(0, Math.min(3, m.drop)), 5, m.slot ?? "weapon"));
       if (typeof m?.gear === "number") this.state.players.forEach((p, id) => { if (p.role === "hero") this.equipGear(id, p, this.gear(Math.max(0, Math.min(3, m.gear)), 3, "weapon"), p.x, p.y); });
       if (typeof m?.give === "string" && m.give in ITEMS) this.state.players.forEach((p) => { if (p.role === "hero") this.applyItem(p, m.give); });
-      if (typeof m?.tome === "string" && (TOME_IDS as string[]).includes(m.tome)) this.state.players.forEach((p) => { if (p.role === "hero") { p.tome = m.tome; p.tomeN = 3; } });
       if (typeof m?.mana === "number") this.state.mana = m.mana;
       if (m?.wake && !this.bossWoken && this.state.phase === "run") this.wakeBoss();
       if (m?.clear) { this.state.monsters.clear(); this.ms.clear(); }
@@ -357,7 +352,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       let best = 0;
       s0.players.forEach((p) => { if (p.role === "hero") best = Math.max(best, p.hRank); });
       this.legN = legendaryCount(best);
-      this.pairs.clear(); this.trial = null;
+      this.trial = null;
       s0.sluices.clear();
       for (const sl of d.sluices) {
         const z = new Herse();
@@ -430,9 +425,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.stats = newStats();
     this.journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0 }; this.deathAt.clear(); this.walkBack.clear();
     this.story = []; this.risers = []; this.herseTiles.clear(); this.herseOrig.clear();
-    this.siegeUsed.clear(); this.tideRelease = 0;
+    this.siegeUsed.clear();
     s.annexes.clear(); s.herses.clear(); s.rg.siege.clear(); s.rg.siegeT = 0; s.rg.siegeStep = 0; s.rg.heartShield = 0; s.rg.collapse = 0;
-    s.rg.tideT = TIDE.first; s.rg.tideHold = false; s.rg.tideHeld = 0; s.assault = false; s.rg.cdRaise = 0; s.rg.cdWarcry = 0;
+    s.rg.tideT = TIDE.first; s.assault = false; s.rg.cdRaise = 0; s.rg.cdWarcry = 0;
     // Talents de départ du Maître (débloqués par sa renommée, choisis au salon)
     s.players.forEach((p) => {
       if (p.role !== "dm") return;
@@ -459,7 +454,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.skillCd = 0;
     p.dmgMult = 1;
     p.perks.clear(); p.choices.clear(); p.picks = 0; p.cursed = 0;
-    p.weapon = ""; p.wl = 0; p.relics.clear(); p.gear.clear(); p.gear.push("", "", ""); p.gLeech = 0; p.gCdr = 0; p.gArmor = 0; p.ward = 0; p.tome = ""; p.tomeN = 0; p.tomeCd = 0; p.usedRooms = 0;
+    p.weapon = ""; p.wl = 0; p.relics.clear(); p.gear.clear(); p.gear.push("", "", ""); p.gLeech = 0; p.gCdr = 0; p.gArmor = 0; p.ward = 0; p.usedRooms = 0;
     p.alive = true; p.respawn = 0; p.invuln = 0;
     p.dashT = 0; p.dashCd = 0; p.dashDx = 0; p.dashDy = 0; p.kbx = 0; p.kby = 0; p.slow = 0; p.frozen = 0;
   }
@@ -472,17 +467,15 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.state.timer = this.state.runTime;
     this.elapsed = 0;
     const s = this.state;
-    s.dark = 0; s.cdDark = 0; s.cdCurse = 0; s.cdFreeze = 0; s.cdGust = 0; s.cdChamp = 0; s.cdThrow = 0;
-    s.cdOrder0 = 0; s.cdOrder1 = 0; s.cdOrder2 = 0;
-    this.meteors = [];
+    s.dark = 0; s.cdDark = 0; s.cdCurse = 0; s.cdFreeze = 0; s.cdGust = 0; s.cdChamp = 0; s.cdThrow = 0; s.cdOrder0 = 0; s.cdOrder1 = 0; s.cdOrder2 = 0;
     this.corpses = [];
     s.cdWave = invasionFirst(s.runTime); this.burrows = [];
     bfs(this.grid!, [{ tx: Math.floor(s.exitX / TILE), ty: Math.floor(s.exitY / TILE) }], this.exitFlow);
     this.bossId = ""; this.bossWoken = false;
-    // Gardiens de la salle au trésor et geôliers de la prison : ils attendent qu'on entre
+    // Gardiens de la salle au trésor : ils attendent qu'on entre
     s.features.forEach((f) => {
-      if (f.kind !== "treasure" && f.kind !== "prison") return;
-      const guards = ROOMS[f.kind].guards;
+      if (f.kind !== "treasure") return;
+      const guards = ROOMS.treasure.guards;
       guards.forEach((k, i) => {
         const a = (i / guards.length) * Math.PI * 2;
         let x = f.x + Math.cos(a) * 40, y = f.y + 20 + Math.sin(a) * 24;
@@ -582,7 +575,6 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.mimics.clear(); this.mimicLoot.clear(); this.sendMimics();
     for (const id of this.as.keys()) s.players.delete(id);
     this.as.clear();
-    this.meteors = [];
   }
 
   /** Pose un coffre. item = null : l'objet est tiré à l'ouverture (il suit l'avancée de la partie). */
@@ -607,14 +599,6 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   /** Tirage d'un objet, avec les légendaires débloqués par la Renommée des héros présents. */
   gear(r: number, il: number, slot?: Gear["s"]) { return rollGear(r, il, slot, this.legN); }
 
-  /** Un objet d'une paire (Épreuve) est pris : l'autre disparaît. */
-  unpair(pid: string) {
-    const o = this.pairs.get(pid);
-    if (!o) return;
-    this.pairs.delete(pid); this.pairs.delete(o);
-    const pk = this.state.pickups.get(o);
-    if (pk) { this.state.pickups.delete(o); this.broadcast("fx", { t: "vanish", x: pk.x, y: pk.y }); }
-  }
 
   dropGear(x: number, y: number, g: Gear) {
     const pk = new Pickup();
@@ -664,7 +648,6 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (Math.hypot(h.x - pk.x, h.y - pk.y) > 40) return;
     const g = decodeGear(pk.data);
     this.state.pickups.delete(pid);
-    this.unpair(pid);
     if (g) this.equipGear(c.sessionId, h, g, pk.x, pk.y);
   }
 
@@ -686,12 +669,12 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const s = this.state;
     const p = s.players.get(c.sessionId);
     if (!p || p.role !== "dm" || !this.grid || !this.dungeon) return;
+    if (m?.a === "order") return this.bossOrder(m.k, m.x, m.y, (e: string) => c.send("err", { m: e }));
     if (typeof m?.a === "string") { this.journal.dmUsed.add(m.k ? `${m.a}:${m.k}` : m.a); if (s.assault) this.journal.dmAssault++; }
     if (s.phase !== "prep" && s.phase !== "run") return;
     if (!m || !isNum(m.x) || !isNum(m.y)) return;
     const err = (msg: string) => c.send("err", { m: msg });
     if (m.a === "spell") return this.castSpell(m.k, m.x, m.y, err);
-    if (m.a === "order") return this.bossOrder(m.k, m.x, m.y, err);
     if (m.a === "slap") return this.slap(m.id, err);
     if (m.a === "hlower") return this.lowerHerse(m.id, err);
     if (m.a === "sluice") return this.openSluice(m.id, err);
@@ -947,25 +930,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.handFx(x, y, "cast");
       return;
     }
-    if (kind === "dark") {
-      if (s.cdDark > 0) return err("Ténèbres pas encore prêtes.");
-      if (!this.pay(SPELLS.dark.cost, false)) return err("Pas assez de mana.");
-      s.dark = SPELLS.dark.dur; s.cdDark = SPELLS.dark.cd * DM_T.spellCd(s.dmTalents);
-      this.broadcast("fx", { t: "dark" });
-    } else if (kind === "curse") {
-      if (s.cdCurse > 0) return err("Malédiction pas encore prête.");
-      let best: Player | null = null, bestId = "", bd: number = SPELLS.curse.pick;
-      s.players.forEach((h, id) => {
-        const d = Math.hypot(h.x - x, h.y - y);
-        if (h.role === "hero" && h.alive && d < bd) { bd = d; best = h; bestId = id; }
-      });
-      const target = best as Player | null;
-      if (!target) return err("Vise un héros.");
-      if (!this.pay(SPELLS.curse.cost, false)) return err("Pas assez de mana.");
-      target.cursed = SPELLS.curse.dur; s.cdCurse = SPELLS.curse.cd * DM_T.spellCd(s.dmTalents);
-      this.broadcast("fx", { t: "curse", id: bestId, x: target.x, y: target.y });
-      this.handFx(target.x, target.y, "cast");
-    } else if (kind === "freeze" || kind === "gust") {
+    // Simplification du 07/12 : trois sorts seulement (Gel, Bourrasque, pouvoir de la doctrine)
+    if (kind === "freeze" || kind === "gust") {
       const S = SPELLS[kind], key = kind === "freeze" ? "cdFreeze" : "cdGust";
       if (s[key] > 0) return err(`${S.name} pas encore prêt${kind === "freeze" ? "" : "e"}.`);
       const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
@@ -1280,66 +1246,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.updateBlasts(dt);
     s.players.forEach((p) => { if (p.cursed > 0) p.cursed = Math.max(0, p.cursed - dt); });
     for (const c of this.corpses) c.t -= dt;
+    s.cdOrder0 = Math.max(0, s.cdOrder0 - dt); s.cdOrder1 = Math.max(0, s.cdOrder1 - dt); s.cdOrder2 = Math.max(0, s.cdOrder2 - dt);
     if (this.corpses.length && this.corpses[0].t <= 0) this.corpses = this.corpses.filter((c) => c.t > 0);
-    for (const o of [...s.cdOrder0 > 0 ? [0] : [], ...s.cdOrder1 > 0 ? [1] : [], ...s.cdOrder2 > 0 ? [2] : []]) {
-      const key = `cdOrder${o}` as "cdOrder0" | "cdOrder1" | "cdOrder2";
-      s[key] = Math.max(0, s[key] - dt);
-    }
-    // Météores du grimoire
-    for (const mt of this.meteors) {
-      mt.t -= dt;
-      if (mt.t > 0) continue;
-      const M = TOME.meteor;
-      this.broadcast("fx", { t: "meteor", x: mt.x, y: mt.y, r: M.radius });
-      for (const [mid, m] of [...s.monsters.entries()]) {
-        const d = Math.hypot(m.x - mt.x, m.y - mt.y);
-        if (d > M.radius + MONSTERS[m.kind as MonsterKind].radius) continue;
-        const a = Math.atan2(m.y - mt.y, m.x - mt.x);
-        this.damageMonster(mid, m, mt.dmg, Math.cos(a), Math.sin(a), M.knock, mt.owner, true, false);
-      }
-    }
-    this.meteors = this.meteors.filter((mt) => mt.t > 0);
   }
 
-  /** Sort de grimoire (touche F) : charges limitées, obtenues à la bibliothèque. */
-  castTome(id: string, p: Player, aim: number) {
-    const s = this.state, g = this.grid!;
-    const kind = p.tome as TomeKind;
-    const base = this.power(p);
-    p.tomeCd = TOME.cd;
-    if (kind === "meteor") {
-      const M = TOME.meteor;
-      let d = 24;
-      while (d < M.dist && g.isClearAt(p.x + Math.cos(aim) * (d + 8), p.y + Math.sin(aim) * (d + 8))) d += 8;
-      const x = p.x + Math.cos(aim) * d, y = p.y + Math.sin(aim) * d;
-      this.meteors.push({ x, y, t: M.delay, dmg: base * M.mult, owner: id });
-      this.broadcast("fx", { t: "meteorWarn", x, y, r: M.radius, d: M.delay });
-    } else if (kind === "chain") {
-      const C = TOME.chain;
-      // première cible : le monstre le plus proche dans la direction visée
-      let best: string = "", bd = C.range;
-      s.monsters.forEach((m, mid) => {
-        const d = Math.hypot(m.x - p.x, m.y - p.y);
-        if (d < bd && angDiff(Math.atan2(m.y - p.y, m.x - p.x), aim) < 0.7 && lineOfSight(g, p.x, p.y, m.x, m.y)) { bd = d; best = mid; }
-      });
-      const n = best
-        ? this.chainLightning(id, p.x, p.y, "", C.n, C.jump, base * C.mult, bd + 1)
-        : this.chainLightning(id, p.x, p.y, "", C.n, C.jump, base * C.mult, C.range * 0.6);
-      if (n === 0) { p.tomeCd = 0.2; this.broadcast("fx", { t: "fizzle", id, x: p.x, y: p.y }); return; }  // rien à frapper : charge conservée
-    } else if (kind === "ward") {
-      const W = TOME.ward;
-      s.players.forEach((h, hid) => {
-        if ((h.role !== "hero" && h.role !== "ally") || !h.alive || Math.hypot(h.x - p.x, h.y - p.y) > W.radius) return;
-        h.invuln = Math.max(h.invuln, W.invuln);
-        if (h.cursed <= 0) h.hp = Math.min(h.maxHp, h.hp + W.heal);
-        if (h.role === "hero") this.broadcast("fx", { t: "heal", id: hid, x: h.x, y: h.y - 18, v: W.heal });
-      });
-      this.broadcast("fx", { t: "ward", x: p.x, y: p.y, r: W.radius });
-    } else return;
-    p.tomeN = Math.max(0, p.tomeN - 1);
-    if (p.tomeN === 0) p.tome = "";
-    this.broadcast("fx", { t: "tome", id, k: kind, x: p.x, y: p.y, r: aim });
-  }
 
   pay(cost: number, prep: boolean) {
     const s = this.state;
@@ -1394,7 +1304,6 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.pin.age += dt;
         if (s.possessed && !s.monsters.has(s.possessId)) this.release();
         this.updateHeroes(dt, true);
-        this.updateAllies(dt);
         this.updateFlow(dt);
         this.updateLairs(dt);
         this.updateMonsters(dt);
@@ -1445,7 +1354,6 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (h.comboT <= 0) h.combo = 0;
       if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
       if (active && p.skillCd > 0) p.skillCd = Math.max(0, p.skillCd - dt);
-      if (active && p.tomeCd > 0) p.tomeCd = Math.max(0, p.tomeCd - dt);
       if (active && p.ward > 0) p.ward = Math.max(0, p.ward - dt);
       if (!p.alive && active) {
         p.respawn -= dt;
@@ -1462,7 +1370,6 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         if (this.fallCheck(id, p)) continue;
         if (ice) continue;   // gelé : ni attaque, ni compétence, ni grimoire
         if (inp.k && p.skillCd <= 0) this.useSkill(id, p, inp.r);
-        if (inp.q && p.tomeN > 0 && p.tomeCd <= 0) this.castTome(id, p, inp.r);
         if (inp.a && h.atkCd <= 0) this.heroAttack(id, p, h, inp.r);
       }
     });
@@ -2020,9 +1927,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (mid === this.state.possessId) this.release();
     this.broadcast("fx", { t: "die", x: m.x, y: m.y, k: m.kind });
     if (m.kind === "grunt") this.corpses.push({ x: m.x, y: m.y, t: NECRO.corpseLife });
-    // Ossuaire et passif du Nécromant : le squelette se relève une fois, 3 s plus tard
+    // Passif du Nécromant : le squelette se relève une fois, 3 s plus tard
     if (m.kind === "grunt" && !sc.risen && this.state.phase === "run"
-      && (this.annexAt(m.x, m.y)?.kind === "ossuary" || (this.state.doctrine === "necro" && Math.random() < NECRO_RISE)))
+      && this.state.doctrine === "necro" && Math.random() < NECRO_RISE)
       this.risers.push({ x: m.x, y: m.y, t: 3, lair: sc.lair });
     // Némésis vaincue : le héros récupère son dû
     if (m.nem) {
@@ -2567,30 +2474,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   updateFeatures(dt: number) {
     const s = this.state;
     s.features.forEach((f, fid) => {
-      if (f.kind === "forge") {
-        // Enclume : chaque héros peut s'en servir une fois en restant à côté
-        const R = ROOMS.forge, bit = 2;
-        s.players.forEach((p, id) => {
-          if (p.role !== "hero") return;
-          const key = fid + ":" + id;
-          const on = p.alive && !(p.usedRooms & bit) && Math.hypot(p.x - f.x, p.y - f.y) < R.radius && !!decodeGear(p.gear[0]);
-          const t = on ? (this.roomT.get(key) ?? 0) + dt : 0;
-          this.roomT.set(key, t);
-          if (t < R.activate) return;
-          p.usedRooms |= bit;
-          {
-            // Forge (vision C1) : relance UN affixe de l'arme (le plus faible) au niveau d'objet actuel, jamais en baisse ; pas de bonus cumulé
-            const g = decodeGear(p.gear[0])!;
-            let wi = 0, wk = Infinity;
-            g.a.forEach(([k, v], i) => { const rel = v / Math.max(1, AFFIXES[k].roll(this.itemLevel())); if (rel < wk) { wk = rel; wi = i; } });
-            const ng: Gear = { ...g, il: Math.max(g.il, Math.round(this.itemLevel())), a: g.a.map(([k, v], i) => [k, i !== wi ? v : Math.max(v, Math.round(AFFIXES[k].roll(this.itemLevel()) * (1.1 + 0.15 * g.r)))] as [AffixKind, number]) };
-            this.equipGear(id, p, ng, p.x, p.y);
-            // l'ancienne version ne retombe pas au sol : elle a été refondue
-            for (const [pid, pk] of [...s.pickups.entries()]) if (pk.kind === "item" && pk.data === encodeGear(g)) s.pickups.delete(pid);
-            this.broadcast("fx", { t: "forge", id, x: f.x, y: f.y, l: p.wl, w: p.weapon, af: AFFIXES[ng.a[wi][0]].label(ng.a[wi][1]) });
-          }
-        });
-      } else if (f.kind === "lever" && f.v < 2) {
+      if (f.kind === "lever" && f.v < 2) {
         // Levier : un héros (ou plusieurs, plus vite) reste à côté ; la progression retombe s'il s'en va
         const L = ROOMS.lever;
         let n = 0;
@@ -2784,8 +2668,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
             const g = decodeGear(pk.data);
             if (!g || decodeGear(h.gear[slotIndex(g.s)])) continue;
             s.pickups.delete(pid);
-            this.unpair(pid);
-            this.equipGear(hid, h, g, pk.x, pk.y);
+                    this.equipGear(hid, h, g, pk.x, pk.y);
             continue;
           }
           // coffre : il s'ouvre et lâche son objet (tiré maintenant, à la mesure de l'avancée de la partie)
@@ -2867,98 +2750,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
   }
 
-  // ── Chevalier libéré de la prison ────────────────────────────
-  freeAlly(x: number, y: number) {
-    const s = this.state;
-    if (this.grid!.circleHitsWall(x, y, HERO.radius)) y -= 26;
-    let lv = 0, n = 0;
-    s.players.forEach((p) => { if (p.role === "hero") { lv += p.level; n++; } });
-    const level = Math.max(1, Math.round(n ? lv / n : 1));
-    const a = new Player();
-    a.role = "ally"; a.name = ALLY.name; a.cls = ALLY.cls; a.color = 4;
-    a.x = x; a.y = y; a.level = level; a.speed = ALLY.speed;
-    a.maxHp = a.hp = ALLY.hp + 20 * (level - 1);
-    a.alive = true; a.invuln = 1;
-    const id = this.newId("ally");
-    s.players.set(id, a);
-    this.as.set(id, { atkCd: 0.5 });
-    this.broadcast("fx", { t: "free", id, x, y });
-  }
-
-  updateAllies(dt: number) {
-    const s = this.state, g = this.grid!;
-    for (const [id, sc] of [...this.as.entries()]) {
-      const p = s.players.get(id);
-      if (!p) { this.as.delete(id); continue; }
-      if (!p.alive) {
-        p.respawn -= dt;
-        if (p.respawn <= 0) { s.players.delete(id); this.as.delete(id); }
-        continue;
-      }
-      if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
-      sc.atkCd -= dt;
-      let vx = 0, vy = 0;
-      // Cible : le monstre visible le plus proche
-      let tgt: Monster | null = null, td: number = ALLY.aggro;
-      s.monsters.forEach((m) => {
-        const d = Math.hypot(m.x - p.x, m.y - p.y);
-        if (d < td && lineOfSight(g, p.x, p.y, m.x, m.y)) { td = d; tgt = m; }
-      });
-      const target = tgt as Monster | null;
-      if (target) {
-        const a = Math.atan2(target.y - p.y, target.x - p.x);
-        p.aim = a;
-        const reach = ALLY.range + MONSTERS[target.kind as MonsterKind].radius;
-        if (td < reach) { if (sc.atkCd <= 0) this.allyAttack(id, p, sc, a); }
-        else { vx = Math.cos(a) * p.speed; vy = Math.sin(a) * p.speed; }
-      } else {
-        // Sinon il suit le héros vivant le plus proche
-        let hx = 0, hy = 0, hd = Infinity;
-        s.players.forEach((h) => {
-          if (h.role !== "hero" || !h.alive) return;
-          const d = Math.hypot(h.x - p.x, h.y - p.y);
-          if (d < hd) { hd = d; hx = h.x; hy = h.y; }
-        });
-        if (hd < Infinity && hd > ALLY.follow) {
-          let a = Math.atan2(hy - p.y, hx - p.x);
-          if (!lineOfWalk(g, p.x, p.y, hx, hy)) {
-            // chemin le plus court vers ce héros (BFS ponctuel)
-            const flow = new Int32Array(g.w * g.h);
-            bfs(g, [{ tx: Math.floor(hx / TILE), ty: Math.floor(hy / TILE) }], flow);
-            a = this.flowDir(p.x, p.y, flow) ?? a;
-          }
-          const sp = hd > 6 * TILE ? p.speed * 1.25 : p.speed;
-          vx = Math.cos(a) * sp; vy = Math.sin(a) * sp;
-          p.aim = a;
-        }
-      }
-      vx += p.kbx; vy += p.kby;
-      const damp = Math.max(0, 1 - 8 * dt);
-      p.kbx *= damp; p.kby *= damp;
-      const np = moveCircle(g, p.x, p.y, vx * dt, vy * dt, HERO.radius);
-      p.x = np.x; p.y = np.y;
-    }
-  }
-
-  allyAttack(id: string, p: Player, sc: AllyScratch, aim: number) {
-    sc.atkCd = ALLY.atkCd;
-    const dmg = ALLY.dmg + ALLY.dmgPerLevel * (p.level - 1);
-    this.broadcast("fx", { t: "swing", id, r: aim, f: 0 });
-    for (const [mid, m] of [...this.state.monsters.entries()]) {
-      const r = MONSTERS[m.kind as MonsterKind].radius;
-      const d = Math.hypot(m.x - p.x, m.y - p.y);
-      if (d > ALLY.range + r) continue;
-      const a = Math.atan2(m.y - p.y, m.x - p.x);
-      if (d > HERO.radius + r + 6 && angDiff(a, aim) > ALLY.halfArc) continue;
-      this.damageMonster(mid, m, dmg, Math.cos(a), Math.sin(a), ALLY.knock, id, false);
-    }
-  }
-
-  // ── Ordres du Maître au boss réveillé ────────────────────────
+  // ── Attaques du boss incarné (R, T, Y) ───────────────────────
   bossOrder(k: unknown, x: number, y: number, err: (m: string) => void) {
     const s = this.state, g = this.grid!;
     if (s.phase !== "run") return;
     if (!this.bossAlive()) return err("Le boss dort encore.");
+    // simplification du 07/12 : les attaques du boss ne se commandent qu'en l'incarnant (E)
+    if (!s.possessed || s.possessId !== this.bossId) return err("Incarne ton boss (E) pour lancer ses attaques.");
     const i = Number(k);
     if (i !== 0 && i !== 1 && i !== 2) return;
     const m = s.monsters.get(this.bossId)!, sc = this.ms.get(this.bossId)!;
@@ -2973,8 +2771,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d > BOSS_ORDER_RANGE * 1.2) return err("Trop loin du boss.");
       if (!g.isFloorAt(x, y) || g.circleHitsWall(x, y, MONSTERS.lich.radius)) return err("Il faut viser un sol dégagé.");
     }
-    if (!this.pay(Math.round(O.cost * DM_T.orderCost(s.dmTalents)), false)) return err("Pas assez de mana.");
-    s[key] = O.cd * DM_T.orderCd(s.dmTalents);
+    if (!this.pay(O.cost, false)) return err("Pas assez de mana.");
+    s[key] = O.cd;
     const ang = Math.atan2(y - m.y, x - m.x);
     const def = MONSTERS[kind];
     const windup = (atk: number, t: number) => {
@@ -2999,6 +2797,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
     this.broadcast("fx", { t: "order", k: i, bk: kind, x, y, n: O.name });
   }
+
+  // ── Invocations autour d'un monstre ─────────────────────────
 
   summonAround(m: Monster, kind: MonsterKind, n: number, fx: "raise" | "brood") {
     const s = this.state, g = this.grid!;
@@ -3072,7 +2872,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const pts = this.hordeSpots(heroes, n);
       pts.forEach((pt, i) => this.burrows.push({ x: pt.x, y: pt.y, t: i * INVASION.stagger, rush: true }));
       if (pts.length) this.broadcast("fx", { t: "wave", x: pts[0].x, y: pts[0].y, n: pts.length, r: 1 });
-      this.releaseTide(true);
+      this.releaseTide();
     }
     this.broadcast("fx", { t: "siegepick", k, n: SIEGE.info[k].name });
     this.tell(`Siège, palier ${s.rg.siegeStep} : le Maître choisit « ${SIEGE.info[k].name} ».`, "siege");
@@ -3130,40 +2930,19 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   // ── C7 · Marées ─────────────────────────────────────────────
   updateTides(dt: number) {
     const s = this.state;
-    if (this.tideRelease > 0) {
-      this.tideRelease -= dt;
-      if (this.tideRelease <= 0) { this.tideRelease = 0; this.releaseTide(true); s.rg.tideT = TIDE.every; }
-      return;
-    }
     const prev = s.rg.tideT;
     s.rg.tideT -= dt * (this.gatesOpen ? 1 / ASSAULT.every : 1);
-    // grondement 2 s avant une marée lâchée : les héros l'entendent venir
-    if (!s.rg.tideHold && prev > TIDE.warn && s.rg.tideT <= TIDE.warn) this.broadcast("fx", { t: "rumble" });
+    // grondement 2 s avant chaque marée : les héros l'entendent venir (marées automatiques, rien à gérer pour le Maître)
+    if (prev > TIDE.warn && s.rg.tideT <= TIDE.warn) this.broadcast("fx", { t: "rumble" });
     if (s.rg.tideT > 0) return;
     s.rg.tideT = TIDE.every;
-    if (s.rg.tideHold && s.rg.tideHeld < TIDE.maxHeld) {
-      s.rg.tideHeld++;
-      this.broadcast("fx", { t: "tidehold", n: s.rg.tideHeld });
-      if (s.rg.tideHeld >= TIDE.maxHeld) s.rg.tideHold = false;   // plein : la marée suivante part toute seule
-      return;
-    }
-    this.releaseTide(false);
-  }
-
-  /** Touche X : retenir les marées, ou lâcher tout de suite celles qu'on a retenues. */
-  toggleTide(c: Client) {
-    const s = this.state;
-    if (s.players.get(c.sessionId)?.role !== "dm" || s.phase !== "run") return;
-    // lâcher à la main : le grondement prévient les héros 2 s avant, comme pour toute marée (duel lisible)
-    if (s.rg.tideHeld > 0) { if (this.tideRelease <= 0) { this.broadcast("fx", { t: "rumble", big: 1 }); this.tideRelease = TIDE.warn; } return; }
-    s.rg.tideHold = !s.rg.tideHold;
+    this.releaseTide();
   }
 
   /** Une marée : chaque repaire produit d'un coup ce qu'il aurait produit en 40 s (plus si des marées étaient retenues). */
-  releaseTide(all: boolean) {
+  releaseTide() {
     const s = this.state;
     const tier = lairTier(s.dmLevel);
-    const mult = 1 + s.rg.tideHeld;
     const kids = new Map<string, number>();
     this.ms.forEach((sc) => { if (sc.lair) kids.set(sc.lair, (kids.get(sc.lair) ?? 0) + 1); });
     let total = 0;
@@ -3173,8 +2952,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       // vision C12 : au vestibule, un repaire reste au rang I ; aux abords du cœur, il produit 25 % de plus
       const ring = this.ringAt(m.x, m.y), lt = ring === 0 ? Math.min(tier, SHAPE.ringLairTier) : tier;
       const nest = (this.annexAt(m.x, m.y)?.kind === "nest" ? ANNEX.nest : 1) * (ring === 2 ? SHAPE.ringNearProd : 1);
-      const per = Math.max(1, Math.round((TIDE.every / (def.every * LAIR.every[lt])) * LAIR.burst[lt] / 2 * nest)) * mult;
-      const cap = Math.round(lairCap(m.sub, lt) * (1 + TIDE.heldCap * (mult - 1)) * nest);
+      const per = Math.max(1, Math.round((TIDE.every / (def.every * LAIR.every[lt])) * LAIR.burst[lt] / 2 * nest));
+      const cap = Math.round(lairCap(m.sub, lt) * nest);
       let alive = kids.get(id) ?? 0, made = 0;
       for (let i = 0; i < per && alive < cap && s.monsters.size < GAME.maxMonsters; i++) {
         this.spawnKid(m, id, lt);
@@ -3182,9 +2961,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       }
       if (made) { this.broadcast("fx", { t: "nest", x: m.x, y: m.y, n: made, k: m.sub }); this.dmXp(LAIR.xpSpawn * made); total += made; }
     });
-    if (all || s.rg.tideHeld) this.tell(`Le Maître lâche ${s.rg.tideHeld ? `${s.rg.tideHeld + 1} marées d'un coup` : "ses marées"} : ${total} monstres.`, "tide");
-    s.rg.tideHeld = 0; s.rg.tideHold = false;
-    this.broadcast("fx", { t: "tide", n: total, m: mult });
+    this.broadcast("fx", { t: "tide", n: total });
   }
 
   spawnKid(m: Monster, lairId: string, tier: number) {
@@ -3301,14 +3078,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     tr.t -= dt;
     f.v = 1 + Math.max(0, tr.t) / TRIAL.time * 0.99;   // 1 → 2 : temps restant (affichage)
     if (tr.mids.size === 0) {
-      // réussie : deux objets rares, on n'en garde qu'un
+      // réussie : un objet rare (simplification du 07/12 : plus de choix « un sur deux » à expliquer)
       f.v = 2; this.trial = null;
-      const slots = (["weapon", "armor", "charm"] as const).slice().sort(() => Math.random() - 0.5);
-      const a = this.dropGear(f.x - 26, f.y + 18, this.gear(TRIAL.rarity, this.itemLevel() + 1, slots[0]));
-      const b = this.dropGear(f.x + 26, f.y + 18, this.gear(TRIAL.rarity, this.itemLevel() + 1, slots[1]));
-      this.pairs.set(a, b); this.pairs.set(b, a);
+      this.dropGear(f.x, f.y + 40, this.gear(TRIAL.rarity, this.itemLevel() + 1));
       this.broadcast("fx", { t: "trialwin", x: f.x, y: f.y });
-      this.tell("Épreuve remportée : deux objets rares, un seul à prendre.", "trial");
+      this.tell("Épreuve remportée : un objet rare.", "trial");
     } else if (tr.t <= 0) {
       f.v = 2; this.trial = null;
       this.broadcast("fx", { t: "trialfail", x: f.x, y: f.y });
@@ -3324,15 +3098,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     return found as Annex | null;
   }
 
-  annexCost(k: AnnexKind, prep: boolean) {
-    const base = prep ? ANNEX.prepCost : ANNEX.cost;
-    const doc = isDoctrine(this.state.doctrine) ? DOCTRINES[this.state.doctrine] : null;
-    return Math.round(base * (doc?.annex === k ? 0.5 : 1));
+  annexCost(_k: AnnexKind, prep: boolean) {
+    return prep ? ANNEX.prepCost : ANNEX.cost;
   }
 
-  placeAnnex(k: unknown, tx: number, ty: number, isPrep: boolean, err: (m: string) => void) {
+  placeAnnex(_k: unknown, tx: number, ty: number, isPrep: boolean, err: (m: string) => void) {
     const s = this.state, d = this.dungeon!;
-    if (!isAnnexKind(k)) return;
+    const k: AnnexKind = "nest";   // une seule sorte de salle annexée
     const ri = d.rooms.findIndex((r) => tileInRect(tx, ty, r));
     if (ri < 0) return err("Vise une salle (pas un couloir).");
     if (ri === d.entrance || ri === d.heartRoom) return err("Ni la salle d'entrée ni la chambre du cœur.");
@@ -3356,7 +3128,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const s = this.state;
     s.annexes.forEach((a, id) => {
       if (a.v >= 2) return;
-      if (a.kind === "altar") s.mana = Math.min(s.manaMax, s.mana + ANNEX.altarMana * dt);
+      if (a.v < 2) s.mana = Math.min(s.manaMax, s.mana + ANNEX.altarMana * dt);
       // purification : salle vidée de ses monstres (les repaires comptent), un héros sur l'autel
       let foes = 0;
       s.monsters.forEach((m) => {

@@ -495,7 +495,7 @@ function renderDocPick(s: any, me: any) {
   const k = (isDoctrine(s.doctrine) ? s.doctrine : "necro") as DoctrineKind;
   for (const c of docPick) { c.el.classList.toggle("sel", c.k === k); c.el.disabled = me?.role !== "dm"; }
   const D = DOCTRINES[k];
-  const html = `<b>${D.name}</b> — ${D.passive} Sorts : ${D.spells.map((x) => SPELLS[x as SpellKind].name).join(", ")}. Annexe à moitié prix : ${ANNEX.info[D.annex].name}. <i>Faiblesse : ${D.weak}</i>`;
+  const html = `<b>${D.name}</b> — ${D.passive} Pouvoir (J) : ${D.spells.map((x) => SPELLS[x as SpellKind].name).join(", ")}. <i>Faiblesse : ${D.weak}</i>`;
   if ($("doc-desc").innerHTML !== html) $("doc-desc").innerHTML = html;
 }
 // ── Durée de la partie (par le Maître, au salon) ──
@@ -535,7 +535,7 @@ const slots = TOOLS.map((t) => {
     el.title = `Repaire : produit un ${name} toutes les ${L.every} s (au plus ${L.cap} vivants), plus vite et en plus grand nombre quand tu montes de niveau. Les héros peuvent le détruire.`;
   }
   if (t.a === "champ") el.title = champTitle(t.k as ChampKind);
-  if (t.a === "annex") el.title = `Annexe une salle (C de nouveau : ${ANNEX_IDS.map((k) => ANNEX.info[k].name).join(", ")}). ${ANNEX_IDS.map((k) => `${ANNEX.info[k].name} : ${ANNEX.info[k].desc}`).join(" ")} Les héros la purifient en y restant ${ANNEX.purify} s sans monstre : ils gagnent un coffre. ${ANNEX.max} au plus.`;
+  if (t.a === "annex") el.title = `Annexe une salle. ${ANNEX.info.nest.desc} Les héros la purifient en y restant ${ANNEX.purify} s sans monstre : ils gagnent un coffre. ${ANNEX.max} au plus.`;
   if (t.a === "herse") el.title = `Herse : en préparation, pose-la en travers d'un couloir (${HERSE.maxLen} cases au plus, jamais de quoi couper le donjon). En jeu, clique dessus pour l'abaisser ${HERSE.down} s (recharge ${HERSE.cd} s). ${HERSE.max} au plus.`;
   el.append(paletteIcon(t.a === "lair" ? `lair_${t.k}` : t.a === "annex" ? "annex" : t.k));
   const name = document.createElement("span"); name.textContent = t.a === "champ" ? CHAMP_INFO[t.k as ChampKind].short : t.label;
@@ -576,7 +576,7 @@ slots.find((sl) => sl.t.a === "lair")?.el.append(lairBadge);
 const champBadge = document.createElement("span");
 champBadge.className = "champ-badge";
 champSlot?.el.append(champBadge);
-// Ordres au boss réveillé (une rangée qui n'apparaît que pendant le combat de boss)
+// Attaques du boss incarné (une rangée qui n'apparaît que quand le Maître l'incarne)
 const orderSlots = ORDER_TOOLS.map((t) => {
   const el = document.createElement("div");
   el.className = "slot order";
@@ -626,8 +626,6 @@ function onFx(m: any) {
   if (m.t === "go") banner("Les portes du donjon s'ouvrent !<small>Détruisez le cœur avant la fin du temps</small>", 2200, "ic-time");
   if (m.t === "down" && m.id === room?.sessionId) banner(`K.O. !<small>Retour à l'entrée dans quelques secondes…</small>`, 2500, "ic-heart");
   const meRole = room?.state.players.get(room.sessionId)?.role;
-  if (m.t === "dark" && meRole === "hero") banner("Les torches faiblissent…<small>Le Maître a plongé le donjon dans les ténèbres</small>", 2200);
-  if (m.t === "curse" && m.id === room?.sessionId) banner("Tu es maudit !<small>Dégâts subis +50 %, plus aucun soin. La Lumière sacrée purifie.</small>", 2400, "ic-curse");
   if (m.t === "fall" && m.id === room?.sessionId) banner("Une trappe !<small>Tu es retombé à l'entrée du donjon… (l'esquive passe par-dessus)</small>", 2400);
   const bn = (k: string) => MONSTERS[(isBoss(k) ? k : "boss") as BossKind].name;
   const art = (k: string) => k === "boss" ? "Le " : "La ";
@@ -644,14 +642,13 @@ function onFx(m: any) {
   if (m.t === "die" && isBoss(m.k)) banner(meRole === "dm"
     ? `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"}…<small>Le cœur est à nouveau vulnérable</small>`
     : `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"} !<small>Le cœur est vulnérable — achevez-le !</small>`, 2800, "ic-boss");
-  if (m.t === "pact" && m.id === room?.sessionId) banner(`Pacte scellé !<small>+${Math.round((ROOMS.altar.dmgMult - 1) * 100)} % de dégâts pour la partie… mais tu es maudit ${ROOMS.altar.curse} s</small>`, 2600, "ic-curse");
   // ── Étape 3 de la vision : raccourcis, niches secrètes, écluses, Épreuve ──
   if (m.t === "shortcut") banner(meRole === "dm" ? "Un raccourci s'ouvre…<small>Le levier a fait tomber un mur : les héros reviennent plus vite</small>" : "Un raccourci s'ouvre !<small>Le levier a fait tomber un mur : la route est plus courte</small>", 2400);
   if (m.t === "hollow" && m.id === room?.sessionId) toast("Ce mur sonne creux… reste collé contre lui.");
   if (m.t === "secret") toast(meRole === "dm" ? "Les héros ont trouvé une niche secrète." : "Niche secrète ! Un coffre doré vous attend.");
   if (m.t === "sluice" && meRole === "hero") toast("Les écluses s'ouvrent : le couloir est inondé, on y avance lentement.");
   if (m.t === "trial") banner(meRole === "dm" ? "L'Épreuve est éveillée<small>Ta meute d'élite défend l'autel</small>" : `L'Épreuve commence !<small>Abattez les ${m.n} monstres d'élite en ${TRIAL.time} s : deux objets rares, un seul à garder</small>`, 2600);
-  if (m.t === "trialwin") banner(meRole === "dm" ? "L'Épreuve est remportée…" : "Épreuve remportée !<small>Deux objets rares : prenez-en un, l'autre disparaît</small>", 2400);
+  if (m.t === "trialwin") banner(meRole === "dm" ? "L'Épreuve est remportée…" : "Épreuve remportée !<small>Un objet rare vous attend sur l'autel</small>", 2400);
   if (m.t === "trialfail" && meRole === "hero") banner("Épreuve manquée<small>Le temps est écoulé</small>", 2000);
   // ── Étape 2 de la vision : siège, marées, territoire, herses, Némésis ──
   if (m.t === "siege") {
@@ -662,9 +659,7 @@ function onFx(m: any) {
     const I = SIEGE.info[m.k as SiegeKind];
     if (I) banner(`${I.name}<small>${I.desc}</small>`, 2600, "ic-boss");
   }
-  if (m.t === "rumble" && meRole === "hero") toast(m.big ? "Le sol tremble violemment : une grande marée arrive !" : "Un grondement… une marée de monstres arrive.");
-  if (m.t === "tidehold" && meRole === "dm") toast(`Marée retenue (${m.n}/${TIDE.maxHeld}). X pour tout lâcher.`);
-  if (m.t === "tide" && m.m > 1 && meRole === "hero") banner(`Grande marée !<small>${m.n} monstres sortent des repaires</small>`, 2200);
+  if (m.t === "rumble" && meRole === "hero") toast("Un grondement… une marée de monstres arrive.");
   if (m.t === "annex" && meRole === "hero") toast("Le Maître a annexé une salle : purifiez son autel (salle vide de monstres) pour un coffre.");
   if (m.t === "purify") banner(meRole === "dm" ? "Une salle est purifiée…<small>Tu perds son effet</small>" : "Salle purifiée !<small>Le Maître perd son emprise ; un coffre apparaît</small>", 2200);
   if (m.t === "nemesis") {
@@ -682,13 +677,7 @@ function onFx(m: any) {
     const d = ITEMS[m.k as ItemKind];
     banner(`<span class="rar ${d.rarity}">${d.rarity === "epic" ? "Relique légendaire" : "Arme rare"}</span>${d.name}<small>${d.desc}</small>`, 2600, `items/${m.k}`);
   }
-  if (m.t === "read" && mine) banner(`Grimoire : ${m.n}<small>${m.d} — 3 charges, touche F</small>`, 2600, "items/library");
-  if (m.t === "forge" && mine) banner(`Arme reforgée !<small>${m.af ? `Affixe relancé : ${m.af}` : "Son affixe le plus faible est relancé"}</small>`, 2400, "items/forge");
   if (m.t === "phoenix" && mine) banner("Renaissance !<small>La Plume de phénix t'a relevé… elle est consumée</small>", 2400, "items/phoenix");
-  if (m.t === "free") {
-    if (meRole === "dm") banner("Le prisonnier s'est évadé !<small>Un chevalier combat désormais aux côtés des héros</small>", 2400, "items/prison");
-    else banner("Chevalier libéré !<small>Il vous suit et attaque les monstres proches</small>", 2400, "items/prison");
-  }
   if (m.t === "wave" && m.r) {
     if (meRole === "dm") toast(`Ta horde de ${m.n} squelettes charge les héros !`);
     else { banner(`Le Maître lâche une horde !<small>${m.n} squelettes surgissent près de vous</small>`, 2400); play("roar", undefined, 0.4); }
@@ -728,10 +717,8 @@ function onFx(m: any) {
   }
   if (m.t === "elite" && meRole === "dm") toast("Un monstre d'élite surgit !");
   if (meRole === "dm") {
-    if (m.t === "read") toast("Un héros a lu un grimoire à la bibliothèque.");
-    if (m.t === "forge") toast("Un héros a forgé son arme.");
     if (m.t === "item" && m.n && ITEMS[m.k as ItemKind]?.rarity !== "common") toast(`Un héros a trouvé : ${m.n}.`);
-    if (m.t === "boss") toast("Commande ton boss (R, T, Y) ou incarne-le (E) !");
+    if (m.t === "boss") toast("Ton boss est réveillé : incarne-le avec E !");
   }
 }
 
@@ -823,16 +810,13 @@ function renderSiege(s: any, me: any) {
   const sm = siegeEl.querySelector("small")!;
   if (sm.textContent !== t) sm.textContent = t;
 }
-// ── C7 · Marées : compte à rebours et marées retenues (Maître) ──
+// ── C7 · Marées : compte à rebours (automatiques) ──
 const tideEl = $("tide");
-tideEl.onclick = () => room?.send("tide");
 function renderTide(s: any) {
   const on = s.phase === "run";
   tideEl.classList.toggle("on", on);
   if (!on) return;
-  tideEl.classList.toggle("hold", !!s.rg?.tideHold || s.rg?.tideHeld > 0);
-  const held = s.rg?.tideHeld > 0 ? ` · ${s.rg?.tideHeld} retenue${s.rg?.tideHeld > 1 ? "s" : ""} (X : tout lâcher)` : s.rg?.tideHold ? " · retenue" : "";
-  const txt = `Marée ${Math.max(0, Math.ceil(s.rg?.tideT))} s${held}`;
+  const txt = `Marée ${Math.max(0, Math.ceil(s.rg?.tideT))} s`;
   const sp = tideEl.querySelector("span")!;
   if (sp.textContent !== txt) sp.textContent = txt;
 }
@@ -1017,9 +1001,6 @@ function updateHud() {
     const dRdy = 1 - scene.pred.dashCd / HERO.dashCd;
     $("act-dash").style.setProperty("--rdy", String(Math.max(0, Math.min(1, dRdy))));
     $("act-dash").classList.toggle("cd", scene.pred.dashCd > 0);
-    const tome = me.tome && me.tomeN > 0 ? TOMES[me.tome as TomeKind] : null;
-    $("act-tome").classList.toggle("show", !!tome);
-    if (tome) { $("act-tome").title = `${tome.name} : ${tome.desc} (F)`; $("hh-tome-n").textContent = String(me.tomeN); }
     // améliorations : dans l'infobulle de l'orbe d'expérience plutôt qu'à l'écran
     const chips: string[] = [];
     me.perks.forEach((n: number, id: string) => { if (PERKS[id]) chips.push(`${PERKS[id].name}${n > 1 ? ` ×${n}` : ""}`); });
@@ -1098,7 +1079,7 @@ function updateHud() {
       sl.cost.textContent = `${c}`;
       sl.el.classList.toggle("poor", res < c || (sl.t.a === "lair" && lairCount(s) >= LAIR.max[lairTier(s.dmLevel)]));
     }
-    const boss = bossOf(s);
+    const b0 = bossOf(s), boss = b0 && s.possessed && s.monsters.get(s.possessId) === b0 ? b0 : null;   // attaques du boss : seulement incarné
     $("dm-orders").classList.toggle("show", !!boss);
     if (boss) {
       const os = BOSS_ORDERS[boss.kind as "boss"];
@@ -1113,7 +1094,7 @@ function updateHud() {
     }
     if (s.phase === "run") renderDmProg(s);
     renderTide(s);
-    $("dm-hint").textContent = s.possessed ? "Monstre incarné · E pour relâcher"
+    $("dm-hint").textContent = s.possessed ? "Monstre incarné · R T Y : attaques du boss · E pour relâcher"
       : s.dark > 0 ? `Ténèbres : ${Math.ceil(s.dark)} s` : "";
   }
   if (s.phase === "run" && $("banner").textContent?.startsWith("Le Maître du Donjon prépare")) $("banner").classList.remove("show");

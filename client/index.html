@@ -138,7 +138,6 @@
           <div class="act" title="Attaque (clic gauche, maintenir)"><img src="/ui/items/blade.png" alt="" /><kbd>Clic</kbd></div>
           <div class="act" id="act-skill"><img id="hh-skill-ico" src="/ui/talents/flux.png" alt="" /><i class="sweep"></i><kbd>E</kbd><b id="hh-skill-name"></b><u id="hh-skill"></u></div>
           <div class="act" id="act-dash" title="Esquive : invulnérable un court instant (Espace ou Maj)"><img src="/ui/items/boots.png" alt="" /><i class="sweep"></i><kbd>Espace</kbd><u id="hh-dash"></u></div>
-          <div class="act" id="act-tome"><img src="/ui/items/library.png" alt="" /><kbd>F</kbd><em id="hh-tome-n"></em></div>
         </div>
         <div id="hh-perks"></div>
         <div class="hidden-legacy"><span id="hh-name"></span><span id="hh-stats"></span></div>
@@ -162,7 +161,7 @@
             <div class="bar xp"><div id="dm-xp"></div></div>
             <div id="dm-tal"></div>
           </div>
-          <div id="tide" title="Marées : toutes les 40 s, tes repaires lâchent leurs monstres d'un coup. X : retenir la prochaine (jusqu'à 2) pour lâcher une grosse vague plus tard ; X de nouveau : tout lâcher maintenant."><i></i><span></span><b>X</b></div>
+          <div id="tide" title="Marées : toutes les 40 s, tes repaires lâchent leurs monstres d'un coup (un grondement les annonce aux héros)."><i></i><span></span></div>
           <span id="dm-hint"></span>
           <button id="btn-ready" class="primary small">Ouvrir le donjon</button>
         </div>
@@ -244,58 +243,38 @@
         <button id="tab-dm" class="tab" role="tab">Maître du Donjon</button>
       </div>
       <div class="howto-page" id="howto-hero">
-        <p class="goal">Détruisez le <b>Cœur du donjon</b> avant la fin du temps, sans laisser les monstres <b>envahir le monde extérieur</b>.</p>
+        <p class="goal">Brisez le <b>Cœur du donjon</b> avant la fin du temps.</p>
         <ol class="steps">
-          <li><b>Explorez</b> le dédale et battez les monstres pour monter de niveau.</li>
-          <li><b>Cassez les repaires</b> (tertres lumineux) : ils crachent des monstres sans fin, et de plus en plus vite. La salle d'entrée reste un refuge.</li>
-          <li>Actionnez les <b>3 leviers</b> (lueurs dorées) : ils ouvrent la chambre du cœur.</li>
-          <li><b>Brisez le cœur</b>. S'il se réveille, abattez d'abord son boss.</li>
-          <li>Les <b>champions</b> (nom en couleur, couronne) gardent des lieux clés : leur attaque spéciale est toujours annoncée au sol. Vaincus, ils lâchent un coffre. Un cercle de <b>givre</b> ou une caisse qui arrive : sortez de la zone.</li>
-          <li><b>Gardez la sortie</b> : arrêtez les <b>pillards</b> (orange sur la carte) avant la porte. Mieux vaut y aller à deux.</li>
-          <li><b>Salles annexées</b> (autel coloré) : videz la salle de ses monstres et restez sur l'autel pour la <b>purifier</b> : un coffre. Un <b>grondement</b> annonce une marée de monstres. Le monstre qui vous met K.O. devient votre <b>Némésis</b> : abattez-le pour un gros butin.</li>
-          <li><b>Forme du donjon</b> : un <b>levier</b> actionné fait tomber un mur (raccourci). Un mur qui <b>sonne creux</b> cache une niche : restez collé contre lui. L'<b>Épreuve</b> (autel rouge) lâche une meute d'élite : vaincue à temps, deux objets rares, un seul à garder.</li>
+          <li><b>Battez-vous et ramassez</b> : chaque monstre vous fait monter de niveau, chaque objet tombé vous rend plus fort (<kbd>F</kbd> maintenu pour l'équiper).</li>
+          <li><b>Cassez les repaires</b> (tertres lumineux) : ils lâchent une marée de monstres toutes les 40 s. Un grondement l'annonce.</li>
+          <li>Actionnez les <b>3 leviers</b> (lueurs dorées, suivez la boussole) : ils ouvrent la chambre du cœur. Mort, on revient au dernier levier.</li>
+          <li><b>Brisez le cœur</b>, et arrêtez les <b>pillards</b> (orange sur la carte) avant qu'ils sortent du donjon.</li>
         </ol>
+        <p class="later">Le reste se découvre en jouant : chaque nouveauté s'annonce à l'écran la première fois.</p>
         <dl class="keys">
-          <dt><kbd>Souris</kbd> <kbd>←</kbd><kbd>→</kbd></dt><dd>Regarder (à gauche, à droite, en haut, en bas) et viser (clic pour capturer la souris)</dd>
-          <dt><kbd>V</kbd></dt><dd>Remettre le regard à l'horizontale</dd>
-          <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Avancer, reculer, pas de côté</dd>
+          <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> <kbd>Souris</kbd></dt><dd>Se déplacer, regarder et viser</dd>
           <dt><kbd>Clic gauche</kbd></dt><dd>Attaquer (maintenir)</dd>
-          <dt><kbd>Clic droit</kbd> <kbd>E</kbd></dt><dd>Compétence</dd>
-          <dt><kbd>Espace</kbd></dt><dd>Esquive (invulnérable)</dd>
-          <dt><kbd>F</kbd> maintenir</dt><dd>Équiper l'objet au sol (carte flottante)</dd>
-          <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>Choisir une amélioration</dd>
-          <dt><kbd>Tab</kbd></dt><dd>Grande carte</dd>
-          <dt><kbd>C</kbd></dt><dd>Vue à la première personne ou vue de dessus</dd>
+          <dt><kbd>Clic droit</kbd> <kbd>Espace</kbd></dt><dd>Compétence · esquive</dd>
+          <dt><kbd>F</kbd> <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>Équiper l'objet au sol · choisir une amélioration</dd>
+          <dt><kbd>Tab</kbd> <kbd>C</kbd></dt><dd>Grande carte · vue de dessus ou à la première personne</dd>
         </dl>
       </div>
       <div class="howto-page" id="howto-dm" hidden>
         <p class="goal">Protège le <b>Cœur</b> jusqu'à la fin du temps, ou <b>envahis le monde extérieur</b>.</p>
         <ol class="steps">
-          <li><b>Au salon</b>, choisis ta <b>doctrine</b> : Nécromant ou Seigneur de guerre (deux sorts, une annexe moins chère, une faiblesse que les héros connaissent).</li>
-          <li><b>Préparation</b> (90 s) : pose des <b>repaires</b>, des pièges, des <b>herses</b> sur les seuils marqués (entrées de salles), et <b>annexe</b> des salles. L'or non dépensé devient de la mana.</li>
-          <li>Les repaires lâchent leurs monstres par <b>marées</b>, toutes les 40 s. <kbd>X</kbd> retient une marée (jusqu'à 2) pour une grosse vague au bon moment.</li>
-          <li><b>Salles annexées</b> : Nid (+40 % de monstres), Ossuaire (les squelettes se relèvent), Autel noir (+1 mana/s). Les héros les purifient en restant sur l'autel, salle vidée.</li>
-          <li><b>Siège</b> : quand les grilles s'ouvrent, puis à 66 % et 33 % du cœur, choisis une défense (réveil du gardien, effondrement, horde).</li>
-          <li>Le monstre qui met un héros K.O. devient sa <b>Némésis</b> : plus fort, il le traque.</li>
-          <li><b>Anneaux</b> : près de l'entrée (bleu), tes repaires restent au rang I ; aux abords du cœur (rouge), ils produisent 25 % de plus. Aux <b>Égouts</b>, clique une écluse pour inonder un couloir (les héros y avancent lentement).</li>
-          <li><b>En partie</b>, dépense ta mana : nouveaux repaires hors de vue des héros, et sorts.</li>
-          <li><b>Invasion</b> (<kbd>V</kbd>) : lâche des pillards vers la sortie. Jauge pleine : tu gagnes. Chambre du cœur ouverte : <b>assaut final</b>, V lâche une horde sur les héros et tous tes rejetons foncent sur eux.</li>
-          <li><b>Champions</b> (<kbd>B</kbd>) : des mini-boss qui gardent un lieu, dès la préparation. <kbd>B</kbd> encore : champion suivant.</li>
-          <li><b>Main</b> : saisis une caisse ou un tonneau du décor et lance-le sur les héros.</li>
-          <li><b>Incarne</b> ton boss avec <kbd>E</kbd> quand il se réveille.</li>
+          <li><b>Prépare</b> (90 s) : pose des <b>repaires</b> (ils lâchent leurs monstres par marées, toutes les 40 s) et des <b>pièges</b>. L'or non dépensé devient de la mana.</li>
+          <li><b>Frappe</b> en partie avec ta mana : nouveaux repaires hors de vue, <b>Gel</b>, <b>Bourrasque</b>, et le pouvoir de ta <b>doctrine</b> (<kbd>J</kbd>).</li>
+          <li><b>Envahis</b> (<kbd>V</kbd>) : lâche des pillards vers la sortie. Jauge pleine : tu gagnes.</li>
+          <li><b>Défends le cœur</b> : quand les grilles s'ouvrent, puis à 66 % et 33 %, choisis une défense ; <kbd>E</kbd> pour incarner ton boss (<kbd>R</kbd> <kbd>T</kbd> <kbd>Y</kbd> : ses attaques).</li>
         </ol>
+        <p class="later">Pour aller plus loin : champions (<kbd>B</kbd>), salles annexées (<kbd>C</kbd>), herses sur les seuils marqués (<kbd>H</kbd>), caisses à lancer avec ta main.</p>
         <dl class="keys">
           <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Repaires : squelettes, archers, ogres, nécromanciens</dd>
           <dt><kbd>5</kbd>–<kbd>8</kbd></dt><dd>Pièges : pointes, flammes, trappe, mimique (sur un coffre)</dd>
-          <dt><kbd>B</kbd></dt><dd>Champion : ogre, roi des os, chevalier noir</dd>
-          <dt><kbd>0</kbd> <kbd>G</kbd> <kbd>9</kbd><kbd>F</kbd><kbd>J</kbd></dt><dd>Sorts · 0 : Marquer une proie · G : Gel · Nécromant : 9 Ténèbres, J Relever les morts · Seigneur de guerre : F Bourrasque, J Cri de guerre</dd>
-          <dt><kbd>C</kbd> <kbd>H</kbd> <kbd>X</kbd></dt><dd>Annexer une salle (C encore : fonction suivante) · herse sur un seuil marqué (préparation ; en jeu, clic dessus pour l'abaisser) · retenir / lâcher les marées</dd>
-          <dt><kbd>V</kbd></dt><dd>Meute de pillards (invasion), puis horde pendant l'assaut final</dd>
-          <dt><kbd>Clic gauche</kbd></dt><dd>Poser · main vide : déplacer un piège, gifler un monstre, lancer une caisse</dd>
-          <dt><kbd>Clic droit</kbd></dt><dd>Annuler</dd>
-          <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> <kbd>Molette</kbd></dt><dd>Caméra et zoom</dd>
-          <dt><kbd>R</kbd><kbd>T</kbd><kbd>Y</kbd> <kbd>E</kbd></dt><dd>Ordres au boss · incarner le boss réveillé</dd>
-          <dt><kbd>Tab</kbd></dt><dd>Grande carte (clic : y aller)</dd>
+          <dt><kbd>G</kbd> <kbd>F</kbd> <kbd>J</kbd></dt><dd>Gel · Bourrasque · pouvoir de la doctrine</dd>
+          <dt><kbd>V</kbd> <kbd>E</kbd></dt><dd>Pillards (horde pendant l'assaut) · incarner le boss</dd>
+          <dt><kbd>Clic</kbd> <kbd>Clic droit</kbd></dt><dd>Poser (main vide : saisir une caisse, déplacer un piège) · annuler</dd>
+          <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> <kbd>Tab</kbd></dt><dd>Caméra · grande carte</dd>
         </dl>
       </div>
       <p class="howto-foot"><kbd>Échap</kbd> menu · <kbd>M</kbd> couper le son</p>
