@@ -16,8 +16,9 @@ export interface Settings {
   mouseSens: number;         // 0.3–2.5 : sensibilité de la souris en vue à la première personne
   fov: number;               // 60–110 : champ de vision horizontal (degrés) en vue à la première personne
   invertY: boolean;          // regard vertical inversé (souris vers le haut = baisser la tête)
+  heroTrail: boolean;        // héros en FPS : chemin lumineux au sol vers l'objectif (la boussole reste toujours)
 }
-export const DEFAULTS: Settings = { volume: 0.8, music: 0.5, sfx: 0.9, shake: 1, flash: true, hand: true, glow: true, toon: true, fxAuto: true, heroView: "fps", mouseSens: 1, fov: 77, invertY: false };
+export const DEFAULTS: Settings = { volume: 0.8, music: 0.5, sfx: 0.9, shake: 1, flash: true, hand: true, glow: true, toon: true, fxAuto: true, heroView: "fps", mouseSens: 1, fov: 77, invertY: false, heroTrail: true };
 const KEY = "cdd-settings";
 
 function load(): Settings {

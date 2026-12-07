@@ -154,13 +154,19 @@ export class FpsView {
   setExit(i: number) { this.exitTile = i; }
 
   /** Position à l'écran d'un point du monde à une hauteur donnée (tuiles), ou null s'il est derrière. */
-  project(x: number, y: number, z = 0): { sx: number; sy: number; scale: number } | null {
+  project(x: number, y: number, z = 0): { sx: number; sy: number; scale: number; d: number } | null {
     const c = this.cam;
     const ox = x / TILE - c.px, oy = y / TILE - c.py;
     const inv = 1 / (c.plx * c.dy - c.dx * c.ply);
     const lat = inv * (c.dy * ox - c.dx * oy), d = inv * (-c.ply * ox + c.plx * oy);
     if (d < 0.2) return null;
-    return { sx: this.W / 2 * (1 + lat / d / this.plane), sy: c.hor + (c.eye - z) * this.proj / d, scale: this.proj / d };
+    return { sx: this.W / 2 * (1 + lat / d / this.plane), sy: c.hor + (c.eye - z) * this.proj / d, scale: this.proj / d, d };
+  }
+
+  /** Distance du premier mur dans la colonne d'écran sx (même au-delà de la lanterne) : pour cacher les repères derrière les murs. */
+  wallDepth(sx: number) {
+    const x = Math.max(0, Math.min(this.W - 1, Math.round(sx)));
+    return this.colDepth[x];
   }
 
   /** Prépare les textures du lieu et la carte de lumière fixe. */
@@ -298,12 +304,16 @@ export class FpsView {
       const stepX = rx < 0 ? -1 : 1, stepY = ry < 0 ? -1 : 1;
       let sdx = rx < 0 ? (px - mapX) * ddx : (mapX + 1 - px) * ddx;
       let sdy = ry < 0 ? (py - mapY) * ddy : (mapY + 1 - py) * ddy;
-      let side = 0, hit = 0, dist = 0, gateDone = false;
+      let side = 0, hit = 0, dist = 0, gateDone = false, far = 1e9;
       for (let n = 0; n < 64; n++) {
         if (sdx < sdy) { sdx += ddx; mapX += stepX; side = 0; } else { sdy += ddy; mapY += stepY; side = 1; }
         const tt = mapX < 0 || mapY < 0 || mapX >= gw || mapY >= gh ? WALL : tiles[mapY * gw + mapX];
         dist = side === 0 ? sdx - ddx : sdy - ddy;
-        if (dist > vis * 1.05) break;
+        if (dist > vis * 1.05) {
+          // au-delà de la lanterne : rien à dessiner, on note seulement où est le mur (repères d'objectif)
+          if (tt === WALL) { far = dist; break; }
+          continue;
+        }
         if (tt === GATE && !gateDone) {
           // grille : barreaux dessinés, le rayon continue derrière
           gateDone = true;
@@ -312,7 +322,7 @@ export class FpsView {
         }
         if (tt === WALL) { hit = 1; break; }
       }
-      this.colDepth[x] = hit ? dist : 1e9;
+      this.colDepth[x] = hit ? dist : far;
       if (!hit) continue;
       const isDoor = mapY * gw + mapX === this.exitTile && this.doors.length > 0;
       const tex = isDoor ? this.doors[(f.exitAlarm ? 5 : 0) + Math.max(0, Math.min(4, f.exitPlanks ?? 4))] : walls[((mapX * 3 + mapY * 5) & 0x7fffffff) % walls.length];
