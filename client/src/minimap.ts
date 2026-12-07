@@ -7,7 +7,7 @@
 //    pièges ; un clic sur la carte y envoie la caméra.
 // ─────────────────────────────────────────────────────────────
 import { HERO_COLORS, TILE, isBoss, isChamp, CHAMP_INFO, type ChampKind } from "../../shared/constants";
-import { CHASM, FLOOR, GATE, LAVA, WALL, WATER } from "../../shared/dungeon";
+import { CHASM, FLOOR, GATE, LAVA, WALL, WATER, lineOfSight } from "../../shared/dungeon";
 import { LAIR_TINT, type GameScene } from "./GameScene";
 import "./minimap.css";
 
@@ -85,6 +85,9 @@ export function installMinimap(scene: GameScene) {
         if (explored[i]) continue;
         const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
         if (dx * dx + dy * dy > r2) continue;
+        // pas à travers les murs : on ne dévoile que ce que l'équipe voit (un mur, depuis sa face visible)
+        const dl = Math.hypot(dx, dy) || 1, back = scene.grid && scene.grid.tileAt(x, y) === WALL ? 0.7 : 0;
+        if (scene.grid && !lineOfSight(scene.grid, cx * TILE, cy * TILE, (x + 0.5 - dx / dl * back) * TILE, (y + 0.5 - dy / dl * back) * TILE)) continue;
         explored[i] = 1;
         fogImg!.data[i * 4 + 3] = 0;
         fogDirty = true;
@@ -165,7 +168,7 @@ export function installMinimap(scene: GameScene) {
     if (role === "dm") s.traps.forEach((t: any) => square(t.x, t.y, 3, "#ff8a3a"));
     // coffres : toujours visibles (c'est l'appât de l'exploration) ; potions une fois vues
     s.pickups.forEach((pk: any, id: string) => {
-      if (pk.kind === "potion") { if (seenAt(pk.x, pk.y)) dot(pk.x, pk.y, 3, "#e05a6a"); return; }
+      if (pk.kind === "potion" || pk.kind === "orb") { if (seenAt(pk.x, pk.y)) dot(pk.x, pk.y, 3, "#e05a6a"); return; }
       const mimic = role === "dm" && scene.mimicIds.has(id);
       square(pk.x, pk.y, pk.kind === "chest_gold" ? 6 : 5, mimic ? "#b06bff" : pk.kind === "chest_gold" ? "#ffe27a" : "#e8b65a");
     });

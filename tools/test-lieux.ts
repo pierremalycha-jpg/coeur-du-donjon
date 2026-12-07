@@ -16,6 +16,7 @@ for (const biome of BIOME_IDS) {
     // grilles levées (fin de partie) : tout doit être relié
     const opened = d.tiles.slice();
     for (const gt of d.gates) opened[gt.i] = gt.t;
+    for (const sc of d.secrets) for (const i of sc.door) opened[i] = FLOOR;   // niches secrètes : ouvertes en fin de partie
     const g = new Grid(d.w, d.h, opened);
     const src = [roomCenter(d.rooms[d.entrance])];
     const dist = bfs(g, src);

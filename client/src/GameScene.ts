@@ -2,6 +2,7 @@
 //  Scène de jeu : rendu de l'état serveur, prédiction locale du
 //  héros, contrôles du Maître du Donjon, brouillard, effets.
 // ─────────────────────────────────────────────────────────────
+import { RARITY_COLORS, RARITY_CSS, SLOT_NAMES, decodeGear, type GearSlot } from "../../shared/loot";
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import {
@@ -10,8 +11,9 @@ import {
   ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, isBiome, type Biome, type TomeKind,
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
+  ANNEX, ANNEX_IDS, type AnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, type SiegeKind, TRIAL,
 } from "../../shared/constants";
-import { FLOOR, GATE, Grid, LAVA, WATER, bfs, flameDir, nearChasm, tileInRect, type Rect } from "../../shared/dungeon";
+import { FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, flameDir, nearChasm, ringField, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
 import { HERO_FRAMES, MON_FRAMES, heroTexKey, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
 import type { HeroDir } from "./pixelart";
@@ -24,7 +26,7 @@ import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
-export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave" | "champ" | "throw"; k: string; label: string; key: string; id?: string }
+export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave" | "champ" | "throw" | "annex" | "herse"; k: string; label: string; key: string; id?: string }
 export const TOOLS: Tool[] = [
   { a: "lair", k: "grunt", label: "Ossuaire", key: "1" },
   { a: "lair", k: "archer", label: "Nid d'archers", key: "2" },
@@ -35,25 +37,36 @@ export const TOOLS: Tool[] = [
   { a: "trap", k: "spikes", label: TRAPS.spikes.name, key: "5" },
   { a: "trap", k: "flames", label: TRAPS.flames.name, key: "6" },
   { a: "trap", k: "pit", label: TRAPS.pit.name, key: "7" },
-  { a: "spell", k: "dark", label: SPELLS.dark.name, key: "8" },
-  { a: "spell", k: "curse", label: SPELLS.curse.name, key: "9" },
-  { a: "spell", k: "rocks", label: SPELLS.rocks.name, key: "0" },
+  // la Mimique est le 4e piège (vision du 07/12 : moins de verbes)
+  { a: "mimic", k: "mimic", label: "Mimique", key: "8" },
+  // simplification du 07/12 : trois sorts (Gel, Bourrasque, pouvoir de la doctrine sur J)
   { a: "spell", k: "freeze", label: SPELLS.freeze.name, key: "g" },
   { a: "spell", k: "gust", label: SPELLS.gust.name, key: "f" },
-  { a: "mimic", k: "mimic", label: "Mimique", key: "c" },
   { a: "wave", k: "scout", label: "Meute de pillards", key: "v" },
+  // territoire (une seule sorte de salle annexée), herses (préparation), pouvoir de doctrine
+  { a: "annex", k: "nest", label: "Nid", key: "c" },
+  { a: "herse", k: "herse", label: "Herse", key: "h" },
+  { a: "spell", k: "raise", label: SPELLS.raise.name, key: "j" },
+  { a: "spell", k: "warcry", label: SPELLS.warcry.name, key: "j" },
 ];
+/** Pouvoirs propres à une doctrine (les autres sont cachés). */
+export const toolAllowed = (t: Tool, doctrine: string) => {
+  if (t.a !== "spell") return true;
+  const d = isDoctrine(doctrine) ? DOCTRINES[doctrine] : null;
+  const excl = DOCTRINE_IDS.flatMap((k) => DOCTRINES[k].spells);
+  return !excl.includes(t.k) || !!d?.spells.includes(t.k);
+};
 /** Couleur de lueur des repaires (même teinte que leur pixel art). */
 export const LAIR_TINT: Record<string, number> = { grunt: 0xf4ecd0, archer: 0xb8f070, brute: 0xffb040, necro: 0xd090ff };
 /** Repaires du Maître en jeu. */
 export const lairCount = (s: any) => { let n = 0; s?.monsters?.forEach((m: any) => { if (m.kind === "lair") n++; }); return n; };
 /** Héros dans la partie (la taille d'une meute de pillards en dépend). */
 export const heroCount = (s: any) => { let n = 0; s?.players?.forEach((p: any) => { if (p.role === "hero") n++; }); return Math.max(1, n); };
-/** Ordres au boss réveillé (le nom dépend du boss choisi). */
+/** Attaques du boss : seulement quand le Maître l'incarne (E), lancées vers la souris (simplification du 07/12). */
 export const ORDER_TOOLS: Tool[] = [
-  { a: "order", k: "0", label: "Ordre 1", key: "r" },
-  { a: "order", k: "1", label: "Ordre 2", key: "t" },
-  { a: "order", k: "2", label: "Ordre 3", key: "y" },
+  { a: "order", k: "0", label: "Attaque 1", key: "r" },
+  { a: "order", k: "1", label: "Attaque 2", key: "t" },
+  { a: "order", k: "2", label: "Attaque 3", key: "y" },
 ];
 export const orderCd = (s: any, k: string): number => s[`cdOrder${k}`] ?? 0;
 /** Boss réveillé (ou null). */
@@ -75,21 +88,23 @@ const isTeam = (p: any) => p.role === "hero" || p.role === "ally";
 
 /** Recharge restante d'un sort (lue dans l'état synchronisé). */
 export function spellCd(s: any, k: string): number {
-  return k === "dark" ? s.cdDark : k === "curse" ? s.cdCurse : k === "freeze" ? s.cdFreeze : k === "gust" ? s.cdGust : s.cdRocks;
+  return k === "dark" ? s.cdDark : k === "curse" ? s.cdCurse : k === "freeze" ? s.cdFreeze : k === "gust" ? s.cdGust : k === "raise" ? s.rg?.cdRaise : k === "warcry" ? s.rg?.cdWarcry : 0;
 }
-export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any, nHeroes = 4) {
+export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any, nHeroes = 4, doctrine = "") {
   if (t.a === "spell") return SPELLS[t.k as SpellKind].cost;
+  if (t.a === "annex") return prep ? ANNEX.prepCost : ANNEX.cost;
+  if (t.a === "herse") return prep ? Math.round(HERSE.prepCost * DM_T.cost(tal)) : 0;
   if (t.a === "wave") return Math.round(INVASION.costPer * packSize(nHeroes) * DM_T.cost(tal));
   if (t.a === "move") return prep ? 0 : HAND.moveCost;
   if (t.a === "champ") return Math.round((prep ? CHAMP.prepCost : CHAMP.cost) * DM_T.cost(tal));
   if (t.a === "throw") return CRATE.cost;
   if (t.a === "mimic") return Math.round((prep ? MIMIC.prepCost : MIMIC.cost) * DM_T.cost(tal));
-  if (t.a === "order") return Math.round(BOSS_ORDERS[(isBoss(bossKind) ? bossKind : "boss")][Number(t.k)].cost * DM_T.orderCost(tal));
+  if (t.a === "order") return Math.round(BOSS_ORDERS[(isBoss(bossKind) ? bossKind : "boss")][Number(t.k)].cost);
   const def = t.a === "lair" ? LAIR_KINDS[t.k as keyof typeof LAIR_KINDS] : TRAPS[t.k as TrapKind];
   return Math.round((prep ? def.prepCost : def.cost) * DM_T.cost(tal));
 }
 /** Coût d'un ordre au boss, talents du Maître compris. */
-export const orderCost = (s: any, kind: string, k: number) => Math.round(BOSS_ORDERS[kind as "boss"][k].cost * DM_T.orderCost(s?.dmTalents));
+export const orderCost = (s: any, kind: string, k: number) => Math.round(BOSS_ORDERS[kind as "boss"][k].cost);
 
 interface HeroView {
   c: Phaser.GameObjects.Container;
@@ -153,6 +168,11 @@ export class GameScene extends Phaser.Scene {
   pickups = new Map<string, Phaser.GameObjects.Image>();
   zones = new Map<string, Phaser.GameObjects.Image>();
   feats = new Map<string, FeatView>();
+  annexViews = new Map<string, FeatView>();
+  baseTiles: number[] = [];                       // tuiles à la construction : murs effondrés, inondations
+  shapeG?: Phaser.GameObjects.Graphics;           // anneaux, éboulis des raccourcis, eau des écluses
+  herseG?: Phaser.GameObjects.Graphics;
+  nemLabels = new Map<string, Phaser.GameObjects.Text>();
   /** Grilles de la chambre du cœur (une image par tuile fermée) et dernière carte reçue. */
   gateImgs = new Map<number, Phaser.GameObjects.Image>();
   lastTiles = "";
@@ -275,7 +295,7 @@ export class GameScene extends Phaser.Scene {
           if (e.key === "Escape") this.togglePossess();
           return;
         }
-        const t = TOOLS.find((t) => t.key === key) ?? ORDER_TOOLS.find((t) => t.key === key);
+        const t = TOOLS.find((t) => t.key === key && toolAllowed(t, this.state.doctrine));
         if (t) this.pickTool(t);
         if (e.key === "Escape") { if (this.tool) this.onHand("cancel"); this.setTool(null); }
       }
@@ -385,11 +405,10 @@ export class GameScene extends Phaser.Scene {
     const s = this.state;
     if (!this.room || this.role !== "dm") return;
     if (s.possessed) { this.room.send("possess", { on: false }); return; }
-    if (s.phase !== "run") { this.onError("Tu pourras incarner tes monstres une fois le donjon ouvert."); return; }
-    // le monstre sous la souris, sinon le boss
-    const id = this.monsterUnderPointer();
-    if (!id && !bossOf(s)) { this.onError("Survole un de tes monstres puis appuie sur E pour l'incarner."); return; }
-    this.room.send("possess", id ? { on: true, id } : { on: true });
+    if (s.phase !== "run") { this.onError("Tu pourras incarner ton boss une fois le donjon ouvert."); return; }
+    // seul le boss s'incarne (vision du 07/12 : le Maître reste l'architecte de son donjon)
+    if (!bossOf(s)) { this.onError("Ton boss dort encore : il se réveille quand le cœur tombe à moitié."); return; }
+    this.room.send("possess", { on: true });
   }
 
   /** Monstre le plus proche du curseur (tolérance plus large quand la vue est dézoomée). */
@@ -463,6 +482,7 @@ export class GameScene extends Phaser.Scene {
     const s = this.state;
     this.clearWorld(true);
     this.grid = Grid.fromString(s.mapW, s.mapH, s.tiles);
+    this.baseTiles = [...this.grid.tiles];
     const er = s.entranceRoom;
     this.entrance = er && er.length === 4 ? { x: er[0], y: er[1], w: er[2], h: er[3] } : null;
     this.exitDist = s.exitX > 0 ? bfs(this.grid, [{ tx: Math.floor(s.exitX / TILE), ty: Math.floor(s.exitY / TILE) }]) : null;
@@ -492,6 +512,21 @@ export class GameScene extends Phaser.Scene {
         : { targets: gl, alpha: { from: l.alpha * 0.6, to: l.alpha }, duration: 1300 + Math.random() * 1400, yoyo: true, repeat: -1, ease: "Sine.easeInOut", delay: Math.random() * 1500 });
       this.torchGlows.push(gl);
     }
+    // Braseros des arènes à levier (vision du 07/12) : l'arène est éclairée, on en voit le fond en arrivant par le goulet
+    s.features?.forEach((f: any) => {
+      if (f.kind !== "lever") return;
+      // braseros le long des murs de l'arène (tous les ~5 cases) : la lumière atteint le fond de la salle
+      const pts: [number, number][] = [];
+      const x0 = f.rx + 1, x1 = f.rx + f.rw - 2, y0 = f.ry + 1, y1 = f.ry + f.rh - 2;
+      for (let tx = x0; tx <= x1; tx += Math.max(3, Math.floor((x1 - x0) / 3))) pts.push([tx, y0], [tx, y1]);
+      for (let ty = y0 + 4; ty < y1 - 2; ty += 4) pts.push([x0, ty], [x1, ty]);
+      for (const [tx, ty] of pts) {
+        const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE;
+        const gl = this.add.image(x, y, "glow_w").setDepth(1).setBlendMode(Phaser.BlendModes.ADD).setTint(0xffa040).setScale(2.2).setAlpha(0.55);
+        this.tweens.add({ targets: gl, alpha: { from: 0.38, to: 0.55 }, scale: { from: 2, to: 2.4 }, duration: 160 + Math.random() * 160, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+        this.torchGlows.push(gl);
+      }
+    });
     // eau et lave : reflets animés tuile par tuile, halo au-dessus de la lave
     this.terrainN = makeTerrainTextures(this, this.biome);
     for (const t of decor.terrain) {
@@ -663,7 +698,7 @@ export class GameScene extends Phaser.Scene {
     let best: { id: string; x: number; y: number } | null = null, bd = 26;
     this.state.pickups.forEach((p: any, id: string) => {
       const d = Math.hypot(p.x - x, p.y - y);
-      if (p.kind !== "potion" && d < bd) { bd = d; best = { id, x: p.x, y: p.y }; }
+      if (p.kind !== "potion" && p.kind !== "orb" && p.kind !== "item" && d < bd) { bd = d; best = { id, x: p.x, y: p.y }; }
     });
     return best;
   }
@@ -751,6 +786,10 @@ export class GameScene extends Phaser.Scene {
     this.exitG?.destroy(); this.exitG = undefined; this.exitGlow?.destroy(); this.exitGlow = undefined;
     this.exitLabel?.destroy(); this.exitLabel = undefined; this.exitDist = null;
     this.gateImgs.forEach((g) => g.destroy()); this.gateImgs.clear(); this.lastTiles = "";
+    this.annexViews.forEach((v) => { v.img.destroy(); v.glow.destroy(); v.g.destroy(); v.label?.destroy(); }); this.annexViews.clear();
+    this.herseG?.destroy(); this.herseG = undefined;
+    this.shapeG?.destroy(); this.shapeG = undefined;
+    this.nemLabels.forEach((t) => t.destroy()); this.nemLabels.clear();
     this.torchGlows.forEach((g) => g.destroy()); this.torchGlows = [];
     this.parallax.forEach((l) => l.ts.destroy()); this.parallax = [];
     this.terrainFx.forEach((t) => { t.img.destroy(); t.glow?.destroy(); }); this.terrainFx = [];
@@ -801,6 +840,15 @@ export class GameScene extends Phaser.Scene {
         this.gateImgs.delete(i);
         this.tweens.add({ targets: img, y: img.y - TILE, alpha: 0, duration: 900, ease: "Quad.easeIn", onComplete: () => img.destroy() });
       }
+      this.drawShape();
+      // herse abaissée ou grilles retombées : les barreaux tombent du plafond
+      this.grid.tiles.forEach((t, i) => {
+        if (t !== GATE || this.gateImgs.has(i)) return;
+        const x = (i % this.grid!.w) * TILE, y = Math.floor(i / this.grid!.w) * TILE;
+        const img = this.add.image(x, y - TILE, "gate").setOrigin(0).setDepth(8).setAlpha(0.3);
+        this.gateImgs.set(i, img);
+        this.tweens.add({ targets: img, y, alpha: 1, duration: 260, ease: "Bounce.easeOut" });
+      });
     }
 
     const poss = this.role === "dm" && !!s.possessed;
@@ -842,6 +890,7 @@ export class GameScene extends Phaser.Scene {
     this.syncSimple(dt);
     this.syncProps(dt);
     this.syncFeatures(dt);
+    this.syncTerritory(dt);
     this.drawExit();
     this.updateHeart(dt);
     this.updateAmbience(dt);
@@ -1322,7 +1371,7 @@ export class GameScene extends Phaser.Scene {
       const sq = v.squash * v.squash;
       const stretch = m.st === MST.WINDUP ? 0.06 * prog : 0;      // se ramasse avant de frapper
       const champ = isChamp(m.kind);
-      const es = champ ? CHAMP_INFO[m.kind as ChampKind].scale : m.elite ? 1.22 : 1;
+      const es = champ ? CHAMP_INFO[m.kind as ChampKind].scale : m.nem ? 1.3 : m.elite ? 1.22 : 1;
       // la couronne ajoute 9 px en haut de la texture : le corps garde son centre
       if (champ && v.img.originY === 0.5) v.img.setOrigin(0.5, (9 + (v.img.height - 9) / 2) / v.img.height);
       v.img.setScale(es * grow * (1 + 0.28 * sq + stretch), es * grow * (1 - 0.2 * sq - stretch));
@@ -1332,6 +1381,8 @@ export class GameScene extends Phaser.Scene {
       else if (m.frozen > 0) v.img.setTint(0x8fd0ff);   // gelé par la Nova de givre
       else if (enraged) v.img.setTint(m.kind === "lich" ? 0xb0fff0 : m.kind === "spider" ? 0xff9090 : 0xffb0a0);
       else if (m.haste > 0) v.img.setTint(Math.floor(this.time.now / 90) % 2 ? 0xffb080 : 0xffe0c8);   // giflé : frénésie
+      else if (m.cry > 0) v.img.setTint(Math.floor(this.time.now / 120) % 2 ? 0xff7050 : 0xffb090);   // Cri de guerre
+      else if (m.nem) v.img.setTint(0xffa070);
       else if (m.elite) v.img.setTint(0xffe2a0);
       else v.img.clearTint();
       v.lastHp = m.hp;
@@ -1401,6 +1452,15 @@ export class GameScene extends Phaser.Scene {
         v.tele.lineStyle(2, col, 0.45 + 0.3 * pu).strokeEllipse(v.rx, v.ry + def.radius * 0.8, def.radius * 3.4, def.radius * 1.3);
         if (m.st === MST.CHARGE && Math.random() < 0.9) this.burst(v.rx - Math.cos(m.dir) * 16, v.ry - Math.sin(m.dir) * 16 + 8, 0x6a5a7a, 2, 60);
       }
+      // Némésis : son nom au-dessus de la tête, un cercle orange
+      let nl = this.nemLabels.get(id);
+      if (m.nem && !nl) {
+        nl = this.add.text(v.rx, v.ry, m.nemName, { fontFamily: PIXEL_FONT, fontSize: "13px", color: "#ffb070", stroke: "#000", strokeThickness: 3, resolution: 2 }).setOrigin(0.5, 1).setDepth(61);
+        this.nemLabels.set(id, nl);
+      }
+      if (nl) nl.setPosition(v.rx, v.ry - def.radius * 2.4).setVisible(visible);
+      if (m.nem && visible) v.tele.lineStyle(2, 0xff8030, 0.7).strokeEllipse(v.rx, v.ry + def.radius * 0.7, def.radius * 3, def.radius * 1.1);
+      if (m.cry > 0 && visible && Math.random() < dt * 10) this.ember(v.rx, v.ry, 0xff5030, def.radius * 1.6);
       if (m.elite && visible) {
         v.tele.lineStyle(2, 0xffd060, 0.55).strokeEllipse(v.rx, v.ry + def.radius * 0.7, def.radius * 2.6, def.radius);
       }
@@ -1420,6 +1480,7 @@ export class GameScene extends Phaser.Scene {
         this.ember(v.rx, v.ry, 0xff3040, 40);
       }
     });
+    for (const [id, nl] of this.nemLabels) if (!seen.has(id)) { nl.destroy(); this.nemLabels.delete(id); }
     for (const [id, v] of this.monsters) if (!seen.has(id)) {
       // Mort : le corps bascule, s'aplatit et s'efface (les débris viennent de l'effet « die »)
       if (v.img.visible && v.kind === "lair") {
@@ -1534,12 +1595,22 @@ export class GameScene extends Phaser.Scene {
 
     sync<any>(s.pickups, this.pickups,
       (p) => {
-        const img = this.add.image(p.x, p.y, p.kind === "potion" ? "potion" : "chest").setDepth(4);
+        const orb = p.kind === "orb";
+        if (p.kind === "item") {
+          // objet au sol : son icône, teintée d'un halo à la couleur de sa rareté
+          const g = decodeGear(p.data);
+          const ic = g ? (g.leg ?? (g.s === "weapon" ? "blade" : g.s === "armor" ? "aegis" : "lantern")) : "blade";
+          const im = this.add.image(p.x, p.y, `it_${ic}`).setDepth(4).setScale(0.32);
+          (im as any).rar = g?.r ?? 0;
+          return im;
+        }
+        const img = this.add.image(p.x, p.y, p.kind === "potion" || orb ? "potion" : "chest").setDepth(4);
+        if (orb) img.setTint(0xff3048).setScale(0.75);   // orbe de vie : petite fiole rouge vif
         if (p.kind === "chest_gold") img.setTint(0xffe080).setScale(1.12);   // coffre de la salle au trésor : objet rare
         return img;
       },
       (img, p, id) => {
-        if (p.kind === "potion") img.y = p.y + Math.sin(this.time.now / 250) * 2;
+        if (p.kind === "potion" || p.kind === "orb" || p.kind === "item") img.y = p.y + Math.sin(this.time.now / 250) * 2;
         else if (this.role === "dm") {
           // le Maître voit ses coffres piégés : dents visibles, teinte violette, respiration
           const mim = this.mimicIds.has(id);
@@ -1550,6 +1621,8 @@ export class GameScene extends Phaser.Scene {
         }
         const vis = this.heroCanSee(p.x, p.y);
         img.setVisible(vis);
+        if (vis && p.kind === "item" && ((img as any).rar ?? 0) >= 2 && Math.random() < dt * 1.5) this.ember(p.x, p.y - 2, RARITY_COLORS[(img as any).rar], 22);
+        if (vis && p.kind === "orb" && Math.random() < dt * 5) this.ember(p.x, p.y - 2, 0xff4060, 18);
         if (vis && p.kind === "chest_gold" && Math.random() < dt * 4) this.ember(p.x, p.y - 4, 0xffe080, 26);
       });
   }
@@ -1597,6 +1670,119 @@ export class GameScene extends Phaser.Scene {
     return this.exitDist[Math.floor(y / TILE) * this.grid.w + Math.floor(x / TILE)] ?? -1;
   }
 
+  /** Vision C12 : teinte des anneaux (Maître), murs effondrés (raccourcis, niches), couloirs inondés (écluses). */
+  drawShape() {
+    const s = this.state, g = this.grid;
+    if (!g) return;
+    if (!this.shapeG) this.shapeG = this.add.graphics().setDepth(1.5);
+    const sg = this.shapeG; sg.clear();
+    // anneaux : vestibule bleuté, abords du cœur rougeoyants (le Maître lit où ses repaires valent le plus,
+    // les héros sentent qu'ils approchent du cœur : teinte plus discrète pour eux)
+    const ringA = this.role === "dm" ? 0.07 : 0.045;
+    if (s.entranceX > 0 && s.heart) {
+      const rf = ringField(g, { tx: Math.floor(s.entranceX / TILE), ty: Math.floor(s.entranceY / TILE) }, { tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) });
+      for (let i = 0; i < rf.length; i++) {
+        if (rf[i] !== 0 && rf[i] !== 2) continue;
+        sg.fillStyle(rf[i] === 0 ? 0x60a0ff : 0xff4030, ringA).fillRect((i % g.w) * TILE, Math.floor(i / g.w) * TILE, TILE, TILE);
+      }
+    }
+    for (let i = 0; i < g.tiles.length; i++) {
+      const was = this.baseTiles[i], now = g.tiles[i];
+      const x = (i % g.w) * TILE, y = Math.floor(i / g.w) * TILE;
+      if (was === WALL && now === FLOOR) {
+        // mur effondré : sol d'éboulis
+        sg.fillStyle(0x2a2420, 1).fillRect(x, y, TILE, TILE);
+        sg.fillStyle(0x4a4038, 1);
+        for (let k = 0; k < 5; k++) sg.fillRect(x + ((i * 7 + k * 11) % 26) + 2, y + ((i * 13 + k * 5) % 26) + 2, 4, 3);
+      } else if (was !== WATER && now === WATER) {
+        sg.fillStyle(0x2a6a7a, 0.75).fillRect(x, y, TILE, TILE);
+        sg.fillStyle(0x80d0e0, 0.35).fillRect(x + 4, y + ((i * 5) % 20) + 4, 14, 2);
+      }
+    }
+  }
+
+  // ── Territoire du Maître : salles annexées (autel purifiable) et herses ──
+  syncTerritory(_dt: number) {
+    const s = this.state, t = this.time.now / 1000;
+    const COL: Record<string, number> = { nest: 0xff8040, ossuary: 0x9cffb0, altar: 0xb060ff };
+    const seen = new Set<string>();
+    s.annexes?.forEach((a: any, id: string) => {
+      seen.add(id);
+      let v = this.annexViews.get(id);
+      const col = COL[a.kind] ?? 0xb060ff;
+      if (!v) {
+        const img = this.add.image(a.x, a.y - 6, "altar").setDepth(12).setTint(col).setScale(1.4);
+        const glow = this.add.image(a.x, a.y - 10, "glow").setDepth(11).setBlendMode(Phaser.BlendModes.ADD).setTint(col).setScale(2.2);
+        const g = this.add.graphics().setDepth(2);
+        const label = this.add.text(a.x, a.y - 40, ANNEX.info[a.kind as AnnexKind]?.name ?? "", {
+          fontFamily: PIXEL_FONT, fontSize: "11px", color: "#e8dcc0", stroke: "#000", strokeThickness: 3, resolution: 2,
+        }).setOrigin(0.5).setDepth(61);
+        v = { img, glow, g, label, deco: [] };
+        this.annexViews.set(id, v);
+        this.ring(a.x, a.y, 60, col, 700);
+      }
+      const pure = a.v >= 2;
+      v.g.clear();
+      v.img.setTexture(pure ? "altar_used" : "altar").setAlpha(pure ? 0.6 : 1);
+      v.glow.setVisible(!pure).setAlpha(0.4 + 0.25 * Math.sin(t * 2.4));
+      v.label?.setText(pure ? "Purifiée" : ANNEX.info[a.kind as AnnexKind]?.name ?? "").setVisible(true);
+      if (pure) {
+        // salle reprise par les héros : liseré doré, lisible pour tous
+        v.g.lineStyle(3, 0xffd870, 0.55).strokeRect(a.rx * TILE + 3, a.ry * TILE + 3, a.rw * TILE - 6, a.rh * TILE - 6);
+        v.g.fillStyle(0xffd870, 0.06).fillRect(a.rx * TILE, a.ry * TILE, a.rw * TILE, a.rh * TILE);
+        return;
+      }
+      // la salle annexée : liseré à la couleur de sa fonction, et l'autel à purifier
+      v.g.lineStyle(3, col, 0.5 + 0.15 * Math.sin(t * 2)).strokeRect(a.rx * TILE + 3, a.ry * TILE + 3, a.rw * TILE - 6, a.rh * TILE - 6);
+      v.g.fillStyle(col, 0.08).fillRect(a.rx * TILE, a.ry * TILE, a.rw * TILE, a.rh * TILE);
+      v.g.fillStyle(col, 0.12).fillCircle(a.x, a.y, ANNEX.radius);
+      v.g.lineStyle(2, col, 0.7).strokeCircle(a.x, a.y, ANNEX.radius);
+      if (a.v > 0) {
+        v.g.lineStyle(4, 0xffffff, 0.9).beginPath();
+        v.g.arc(a.x, a.y - 6, 30, -Math.PI / 2, -Math.PI / 2 + a.v * Math.PI * 2); v.g.strokePath();
+      }
+    });
+    for (const [id, v] of this.annexViews) if (!seen.has(id)) { v.img.destroy(); v.glow.destroy(); v.g.destroy(); v.label?.destroy(); this.annexViews.delete(id); }
+    // herses levées : un rail au plafond (le Maître le voit, les héros aussi : le piège est lisible) ; rouge à l'annonce
+    if (!this.herseG) this.herseG = this.add.graphics().setDepth(9);
+    const g = this.herseG; g.clear();
+    if (!this.grid) return;
+    // seuils à herse : marqués pour le Maître pendant la préparation (les seuls endroits où poser une herse)
+    if (this.role === "dm" && s.phase === "prep" && s.rg?.chokes) {
+      const hot = this.tool?.a === "herse";
+      for (const c of this.chokeList()) {
+        const x = (c.tx + 0.5) * TILE, y = (c.ty + 0.5) * TILE;
+        g.lineStyle(2, 0xc0c0d8, hot ? 0.75 + 0.2 * Math.sin(t * 4) : 0.25).strokeRect(x - 9, y - 9, 18, 18);
+        if (hot) g.lineStyle(2, 0xc0c0d8, 0.6).beginPath().moveTo(x - 5, y - 9).lineTo(x - 5, y + 9).moveTo(x + 5, y - 9).lineTo(x + 5, y + 9).strokePath();
+      }
+    }
+    // écluses (Égouts) : une vanne au mur ; le Maître la voit prête ou en recharge
+    s.sluices?.forEach((z: any) => {
+      const ready = z.cd <= 0, on = z.down > 0;
+      if (this.role !== "dm" && !on) return;
+      const col = on ? 0x60d0ff : ready ? 0x9fe0c0 : 0x4a6a60;
+      g.lineStyle(3, col, 0.9).strokeCircle(z.x, z.y, 10);
+      g.lineStyle(2, col, 0.9).beginPath(); g.moveTo(z.x - 10, z.y); g.lineTo(z.x + 10, z.y); g.moveTo(z.x, z.y - 10); g.lineTo(z.x, z.y + 10); g.strokePath();
+      if (on) g.lineStyle(2, 0x60d0ff, 0.5).strokeCircle(z.x, z.y, 18 + 4 * Math.sin(t * 4));
+    });
+    s.herses?.forEach((h: any) => {
+      if (h.down > 0) return;
+      const warn = h.warn > 0;
+      const tiles = String(h.tiles).split(",").map(Number);
+      const ready = h.cd <= 0;
+      const col = warn ? (Math.floor(t * 12) % 2 ? 0xff3040 : 0xffd0d0) : ready ? 0xc8c8dc : 0x6a6a78;
+      for (const i of tiles) {
+        const x = (i % this.grid!.w) * TILE, y = Math.floor(i / this.grid!.w) * TILE;
+        // rail sombre et dents de la herse relevée
+        g.fillStyle(0x101018, 0.6);
+        if (h.vert) g.fillRect(x + TILE / 2 - 4, y, 8, TILE); else g.fillRect(x, y + TILE / 2 - 4, TILE, 8);
+        g.fillStyle(col, warn ? 0.95 : 0.8);
+        if (h.vert) { g.fillRect(x + TILE / 2 - 2, y, 4, TILE); for (let k = 0; k < 4; k++) g.fillTriangle(x + TILE / 2 + 2, y + 2 + k * 8, x + TILE / 2 + 2, y + 8 + k * 8, x + TILE / 2 + 7, y + 5 + k * 8); }
+        else { g.fillRect(x, y + TILE / 2 - 2, TILE, 4); for (let k = 0; k < 4; k++) g.fillTriangle(x + 2 + k * 8, y + TILE / 2 + 2, x + 8 + k * 8, y + TILE / 2 + 2, x + 5 + k * 8, y + TILE / 2 + 7); }
+      }
+    });
+  }
+
   // ── Salles spéciales : fontaine, autel, trésor ───────────────
   syncFeatures(dt: number) {
     const s = this.state;
@@ -1633,7 +1819,7 @@ export class GameScene extends Phaser.Scene {
             deco.push(this.add.image(tx * TILE, ty * TILE, "gold").setDepth(3).setScale(0.7 + Math.random() * 0.4).setFlipX(Math.random() < 0.5));
           }
         }
-        const NAMES: Record<string, string> = { fountain: "Fontaine de soin", altar: "Autel maudit", treasure: "Salle au trésor", library: "Bibliothèque", forge: "Forge", prison: "Prison", lever: "Levier" };
+        const NAMES: Record<string, string> = { fountain: "Fontaine de soin", altar: "Épreuve", treasure: "Salle au trésor", library: "Bibliothèque", forge: "Forge", prison: "Prison", lever: "Levier" };
         const name = NAMES[f.kind] ?? f.kind;
         const label = this.add.text(f.x, f.y - 40, name, {
           fontFamily: PIXEL_FONT, fontSize: "11px", color: "#e8dcc0", stroke: "#000", strokeThickness: 3, resolution: 2,
@@ -1656,6 +1842,13 @@ export class GameScene extends Phaser.Scene {
             this.tweens.add({ targets: d, x: d.x + (Math.random() - 0.5) * 36, y: f.y - 8, alpha: 0.2, duration: 420, ease: "Quad.easeIn", onComplete: () => d.destroy() });
           }
         }
+      } else if (f.kind === "altar" && f.v >= 1 && f.v < 2) {
+        // Épreuve en cours : cercle rouge et temps restant
+        const k = f.v - 1;
+        v.img.setTexture("altar");
+        v.glow.setVisible(true).setTint(0xff4040).setAlpha(0.6 + 0.3 * Math.sin(t * 8));
+        v.g.lineStyle(3, 0xff4040, 0.8).beginPath();
+        v.g.arc(f.x, f.y, TRIAL.ring, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); v.g.strokePath();
       } else if (f.kind === "altar") {
         const used = f.v >= 1;
         v.img.setTexture(used ? "altar_used" : "altar");
@@ -1891,7 +2084,7 @@ export class GameScene extends Phaser.Scene {
     if (this.tool.a === "mimic") {
       // tous les coffres piégeables sont entourés ; celui visé s'ouvre sur ses dents
       s.pickups.forEach((p: any, id: string) => {
-        if (p.kind !== "potion" && !this.mimicIds.has(id)) g.lineStyle(1.5, 0xc9a0ff, 0.5 + 0.2 * Math.sin(this.time.now / 200)).strokeCircle(p.x, p.y, 20);
+        if (p.kind !== "potion" && p.kind !== "orb" && p.kind !== "item" && !this.mimicIds.has(id)) g.lineStyle(1.5, 0xc9a0ff, 0.5 + 0.2 * Math.sin(this.time.now / 200)).strokeCircle(p.x, p.y, 20);
       });
       const c = this.chestAt(x, y);
       if (c) { g.lineStyle(2, col, 0.9).strokeCircle(c.x, c.y, 22); g.fillStyle(col, 0.18).fillCircle(c.x, c.y, 22); this.showGhost("mon_mimic", c.x, c.y - 4, !!why); }
@@ -1933,7 +2126,7 @@ export class GameScene extends Phaser.Scene {
       x = (Math.floor(x / TILE) + 0.5) * TILE; y = (Math.floor(y / TILE) + 0.5) * TILE;
       g.lineStyle(2, col, 0.9).strokeRect(x - 14, y - 14, 28, 28);
       this.showGhost(this.tool.k === "pit" ? "pit_closed" : "spikes_idle", x, y, !!why);
-    } else if (this.tool.a === "wave" && s.phase === "run" && !s.tiles.includes("4")) {
+    } else if (this.tool.a === "wave" && s.phase === "run" && !!s.assault) {
       // assaut final : la meute devient une horde de squelettes qui charge les héros
       r = 22; g.lineStyle(2, col, 0.9).strokeCircle(x, y, r + 4);
       this.showGhost("mon_" + ASSAULT.rushKind, x, y, !!why);
@@ -2014,8 +2207,35 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Clic de la main vide : saisit le piège survolé ou gifle le monstre survolé. Vrai si le clic est consommé. */
+  /** Herse la plus proche du point (1,5 case), ou null. */
+  sluiceNear(x: number, y: number): string | null {
+    let best: string | null = null, bd = 1.5 * TILE;
+    this.state.sluices?.forEach((z: any, id: string) => { const d = Math.hypot(z.x - x, z.y - y); if (d < bd) { bd = d; best = id; } });
+    return best;
+  }
+
+  private chokeCache = { k: "", v: [] as { tx: number; ty: number }[] };
+  chokeList() {
+    const k = this.state.rg?.chokes ?? "";
+    if (k !== this.chokeCache.k) this.chokeCache = { k, v: k ? k.split(";").map((p: string) => { const [tx, ty] = p.split(",").map(Number); return { tx, ty }; }) : [] };
+    return this.chokeCache.v;
+  }
+  herseNear(x: number, y: number): string | null {
+    let best: string | null = null, bd = 1.5 * TILE;
+    this.state.herses?.forEach((hz: any, id: string) => { const d = Math.hypot(hz.x - x, hz.y - y); if (d < bd) { bd = d; best = id; } });
+    return best;
+  }
+
   handClick(p: Phaser.Input.Pointer): boolean {
     const s = this.state, h = this.hover;
+    // main vide sur une herse (en partie) : on l'abaisse
+    if (s.phase === "run" && this.room) {
+      const wp0 = p.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+      const hz = this.herseNear(wp0.x, wp0.y);
+      if (hz && (!h || h.t !== "prop")) { this.room.send("dm", { a: "hlower", id: hz, x: wp0.x, y: wp0.y }); this.onHand("place"); return true; }
+      const sl = this.sluiceNear(wp0.x, wp0.y);
+      if (sl && (!h || h.t !== "prop")) { this.room.send("dm", { a: "sluice", id: sl, x: wp0.x, y: wp0.y }); this.onHand("place"); return true; }
+    }
     if (!h || !this.room) return false;
     if (h.t === "trap") {
       const t = s.traps.get(h.id);
@@ -2105,8 +2325,15 @@ export class GameScene extends Phaser.Scene {
       if (s.mana < CRATE.cost) return "Pas assez de mana.";
       return null;
     }
+    if (this.tool.a === "herse") {
+      if (s.phase === "run") return this.herseNear(x, y) ? null : "Vise une de tes herses pour l'abaisser.";
+      if ((s.herses?.size ?? 0) >= HERSE.max) return `Pas plus de ${HERSE.max} herses.`;
+      const tx = x / TILE - 0.5, ty = y / TILE - 0.5;
+      return this.chokeList().some((c) => Math.hypot(c.tx - tx, c.ty - ty) < 2.2) ? null : "Vise un seuil marqué (passage étroit à l'entrée d'une salle).";
+    }
+    if (this.tool.a === "annex") return g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE)) ? null : "Vise une salle.";
     if (this.tool.a === "champ") {
-      const max = champMax(s.dmLevel);
+      const max = champMax(s.dmLevel) + (s.doctrine === "warlord" ? 1 : 0);
       if (champCount(s) >= max) return `Pas plus de ${max} champion${max > 1 ? "s" : ""} à la fois${max < 3 ? " (monte de niveau pour en avoir plus)" : ""}.`;
       if (s.phase === "run" && s.cdChamp > 0) return `Prochain champion dans ${Math.ceil(s.cdChamp)} s.`;
       const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
@@ -2115,7 +2342,7 @@ export class GameScene extends Phaser.Scene {
     if (this.tool.a === "wave") {
       if (s.phase !== "run") return "Les pillards attendent l'ouverture des portes.";
       if (s.cdWave > 0) return `Prochaine meute dans ${Math.ceil(s.cdWave)} s.`;
-      if (s.tiles.includes("4")) {
+      if (!s.assault) {
         const d = this.exitDistAt(x, y);
         if (g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE)) && d < 0) return "Aucun chemin d'ici vers la sortie.";
         if (d >= 0 && d < INVASION.minPath) return "Trop près de la sortie : lâche-les plus loin.";
@@ -2156,7 +2383,7 @@ export class GameScene extends Phaser.Scene {
     if (!prep) {
       let close = false;
       s.players.forEach((p: any) => {
-        const assault = s.phase === "run" && !s.tiles.includes("4");
+        const assault = s.phase === "run" && !!s.assault;
         const min = this.tool!.a === "trap" || this.tool!.a === "move" || this.tool!.a === "mimic" ? GAME.trapMinDist
           : assault && (this.tool!.a === "lair" || this.tool!.a === "wave") ? ASSAULT.placeDist
           : spawnMinDistNow(s.dark, !!p.relics?.includes?.("lantern")) * DM_T.spawnDist(s.dmTalents);
@@ -2177,10 +2404,13 @@ export class GameScene extends Phaser.Scene {
     if (err) { this.onError(err); return; }
     const t = this.tool;
     const chest = t.a === "mimic" ? this.chestAt(wp.x, wp.y) : null;
-    this.room!.send("dm", chest ? { a: "mimic", id: chest.id, x: chest.x, y: chest.y } : { a: t.a, k: t.k, x: wp.x, y: wp.y, id: t.id });
+    const hz = t.a === "herse" && s.phase === "run" ? this.herseNear(wp.x, wp.y) : null;
+    this.room!.send("dm", chest ? { a: "mimic", id: chest.id, x: chest.x, y: chest.y }
+      : hz ? { a: "hlower", id: hz, x: wp.x, y: wp.y }
+      : { a: t.a, k: t.k, x: wp.x, y: wp.y, id: t.id });
     this.onHand("place");
     if (t.a === "throw") { this.tool = null; this.onToolChange(null); return; }   // la caisse est partie (pas de « drop »)
-    if (t.a === "spell" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ") this.setTool(null);   // un sort = un clic ; un piège déplacé est reposé
+    if (t.a === "spell" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || (t.a === "herse" && s.phase === "run")) this.setTool(null);   // un sort = un clic ; un piège déplacé est reposé
   }
 
   // ── Effets (messages "fx" du serveur) ────────────────────────
@@ -2626,6 +2856,21 @@ export class GameScene extends Phaser.Scene {
         if (m.id === this.me) play("lvl");
         break;
       }
+      case "open":
+        // coffre ouvert : éclat à la couleur de la rareté
+        this.burst(m.x, m.y, RARITY_COLORS[m.r] ?? 0xffd060, 10 + 6 * m.r, 140);
+        if (m.r >= 2) this.ring(m.x, m.y, 40, RARITY_COLORS[m.r], 500);
+        play(m.r >= 2 ? "rare" : "coin", m);
+        break;
+      case "drop":
+        if (m.r >= 2 && this.heroCanSee(m.x, m.y)) this.ring(m.x, m.y, 26, RARITY_COLORS[m.r], 400);
+        break;
+      case "equip": {
+        const v = this.heroes.get(m.id);
+        if (v) this.floatText(v.rx, v.ry - 30, m.n, RARITY_CSS[m.r] ?? "#ffd060", m.r >= 2 ? 16 : 14, 1600);
+        if (m.id === this.me) { play(m.r >= 2 ? "rare" : "coin"); this.fps.onItem({ id: m.id, k: m.k, n: m.n, d: SLOT_NAMES[m.s as GearSlot] ?? "", color: RARITY_CSS[m.r], x: v?.rx ?? 0, y: v?.ry ?? 0 }); }
+        break;
+      }
       case "item": {
         this.fps.onItem(m);
         const rar = ITEMS[m.k as keyof typeof ITEMS]?.rarity ?? "common";
@@ -2741,6 +2986,7 @@ export class GameScene extends Phaser.Scene {
       case "skill": this.skillFx(m); break;
       case "heal":
         this.floatText(m.x, m.y, `+${m.v}`, m.src === "fountain" ? "#8fd8ff" : "#7dff8a", 15, 900);
+        if (m.src === "orb") { this.burst(m.x, m.y + 16, 0xff4060, 8, 90); if (m.id === this.me) play("potion"); }
         if (m.src === "fountain") { this.burst(m.x, m.y + 16, 0x9fd8ff, 6, 80); if (m.id === this.me) play("fountain"); }
         else if (m.id === this.me) play("heal");
         break;
@@ -2980,11 +3226,85 @@ export class GameScene extends Phaser.Scene {
         const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
         this.sparks(m.x, m.y - 12, 0, -1, 0xffb040, 20, 260);
         this.ring(m.x, m.y, 36, 0xff9040, 400);
-        this.floatText(x, y - 34, `Arme forgée +${m.l} !`, "#ffb060", 16, 1600);
+        this.floatText(x, y - 34, "Arme reforgée !", "#ffb060", 16, 1600);
         if (this.heroCanSee(m.x, m.y)) this.shake(120, 0.004);
         play("anvil", m);
         break;
       }
+      // ── Étape 3 de la vision ──
+      case "shortcut":
+        this.ring(m.x, m.y, 90, 0xffd040, 900);
+        this.burst(m.x, m.y, 0x8a7a6a, 30, 220);
+        if (this.role === "dm" || this.heroCanSee(m.x, m.y)) this.shake(300, 0.008);
+        play("rocks", m);
+        break;
+      case "secret":
+        this.ring(m.x, m.y, 60, 0xffe080, 700);
+        this.burst(m.x, m.y, 0x8a7a6a, 18, 160);
+        play("rocks", m, 0.7); play("rare", m, 0.6);
+        break;
+      case "hollow": if (m.id === this.room?.sessionId) play("tick", m, 0.8); break;
+      case "sluice":
+        this.ring(m.x, m.y, 110, 0x60d0ff, 800);
+        play("splat", m); play("rumble", m, 0.4);
+        break;
+      case "sluiceoff": break;
+      case "trial":
+        this.ring(m.x, m.y, TRIAL.ring, 0xff4040, 900);
+        this.shake(260, 0.006);
+        play("roar", m); play("elite", m);
+        break;
+      case "trialwin":
+        this.ring(m.x, m.y, 100, 0xffd84a, 900);
+        this.burst(m.x, m.y, 0xffd84a, 30, 240);
+        play("rare", m);
+        break;
+      case "trialfail": play("wail", m, 0.6); break;
+      case "vanish": this.burst(m.x, m.y, 0xb0a0ff, 14, 120); break;
+      // ── Étape 2 de la vision ──
+      case "siege": play("heartbeat", undefined, 0.8); this.shake(260, 0.005); break;
+      case "siegepick": play("order"); break;
+      case "collapse":
+        this.ring(m.x, m.y, 140, 0xff4060, 900);
+        this.shake(600, 0.012);
+        play("rocks"); play("chains");
+        break;
+      case "rumble":
+        if (this.role === "hero") { this.shake(m.big ? 700 : 420, m.big ? 0.008 : 0.004); play("rumble", undefined, m.big ? 0.9 : 0.55); }
+        break;
+      case "tide": if (this.role === "dm" && m.n > 0) play("spawn", undefined, 0.6); break;
+      case "annex":
+        this.ring(m.x, m.y, 80, 0xb060ff, 800);
+        if (this.role === "dm" || this.heroCanSee(m.x, m.y)) play("pact", m, 0.6);
+        break;
+      case "purify":
+        this.ring(m.x, m.y, 100, 0xa0e8ff, 900);
+        this.burst(m.x, m.y, 0xd0f4ff, 26, 220);
+        play("holy", m);
+        break;
+      case "herseset": this.ring(m.x, m.y, 30, 0x9a9ab0, 400); play("trapSet", m, 0.7); break;
+      case "hersewarn": play("chains", m, 0.6); break;
+      case "hersedown":
+        this.burst(m.x, m.y, 0x8a8a98, 12, 140);
+        if (this.role === "dm" || this.heroCanSee(m.x, m.y)) this.shake(160, 0.005);
+        play("slam", m);
+        break;
+      case "herseup": play("chains", m, 0.4); break;
+      case "nemesis":
+        this.ring(m.x, m.y, 70, 0xff8030, 800);
+        this.floatText(m.x, m.y - 46, `${m.n}, Némésis`, "#ffb070", 16, 2200);
+        play("roar", m, 0.7);
+        break;
+      case "nemdown":
+        this.ring(m.x, m.y, 90, 0xffd040, 900);
+        this.burst(m.x, m.y, 0xffc060, 30, 240);
+        play("rare", m);
+        break;
+      case "warcry":
+        this.ring(m.x, m.y, m.r ?? 160, 0xff5030, 700);
+        play("roar", m, 0.8);
+        break;
+      case "savings": break;
       case "wave":
         this.ring(m.x, m.y, 60, 0xff7040, 600);
         if (this.role === "dm" || this.heroCanSee(m.x, m.y)) this.burst(m.x, m.y, 0x8a6a40, 18, 160);

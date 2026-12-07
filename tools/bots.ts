@@ -7,7 +7,7 @@
 //  « equipes » (serveur lancé avec CDD_TEST=1) : chaque héros reçoit d'office une arme rare,
 //  une relique et un grimoire, pour mesurer l'équilibrage d'une équipe qui a pillé le donjon.
 import { Client } from "../client/node_modules/@colyseus/sdk/build/index.mjs";
-import { BOSS_ORDERS, CLASS_IDS, GAME, INPUT_DT, INVASION, LAIR, LAIR_KINDS, TILE, isBoss, lairTier, packSize, paceOf } from "../shared/constants";
+import { CLASS_IDS, GAME, INPUT_DT, INVASION, LAIR, LAIR_KINDS, TILE, isBoss, lairTier, packSize, paceOf } from "../shared/constants";
 import { Grid, bfs } from "../shared/dungeon";
 
 const url = process.argv[2] ?? "http://localhost:2567";
@@ -131,7 +131,7 @@ await sleep(200);
 dm.send("ready");
 await sleep(200);
 if (geared) {
-  dm.send("test", { give: "thunder" }); dm.send("test", { give: "aegis" }); dm.send("test", { tome: "meteor" });
+  dm.send("test", { give: "thunder" }); dm.send("test", { give: "aegis" });
 }
 let orders = 0, bossWokeAt = -1, bossDiedAt = -1, peakMon = 0, lairSent = 0;
 const orderLoop = every(() => {
@@ -142,14 +142,7 @@ const orderLoop = every(() => {
   let tgt: any = null, td = Infinity;
   s.players.forEach((p: any) => { if (p.role === "hero" && p.alive) { const d = Math.hypot(p.x - boss.x, p.y - boss.y); if (d < td) { td = d; tgt = p; } } });
   if (!tgt) return;
-  const os = BOSS_ORDERS[boss.kind as "boss"];
-  for (let k = 2; k >= 0; k--) {
-    if (s[`cdOrder${k}`] > 0 || s.mana < os[k].cost + 10) continue;
-    if (k !== 2 && td > 9 * TILE) continue;
-    dm.send("dm", { a: "order", k: String(k), x: tgt.x, y: tgt.y });
-    orders++;
-    break;
-  }
+  void tgt;   // ordres au boss retirés (simplification du 07/12) : le boss agit seul
 }, 400);
 
 // Invasion : une meute dès que la recharge et la mana le permettent, lâchée loin des héros
@@ -212,9 +205,6 @@ const dmLoop = every(() => {
     return;
   }
   // sorts du Maître (quand ils sont prêts et que la mana le permet)
-  if (s.cdRocks <= 0 && s.mana >= 50 && Math.random() < 0.5) { dm.send("dm", { a: "spell", k: "rocks", x: me.x, y: me.y }); return; }
-  if (s.cdCurse <= 0 && s.mana >= 60) { dm.send("dm", { a: "spell", k: "curse", x: me.x + 10, y: me.y }); return; }
-  if (s.cdDark <= 0 && s.mana >= 75) { dm.send("dm", { a: "spell", k: "dark", x: me.x, y: me.y }); return; }
   if (lairs) {
     // un nouveau repaire entre le héros le plus avancé et le cœur, dès que la limite et la mana le permettent
     const tier = lairTier(s.dmLevel);
@@ -350,7 +340,7 @@ while (s.phase === "run" && (Date.now() - t0) * SPEED < (s.runTime + 20) * 1000)
       else k = target && target !== s.heart && td < (me.cls === "ranger" ? 220 : 100) ? 1 : 0;
       if (k) skillsUsed[me.cls] = (skillsUsed[me.cls] ?? 0) + 1;
     }
-    const q = me.tomeN > 0 && target && target !== s.heart && tick % 30 === i ? 1 : 0;
+    const q = 0;
     // partie accélérée : une entrée par pas de simulation, comme un vrai client
     for (let n = 0; n < SPEED; n++) room.send("in", { s: ++seqs[i], mx, my, d: !n && Math.random() < 0.01 ? 1 : 0, a: target ? 1 : 0, k: n ? 0 : k, q: n ? 0 : q, r: aim });
   });

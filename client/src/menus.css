@@ -123,6 +123,7 @@ button.tab.on { color: #ffe3a0; filter: brightness(1.3) drop-shadow(0 0 6px rgba
 .howto-page { display: flex; flex-direction: column; gap: 12px; animation: rise-in .25s ease-out both; }
 .howto-page .goal { margin: 0; text-align: center; font-size: 18px; }
 .howto-page .goal b { color: var(--gold); }
+.howto-page .later { margin: 0; font-size: 13px; color: var(--muted); text-align: center; }
 .steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: flex; flex-direction: column; gap: 8px; }
 .steps li { counter-increment: st; display: flex; gap: 10px; align-items: baseline; font-size: 15px; line-height: 1.35; }
 .steps li::before { content: counter(st); flex: none; width: 24px; height: 24px; line-height: 23px; text-align: center; border-radius: 50%;

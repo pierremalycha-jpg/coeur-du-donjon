@@ -2,7 +2,7 @@
 //  Génération procédurale du donjon + utilitaires de grille.
 //  Déterministe à partir d'une graine (seed).
 // ─────────────────────────────────────────────────────────────
-import { ARENA, BIOME_IDS, LAYOUT, MAP_H, MAP_W, ROOMS, TILE, type Biome, type FeatureKind } from "./constants";
+import { ARENA, BIOME_IDS, LAYOUT, MAP_H, MAP_W, ROOMS, TILE, SHAPE, type Biome, type FeatureKind } from "./constants";
 
 export const WALL = 0;
 export const FLOOR = 1;
@@ -31,6 +31,32 @@ export interface Dungeon {
   /** Formes de salles posées par le générateur (pont, cloître, colonnade, salle à seuils). */
   shapes: { room: number; kind: "bridge" | "cloister" | "colonnade" | "door" }[];
   biome: Biome;
+  /** Raccourcis (C3-B) : murs qui s'ouvrent quand le levier de la salle est actionné. */
+  shortcuts: { room: number; tiles: number[] }[];
+  /** Niches secrètes : un mur qui sonne creux (door), une niche derrière avec un coffre doré (tx, ty). */
+  secrets: { door: number[]; tx: number; ty: number }[];
+  /** Écluses des Égouts (C13-C) : couloirs que le Maître inonde un moment. */
+  sluices: { tx: number; ty: number; tiles: number[] }[];
+  /** Seuils à herse : passages de 1 à 4 tuiles au débouché d'une salle (tx, ty = milieu, en tuiles). */
+  chokes: { tiles: number[]; tx: number; ty: number }[];
+}
+
+/** Taille de la carte selon le nombre de héros (vision C12) : environ 100 s de marche par tournée. */
+export function mapSizeFor(heroes: number): [number, number] {
+  return heroes <= 1 ? SHAPE.size[0] : heroes === 2 ? SHAPE.size[1] : SHAPE.size[2];
+}
+
+/**
+ * Anneaux du donjon (vision C12) : 0 = vestibule (près de l'entrée), 1 = carrefours et leviers, 2 = abords du cœur.
+ * Calculés d'après la distance de marche depuis l'entrée, rapportée à celle du cœur ; -1 hors du sol.
+ */
+export function ringField(g: Grid, entrance: { tx: number; ty: number }, heart: { tx: number; ty: number }) {
+  const open = new Grid(g.w, g.h, g.tiles.map((t) => (t === GATE ? FLOOR : t)));
+  const d = bfs(open, [entrance]);
+  const far = Math.max(1, d[heart.ty * g.w + heart.tx]);
+  const out = new Int8Array(g.w * g.h).fill(-1);
+  for (let i = 0; i < d.length; i++) if (d[i] >= 0) out[i] = d[i] < far * SHAPE.rings[0] ? 0 : d[i] < far * SHAPE.rings[1] ? 1 : 2;
+  return out;
 }
 
 /** PRNG rapide et déterministe. */
@@ -174,18 +200,19 @@ export const biomeOfSeed = (seed: number): Biome => BIOME_IDS[(seed >>> 3) % BIO
  * Si les grilles de la chambre du cœur coupaient une autre salle du reste du donjon,
  * on retire un autre plan (dérivé de la même graine : le résultat reste déterministe).
  */
-export function generateDungeon(seed: number, biome: Biome = biomeOfSeed(seed)): Dungeon {
+export function generateDungeon(seed: number, biome: Biome = biomeOfSeed(seed), heroes = 4): Dungeon {
+  const [w, h] = mapSizeFor(heroes);
   for (let k = 0; k < 20; k++) {
-    const d = generatePlan((seed + Math.imul(k, 0x9e3779b1)) >>> 0, biome);
+    const d = generatePlan((seed + Math.imul(k, 0x9e3779b1)) >>> 0, biome, false, w, h);
     if (d) return d;
   }
-  return generatePlan(seed, biome, true)!;
+  return generatePlan(seed, biome, true, w, h)!;
 }
 
-function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null {
+function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = MAP_H): Dungeon | null {
   const rnd = mulberry32(seed);
   const ri = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
-  const w = MAP_W, h = MAP_H;
+  const area = (w * h) / (MAP_W * MAP_H);   // petites cartes : moins de salles, mêmes formes
   const tiles = new Uint8Array(w * h);
   const rooms: Rect[] = [];
 
@@ -207,13 +234,13 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
   const isArena = (i: number) => arenas.includes(i);
   // Puis quelques grandes salles au milieu de la carte, là où passent les routes des leviers :
   // assez longues pour qu'un gouffre les coupe en deux (salles du pont), sinon de simples grandes salles.
-  for (let k = 0, tries = 0; k < LAYOUT.bridge.halls && tries < 200; tries++) {
+  for (let k = 0, tries = 0; k < Math.max(3, Math.round(LAYOUT.bridge.halls * area)) && tries < 200; tries++) {
     const rw = ri(LAYOUT.bridge.hallW[0], LAYOUT.bridge.hallW[1]), rh = ri(LAYOUT.bridge.hallH[0], LAYOUT.bridge.hallH[1]);
     const r = { x: ri(Math.floor(w * 0.22), Math.floor(w * 0.82) - rw), y: ri(3, h - rh - 3), w: rw, h: rh };
     if (rooms.some((o, i) => clear(r, o, isArena(i) ? ARENA.margin : 3))) continue;
     rooms.push(r); k++;
   }
-  for (let tries = 0; tries < 4000 && rooms.length < 40; tries++) {
+  for (let tries = 0; tries < 4000 && rooms.length < Math.max(18, Math.round(40 * area)); tries++) {
     const rw = ri(7, 13), rh = ri(6, 10);
     const r = { x: ri(2, w - rw - 2), y: ri(2, h - rh - 2), w: rw, h: rh };
     const overlaps = rooms.some((o, i) => clear(r, o, isArena(i) ? ARENA.margin : 3));
@@ -244,11 +271,34 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
     edges.push(best);
     inTree.add(best[1]);
   }
-  // peu de boucles : le donjon reste un dédale où l'on revient sur ses pas
+  // Boucles calculées (vision C12) : on relie les salles proches à vol d'oiseau mais lointaines par l'arbre,
+  // là où un détour coûterait le plus. Le donjon reste un dédale, mais sans allers-retours absurdes.
   const treeEdges = edges.length;
-  for (let k = 0; k < 4; k++) {
-    const a = ri(0, rooms.length - 1), b = ri(0, rooms.length - 1);
-    if (a !== b) edges.push([a, b]);
+  {
+    const adj: [number, number][][] = rooms.map(() => []);
+    for (const [a, b] of edges) { const d = Math.sqrt(d2(a, b)); adj[a].push([b, d]); adj[b].push([a, d]); }
+    const treeDist = (a: number) => {
+      const dist = rooms.map(() => Infinity); dist[a] = 0;
+      const stack = [a];
+      while (stack.length) { const x = stack.pop()!; for (const [y, d] of adj[x]) if (dist[y] === Infinity) { dist[y] = dist[x] + d; stack.push(y); } }
+      return dist;
+    };
+    const cand: { a: number; b: number; gain: number }[] = [];
+    for (let a = 0; a < rooms.length; a++) {
+      const td = treeDist(a);
+      for (let b = a + 1; b < rooms.length; b++) {
+        const straight = Math.sqrt(d2(a, b));
+        if (straight > SHAPE.loopReach || !Number.isFinite(td[b])) continue;
+        cand.push({ a, b, gain: td[b] / Math.max(6, straight) + rnd() * 0.3 });
+      }
+    }
+    cand.sort((x, y) => y.gain - x.gain);
+    const used = new Map<number, number>();
+    for (const c of cand) {
+      if (edges.length - treeEdges >= SHAPE.loops || c.gain < 1.8) break;
+      if ((used.get(c.a) ?? 0) >= 1 || (used.get(c.b) ?? 0) >= 1) continue;
+      edges.push([c.a, c.b]); used.set(c.a, 1); used.set(c.b, 1);
+    }
   }
 
   // 1 = couloir, 2 = axe du couloir (le canal des égouts)
@@ -296,7 +346,7 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
   // culs-de-sac : des couloirs qui ne mènent qu'à une petite alcôve. Un sur deux seulement est creusé,
   // et celui-là cache toujours un coffre : on ne marche plus jamais pour rien.
   const alcoves: { tx: number; ty: number }[] = [];
-  for (let k = 0; k < 14; k++) {
+  for (let k = 0; k < Math.max(6, Math.round(14 * area)); k++) {
     const c = centers[ri(0, rooms.length - 1)];
     const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][ri(0, 3)];
     const len = ri(10, 20);
@@ -348,12 +398,14 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
   }
   const take = (idx: number) => others.splice(Math.max(0, Math.min(others.length - 1, idx)), 1)[0];
   if (others.length) special.push({ kind: "treasure", room: take(others.length - 1).i });
-  if (others.length) special.push({ kind: "fountain", room: take(Math.floor(others.length / 2)).i });
+  // fontaine dans l'antichambre : une des salles les plus proches du cœur (anneau des abords, vision C12)
+  if (others.length) special.push({ kind: "fountain", room: take(Math.floor(others.length * SHAPE.antechamber)).i });
   if (others.length) special.push({ kind: "altar", room: take(Math.floor(rnd() * others.length)).i });
-  // Prison plutôt loin, bibliothèque et forge n'importe où (on garde quelques salles ordinaires)
-  if (others.length > 2) special.push({ kind: "prison", room: take(Math.floor(others.length * (0.5 + 0.5 * rnd()))).i });
-  if (others.length > 2) special.push({ kind: "library", room: take(Math.floor(rnd() * others.length)).i });
-  if (others.length > 2) special.push({ kind: "forge", room: take(Math.floor(rnd() * others.length)).i });
+  // Prison (chevalier allié), bibliothèque (grimoires) et forge retirées (vision et simplification du 07/12).
+  // Les tirages restent faits pour que les graines gardent la même carte ; les salles redeviennent ordinaires.
+  if (others.length > 2) take(Math.floor(others.length * (0.5 + 0.5 * rnd())));
+  if (others.length > 2) take(Math.floor(rnd() * others.length));
+  if (others.length > 2) take(Math.floor(rnd() * others.length));
   for (const i of leverRooms) special.push({ kind: "lever", room: i });
   const isSpecial = (i: number) => special.some((sp) => sp.room === i);
 
@@ -660,7 +712,98 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
   }
   const gates = ring.map((i) => ({ i, t: tiles[i] === WALL ? FLOOR : tiles[i] }));
   for (const g of gates) tiles[g.i] = GATE;
-  return { w, h, tiles, rooms, entrance, heartRoom, chests, special, gates, shapes: [...shaped].map(([room, kind]) => ({ room, kind })), biome };
+
+  // ── Vision C12 / C3-B : raccourcis ouverts par les leviers, niches secrètes, écluses ──
+  const open = new Grid(w, h, tiles.map((t) => (t === GATE ? FLOOR : t)));
+  const walk = (i: number) => tiles[i] === FLOOR || tiles[i] === WATER;
+  const fromE = bfs(open, entryC());
+  const fromH = bfs(open, [roomCenter(rooms[heartRoom])]);
+  const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  // Raccourci : depuis le bord de la salle du levier, un mur de 1 à 3 tuiles qui débouche bien plus près de l'entrée
+  const shortcuts: Dungeon["shortcuts"] = [];
+  for (const li of leverRooms) {
+    const r = rooms[li];
+    let best: { tiles: number[]; gain: number } | null = null;
+    for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+      const i0 = y * w + x;
+      if (!walk(i0) || fromE[i0] < 0) continue;
+      for (const [dx, dy] of DIRS) {
+        const run: number[] = [];
+        let tx = x + dx, ty = y + dy;
+        while (tx > 1 && ty > 1 && tx < w - 2 && ty < h - 2 && tiles[ty * w + tx] === WALL && run.length <= SHAPE.shortcutWall) { run.push(ty * w + tx); tx += dx; ty += dy; }
+        if (!run.length || run.length > SHAPE.shortcutWall) continue;
+        const j = ty * w + tx;
+        if (!walk(j) || fromE[j] < 0 || tileInRect(tx, ty, r) || tileInRect(tx, ty, rooms[heartRoom], 1)) continue;
+        // les deux tuiles de part et d'autre du passage restent des murs (pas d'ouverture béante sur un gouffre)
+        // gain : vers l'entrée (retour) ou vers le cœur (suite de la tournée), le meilleur des deux
+        const gain = Math.max(fromE[i0] - fromE[j], fromH[j] >= 0 ? fromH[i0] - fromH[j] : -999) - run.length;
+        if (gain >= SHAPE.shortcutGain && (!best || gain > best.gain)) best = { tiles: run, gain };
+      }
+    }
+    if (best) shortcuts.push({ room: li, tiles: best.tiles });
+  }
+  // Niches secrètes : creusées dans la roche pleine à côté d'une salle ordinaire, derrière un mur qui sonne creux
+  const secrets: Dungeon["secrets"] = [];
+  const solid = (x0: number, y0: number, x1: number, y1: number) => {
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1 || tiles[y * w + x] !== WALL) return false;
+    return true;
+  };
+  const candRooms = rooms.map((_, i) => i).filter((i) => i !== entrance && i !== heartRoom && !isSpecial(i));
+  for (let k = 0, tries = 0; k < SHAPE.secrets && tries < 80; tries++) {
+    const i = candRooms[ri(0, candRooms.length - 1)], r = rooms[i];
+    const [dx, dy] = DIRS[ri(0, 3)];
+    // porte au milieu du côté choisi, niche 3×3 à 2 tuiles derrière
+    const c = roomCenter(r);
+    const ex = dx > 0 ? r.x + r.w : dx < 0 ? r.x - 1 : c.tx, ey = dy > 0 ? r.y + r.h : dy < 0 ? r.y - 1 : c.ty;
+    const nx = ex + dx * 2, ny = ey + dy * 2;
+    if (!walk((ey - dy) * w + (ex - dx))) continue;
+    // roche pleine de la porte jusqu'au fond de la niche (+1), et 2 tuiles de part et d'autre
+    const fx = nx + dx * 2, fy = ny + dy * 2;
+    if (!solid(Math.min(ex, fx) - (dx ? 0 : 2), Math.min(ey, fy) - (dy ? 0 : 2), Math.max(ex, fx) + (dx ? 0 : 2), Math.max(ey, fy) + (dy ? 0 : 2))) continue;
+    if (secrets.some((sc) => Math.hypot(sc.tx - nx, sc.ty - ny) < 12)) continue;
+    const door = [ey * w + ex];
+    for (let y = ny - 1; y <= ny + 1; y++) for (let x = nx - 1; x <= nx + 1; x++) tiles[y * w + x] = FLOOR;
+    tiles[(ey + dy) * w + ex + dx] = FLOOR;
+    secrets.push({ door, tx: nx, ty: ny }); k++;
+  }
+  // Écluses (Égouts) : trois tronçons de couloir sur le chemin des leviers, que le Maître peut inonder
+  const sluices: Dungeon["sluices"] = [];
+  if (biome === "sewers") {
+    const pts = leverPaths.flatMap((p) => p.slice(Math.floor(p.length * 0.25), Math.floor(p.length * 0.85)))
+      .filter((p) => corr[p.ty * w + p.tx] && roomAt(p.tx, p.ty) < 0 && tiles[p.ty * w + p.tx] !== GATE);
+    for (let tries = 0; tries < 60 && sluices.length < SHAPE.sluices && pts.length; tries++) {
+      const p = pts[ri(0, pts.length - 1)];
+      if (sluices.some((sl) => Math.hypot(sl.tx - p.tx, sl.ty - p.ty) < 20)) continue;
+      const sel: number[] = [];
+      for (let y = p.ty - SHAPE.sluiceR; y <= p.ty + SHAPE.sluiceR; y++) for (let x = p.tx - SHAPE.sluiceR; x <= p.tx + SHAPE.sluiceR; x++) {
+        const i = y * w + x;
+        if (x > 0 && y > 0 && x < w - 1 && y < h - 1 && corr[i] && roomAt(x, y) < 0 && tiles[i] === FLOOR) sel.push(i);
+      }
+      if (sel.length >= 8) sluices.push({ tx: p.tx, ty: p.ty, tiles: sel });
+    }
+  }
+  // Seuils à herse (C13) : chaque passage étroit (≤ 4 tuiles) qui débouche d'une salle, mur à chaque bout.
+  // Le Maître ne pose ses herses que là : des points de contrôle lisibles, pensés par le donjon.
+  const chokes: Dungeon["chokes"] = [];
+  const wallAt = (x: number, y: number) => x < 0 || y < 0 || x >= w || y >= h || tiles[y * w + x] === WALL;
+  rooms.forEach((r) => {
+    const sides: [number, number][][] = [[], [], [], []];
+    for (let x = r.x - 1; x <= r.x + r.w; x++) { sides[0].push([x, r.y - 1]); sides[1].push([x, r.y + r.h]); }
+    for (let y = r.y - 1; y <= r.y + r.h; y++) { sides[2].push([r.x - 1, y]); sides[3].push([r.x + r.w, y]); }
+    for (const side of sides) for (let k = 0; k < side.length;) {
+      if (wallAt(side[k][0], side[k][1])) { k++; continue; }
+      let e = k; while (e < side.length && !wallAt(side[e][0], side[e][1])) e++;
+      const run = side.slice(k, e).map(([x, y]) => y * w + x);
+      if (k > 0 && e < side.length && run.length <= 4 && run.every((i) => tiles[i] === FLOOR || tiles[i] === WATER)
+        && !run.some((i) => rooms.some((o) => tileInRect(i % w, Math.floor(i / w), o)))
+        && !chokes.some((c) => c.tiles.some((i) => run.includes(i)))) {
+        const xs = run.map((i) => i % w), ys = run.map((i) => Math.floor(i / w));
+        chokes.push({ tiles: run, tx: (Math.min(...xs) + Math.max(...xs)) / 2, ty: (Math.min(...ys) + Math.max(...ys)) / 2 });
+      }
+      k = e;
+    }
+  });
+  return { w, h, tiles, rooms, entrance, heartRoom, chests, special, gates, shapes: [...shaped].map(([room, kind]) => ({ room, kind })), biome, shortcuts, secrets, sluices, chokes };
 }
 
 interface BiomeCtx { w: number; h: number; tiles: Uint8Array; rooms: Rect[]; corr: Uint8Array; plain: (room: number) => boolean }

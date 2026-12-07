@@ -7,6 +7,7 @@ export const Player = schema({
   cls: t.string().default("warrior"),     // warrior | ranger | mage | priest
   color: t.uint8().default(0),
   connected: t.boolean().default(true),
+  hRank: t.uint8().default(0),            // rang de Renommée du héros (vision C11-B), annoncé au salon
   bot: t.boolean().default(false),        // héros-bot du mode solo (piloté par le serveur)
   // mouvement (doit correspondre à HeroMotion)
   x: t.number().default(0),
@@ -43,11 +44,12 @@ export const Player = schema({
   // objets rares et salles
   weapon: t.string().default(""),          // arme rare équipée (ItemKind) ou ""
   wl: t.uint8().default(0),                // niveau de forge de l'arme (0–2)
-  relics: t.array("string"),               // reliques (ItemKind)
+  relics: t.array("string"),               // reliques (ItemKind) : effet du talisman légendaire équipé
+  gear: t.array("string"),                 // butin équipé : arme, armure, talisman (Gear en JSON, "" si vide)
+  gLeech: t.uint8().default(0),            // % de vol de vie apporté par l'équipement
+  gCdr: t.uint8().default(0),              // % de réduction de recharge de compétence
+  gArmor: t.uint8().default(0),            // % de dégâts subis en moins
   ward: t.float32().default(0),            // Égide : s avant que le bouclier revienne (0 = prêt)
-  tome: t.string().default(""),            // sort de grimoire (TomeKind) ou ""
-  tomeN: t.uint8().default(0),             // charges restantes du grimoire
-  tomeCd: t.float32().default(0),
   usedRooms: t.uint8().default(0),         // 1 = bibliothèque lue, 2 = arme forgée
   // renommée du Maître (profil envoyé par le client, revalidé par le serveur)
   dmRank: t.uint8().default(0),            // rang (indice dans DM_RANKS)
@@ -57,6 +59,9 @@ export type Player = SchemaType<typeof Player>;
 
 export const Monster = schema({
   kind: t.string().default("grunt"),
+  nem: t.string().default(""),            // némésis : id du héros qu'il a abattu
+  nemName: t.string().default(""),
+  cry: t.float32().default(0),            // s de Cri de guerre
   x: t.number().default(0),
   y: t.number().default(0),
   hp: t.number().default(0),
@@ -114,7 +119,8 @@ export const Feature = schema({
 export type Feature = SchemaType<typeof Feature>;
 
 export const Pickup = schema({
-  kind: t.string().default("potion"),     // potion | chest
+  kind: t.string().default("potion"),     // potion | orb | chest | chest_gold | item (objet au sol, data = Gear)
+  data: t.string().default(""),
   x: t.number().default(0),
   y: t.number().default(0),
 }, "Pickup");
@@ -141,6 +147,40 @@ export const Heart = schema({
 }, "Heart");
 export type Heart = SchemaType<typeof Heart>;
 
+/** Salle annexée par le Maître (vision C6) : rect en tuiles, autel au centre ; v = purification 0–1, 2 = purifiée. */
+export const Annex = schema({
+  kind: t.string().default("nest"),
+  x: t.number().default(0), y: t.number().default(0),
+  rx: t.uint16().default(0), ry: t.uint16().default(0), rw: t.uint16().default(0), rh: t.uint16().default(0),
+  v: t.float32().default(0),
+}, "Annex");
+export type Annex = SchemaType<typeof Annex>;
+
+/** Herse posée par le Maître (vision C13) : tuiles « a,b,c », abaissée (down > 0) ou en recharge. */
+export const Herse = schema({
+  x: t.number().default(0), y: t.number().default(0),
+  tiles: t.string().default(""),
+  vert: t.boolean().default(false),        // barreaux alignés verticalement (couloir est-ouest)
+  warn: t.float32().default(0),
+  down: t.float32().default(0),
+  cd: t.float32().default(0),
+}, "Herse");
+export type Herse = SchemaType<typeof Herse>;
+
+/** Règne du Maître (vision, étape 2) : siège du cœur, marées, recharges des sorts de doctrine. */
+export const Reign = schema({
+  siege: t.array("string"),                // défenses proposées au Maître (palier de siège en attente)
+  siegeT: t.float32().default(0),          // s pour choisir
+  siegeStep: t.uint8().default(0),         // paliers déjà franchis
+  heartShield: t.float32().default(0),     // s de bouclier du cœur
+  collapse: t.float32().default(0),        // s avant que les grilles effondrées se relèvent
+  tideT: t.float32().default(0),           // s avant la prochaine marée
+  cdRaise: t.float32().default(0),
+  cdWarcry: t.float32().default(0),
+  chokes: t.string().default(""),          // seuils à herse « tx,ty;… » (milieux, en tuiles), désignés par le générateur
+}, "Reign");
+export type Reign = SchemaType<typeof Reign>;
+
 export const GameState = schema({
   phase: t.string().default("lobby"),
   timer: t.float32().default(0),
@@ -159,14 +199,13 @@ export const GameState = schema({
   dark: t.float32().default(0),            // s restantes de Ténèbres
   cdDark: t.float32().default(0),          // recharges des sorts du Maître
   cdCurse: t.float32().default(0),
-  cdRocks: t.float32().default(0),
+  cdOrder0: t.float32().default(0),        // recharges des attaques du boss incarné (R, T, Y)
+  cdOrder1: t.float32().default(0),
+  cdOrder2: t.float32().default(0),
   cdFreeze: t.float32().default(0),
   cdGust: t.float32().default(0),
   cdChamp: t.float32().default(0),         // s avant de pouvoir poser un autre champion
   cdThrow: t.float32().default(0),         // s avant le prochain lancer de caisse
-  cdOrder0: t.float32().default(0),        // recharges des ordres au boss
-  cdOrder1: t.float32().default(0),
-  cdOrder2: t.float32().default(0),
   bossKind: t.string().default("boss"),     // boss choisi par le Maître
   biomePick: t.string().default("random"), // lieu choisi par le Maître dans le salon (« random » = au hasard)
   biome: t.string().default("crypt"),      // lieu de la partie en cours
@@ -190,6 +229,13 @@ export const GameState = schema({
   dmTalents: t.map("uint8"),              // talent → rangs
   dmChoices: t.array("string"),           // 3 talents proposés
   dmPicks: t.uint8().default(0),          // niveaux en attente de choix
+  // vision, étape 2
+  assault: t.boolean().default(false),     // grilles du cœur levées (assaut final)
+  doctrine: t.string().default("necro"),   // doctrine du Maître (choisie au salon)
+  rg: Reign,                               // siège, marées, sorts de doctrine (sous-état : GameState est limité à 64 champs)
+  annexes: t.map(Annex),
+  herses: t.map(Herse),
+  sluices: t.map(Herse),                   // écluses des Égouts (vision C13-C) : down = s d'inondation restantes
   features: t.map(Feature),
   zones: t.map(Zone),
   players: t.map(Player),

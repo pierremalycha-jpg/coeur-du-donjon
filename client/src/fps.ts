@@ -240,7 +240,8 @@ export class FpsView {
     const shade = (d: number, tx: number, ty: number) => {
       let k = 1 - d / vis;
       k = k > 0 ? Math.pow(k, 1.3) * 1.35 : 0;
-      k += lightAt(tx, ty) * Math.max(0, 1 - d / (vis * 2.2));
+      // lumières fixes (torches, braseros des arènes, lave) : elles portent loin, on voit une salle éclairée de l'autre bout
+      k += lightAt(tx, ty) * Math.max(0, 1 - d / (vis * 3.6));
       return k > 1.25 ? 1.25 : k;
     };
 
@@ -278,10 +279,11 @@ export class FpsView {
           else tex = floors[((tx * 7 + ty * 13) & 0x7fffffff) % floors.length];
           // bord d'un gouffre : liseré clair sur la dernière bande de sol
           if (this.hasChasm) {
-            const ex = fx - tx, ey = fy - ty, E = 0.09;
+            // le liseré s'élargit avec la distance : on lit le bord du gouffre de loin (vision du 07/12)
+            const ex = fx - tx, ey = fy - ty, E = Math.min(0.3, 0.09 + rowDist * 0.03);
             if ((ex < E && tx > 0 && tiles[ty * gw + tx - 1] === CHASM) || (ex > 1 - E && tx < gw - 1 && tiles[ty * gw + tx + 1] === CHASM)
               || (ey < E && ty > 0 && tiles[(ty - 1) * gw + tx] === CHASM) || (ey > 1 - E && ty < gh - 1 && tiles[(ty + 1) * gw + tx] === CHASM)) {
-              buf[o] = mix(this.rim, shade(rowDist, tx, ty), fog); continue;
+              buf[o] = mix(this.rim, Math.max(0.5, shade(rowDist, tx, ty)), fog); continue;
             }
           }
         }
@@ -310,8 +312,9 @@ export class FpsView {
         const tt = mapX < 0 || mapY < 0 || mapX >= gw || mapY >= gh ? WALL : tiles[mapY * gw + mapX];
         dist = side === 0 ? sdx - ddx : sdy - ddy;
         if (dist > vis * 1.05) {
-          // au-delà de la lanterne : rien à dessiner, on note seulement où est le mur (repères d'objectif)
-          if (tt === WALL) { far = dist; break; }
+          // au-delà de la lanterne : rien à dessiner, on note seulement où est le mur (repères d'objectif)…
+          // sauf un mur éclairé (torche, brasero d'arène) : on devine de loin le fond d'une salle illuminée
+          if (tt === WALL) { if (dist < vis * 3 && lightAt(mapX, mapY) > 0.12) { hit = 1; break; } far = dist; break; }
           continue;
         }
         if (tt === GATE && !gateDone) {

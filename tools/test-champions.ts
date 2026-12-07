@@ -55,7 +55,7 @@ check(`emplacements trouvés : ${spots.length}`, spots.length >= 3);
 
 // ── Caisses générées ────────────────────────────────────────
 const props = [...s.props.entries()] as [string, any][];
-check(`caisses et tonneaux posés dans le donjon : ${props.length} (${props.filter(([, p]) => p.kind === "barrel").length} tonneaux)`, props.length >= 20);
+check(`caisses et tonneaux posés dans le donjon : ${props.length} (${props.filter(([, p]) => p.kind === "barrel").length} tonneaux)`, props.length >= Math.round(12 * (s.mapW * s.mapH) / (128 * 96)));   // carte à la taille du groupe (vision C12)
 
 // ── Champions en préparation ────────────────────────────────
 const gold0 = s.gold;
@@ -101,9 +101,10 @@ for (let i = 0; i < 30 && s.monsters.has(wid); i++) {
 inp.a = 0;
 check("l'ogre est vaincu par le héros", !s.monsters.has(wid) && (fx.champdown?.length ?? 0) > 0);
 await sleep(300);
-const chests1 = [...s.pickups.values()].filter((p: any) => p.kind === "chest").length;
-const opened = (fx.item ?? []).filter((f: any) => f.k !== "potion").length;
-check(`il lâche un coffre (${chests0} → ${chests1} au sol, ${opened} ouvert par le héros)`, chests1 + opened >= chests0 + 1);
+// vision C1 : un champion vaincu lâche une gerbe de butin (1 rare ou légendaire + 3 objets ordinaires)
+const loot = [...s.pickups.values()].filter((p: any) => p.kind === "item").map((p: any) => JSON.parse(p.data).r);
+const equipped = (fx.equip ?? []).length;
+check(`il lâche une gerbe de butin (${loot.length} au sol [${loot.join(",")}], ${equipped} équipé(s))`, loot.length + equipped >= 4 && (loot.some((r: number) => r >= 2) || equipped > 0));
 
 // ── Champion en partie : recharge et distance aux héros ────
 dm.send("test", { tp: { x: s.entranceX, y: s.entranceY }, mana: 120 });
@@ -139,8 +140,10 @@ await sleep(300);
 // ── Bourrasque : repousse ───────────────────────────────────
 const g0 = { x: heroP().x, y: heroP().y };
 dm.send("test", { mana: 120 });
+dm.send("test", { doctrine: "warlord" }); await sleep(100);
 dm.send("dm", { a: "spell", k: "gust", x: g0.x - 30, y: g0.y }); await sleep((SPELLS.gust.delay + 0.6) * 1000);
 check(`Bourrasque : héros repoussé de ${Math.round(Math.hypot(heroP().x - g0.x, heroP().y - g0.y))} px`, Math.hypot(heroP().x - g0.x, heroP().y - g0.y) > 30);
+dm.send("test", { doctrine: "necro" });
 
 // ── Caisse : saisie, lancer, impact ─────────────────────────
 dm.send("test", { heroHp: 999, mana: 120 });

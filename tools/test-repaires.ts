@@ -1,7 +1,7 @@
 // Repaires du Maître : pose, production continue, montée de rang, destruction par un héros, plafond de monstres.
 // Usage : npx tsx tools/test-repaires.ts [url]   (serveur lancé avec CDD_TEST=1 ; CDD_SPEED=4 pour aller plus vite)
 import { Client } from "../client/node_modules/@colyseus/sdk/build/index.mjs";
-import { GAME, LAIR, LAIR_KINDS, MONSTERS, TILE, lairCap } from "../shared/constants";
+import { GAME, LAIR, LAIR_KINDS, MONSTERS, TILE, lairCap, TIDE } from "../shared/constants";
 import { Grid, bfs } from "../shared/dungeon";
 
 const url = process.argv[2] ?? "http://localhost:2567";
@@ -56,9 +56,9 @@ dm.send("dm", { a: "spawn", k: "grunt", x: spots[1].x, y: spots[1].y }); await s
 dm.send("ready"); await sleep(400);
 dm.send("test", { tp: { x: s.entranceX, y: s.entranceY } });
 const guards = [...s.monsters.values()].filter((m: any) => m.kind === "grunt").length;   // gardiens des salles + test
-await sleep((LAIR.startDelay + LAIR_KINDS.grunt.every * 2 + 1.5) * 1000);
+await sleep((TIDE.first + 1.5) * 1000);   // vision, étape 2 : production par marées
 const kids = () => [...s.monsters.values()].filter((m: any) => m.kind === "grunt").length - guards;
-check(`le repaire produit des squelettes (${kids()} après ~${LAIR.startDelay + LAIR_KINDS.grunt.every * 2} s, fx ${fx.nest ?? 0})`, kids() >= 2 && (fx.nest ?? 0) >= 2);
+check(`la première marée sort des squelettes du repaire (${kids()} après ~${TIDE.first} s, fx ${fx.nest ?? 0})`, kids() >= 2 && (fx.nest ?? 0) >= 1);
 await sleep(LAIR_KINDS.grunt.every * 4 * 1000);
 check(`plafond du rang I respecté (${kids()} ≤ ${lairCap("grunt", 0)})`, kids() <= lairCap("grunt", 0) + 1);
 

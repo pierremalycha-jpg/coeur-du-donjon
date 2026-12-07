@@ -10,7 +10,7 @@
 //    chiffres de dégâts, noms des alliés.
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
-import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
+import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
@@ -333,7 +333,7 @@ export class FpsMode {
     const sc = this.sc;
     if (m.id !== sc.me && Math.hypot(m.x - sc.pred.x, m.y - sc.pred.y) > 3 * TILE) return;
     const rar = (ITEMS as any)[m.k]?.rarity ?? "common";
-    const color = rar === "epic" ? "#ffb040" : rar === "rare" ? "#80b8ff" : "#ffd060";
+    const color = m.color ?? (rar === "epic" ? "#ffb040" : rar === "rare" ? "#80b8ff" : "#ffd060");
     const who = m.id === sc.me ? "" : `${sc.state.players.get(m.id)?.name ?? "Un allié"} : `;
     this.loot = { k: m.k, name: who + m.n, desc: m.d ?? "", color, t: 0 };
   }
@@ -566,11 +566,13 @@ export class FpsMode {
         // cible sous le réticule
         if (alive && dist < 9 * TILE && Math.abs(rel) < bestAim && lineOfSight(sc.grid!, cx, cy, m.x, m.y)) {
           bestAim = Math.abs(rel);
-          this.target = { name: MONSTERS[m.kind as MonsterKind]?.name ?? "", hp: m.hp / Math.max(1, m.maxHp) };
+          this.target = { name: m.nem ? `${m.nemName}, Némésis` : MONSTERS[m.kind as MonsterKind]?.name ?? "", hp: m.hp / Math.max(1, m.maxHp) };
         }
         // à portée de mêlée
         const def = MONSTERS[m.kind as MonsterKind];
         if (melee && alive && dist < reach.range + (def?.radius ?? 12) && (Math.abs(rel) < reach.halfArc || dist < (def?.radius ?? 12) + HERO.radius + 4)) this.inReach = true;
+        if (m.nem) sp.aura = 0xff8030;
+        if (m.cry > 0) sp.aura = 0xff4020;
         if (id === possessed) {
           sp.aura = 0x9a6cff;
           lights.push({ x: m.x, y: m.y, r: 3 * TILE, k: 0.5 });
@@ -593,9 +595,18 @@ export class FpsMode {
     });
     // Coffres, potions
     // coffres (comme sur la carte, on sait où ils sont) : reflets dessinés par l'interface, même dans le noir
-    s.pickups?.forEach((p: any) => { if (p.kind !== "potion" && near(p.x, p.y, 11)) this.chestPts.push({ x: p.x, y: p.y, gold: p.kind === "chest_gold" }); });
+    s.pickups?.forEach((p: any) => { if (p.kind !== "potion" && p.kind !== "orb" && p.kind !== "item" && near(p.x, p.y, 11)) this.chestPts.push({ x: p.x, y: p.y, gold: p.kind === "chest_gold" }); });
     sc.pickups.forEach((img) => {
       const sp = add(img);
+      // objet au sol : colonne de lumière à la couleur de sa rareté (se voit de loin, comme un butin d'ARPG)
+      const rar = (img as any).rar;
+      if (sp && rar !== undefined) {
+        const col = [0xe8e2d4, 0x6a9cff, 0xffd84a, 0xff8a2a][rar] ?? 0xe8e2d4;
+        sp.size = 0.32; sp.z = 0.12; sp.bright = rar >= 1; if (rar >= 2) sp.aura = col;
+        lights.push({ x: img.x, y: img.y, r: (1.2 + 0.6 * rar) * TILE, k: 0.35 + 0.1 * rar });
+      }
+      // orbe de vie : lueur rouge, se voit dans le noir
+      if (sp && img.texture.key === "potion" && (img as any).tintTopLeft === 0xff3048) { sp.bright = true; sp.aura = 0xff3048; lights.push({ x: img.x, y: img.y, r: 1.6 * TILE, k: 0.5 }); }
       // un coffre se repère de loin : petite lueur autour et reflets (dessinés par l'interface)
       if (sp && img.texture.key === "chest") {
         sp.size = Math.max(sp.size ?? 0, 0.5);
@@ -655,6 +666,26 @@ export class FpsMode {
       for (const d of v.deco) add(d);
       if (v.glow.visible && near(v.glow.x, v.glow.y)) lights.push({ x: v.glow.x, y: v.glow.y, r: v.glow.displayWidth / 2, k: 0.5 * v.glow.alpha });
     });
+    // Salles annexées : l'autel du Maître luit à la couleur de sa fonction ; cercle de purification au sol
+    sc.annexViews.forEach((v, id) => {
+      const a = s.annexes?.get(id);
+      if (!a) return;
+      const sp = add(v.img);
+      if (sp) sp.size = 0.8;
+      if (a.v >= 2) {
+        // salle purifiée : braseros dorés aux quatre coins et cercle sacré au sol, lisibles de loin
+        lights.push({ x: a.x, y: a.y, r: 3.5 * TILE, k: 0.7 });
+        decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: 0xffd870, a: 0.18 });
+        decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: 0xffe8a0, a: 0.7, ring: true });
+        for (const [cx, cy] of [[a.rx + 1, a.ry + 1], [a.rx + a.rw - 2, a.ry + 1], [a.rx + 1, a.ry + a.rh - 2], [a.rx + a.rw - 2, a.ry + a.rh - 2]])
+          lights.push({ x: (cx + 0.5) * TILE, y: (cy + 0.5) * TILE, r: 2 * TILE, k: 0.55 + 0.1 * Math.sin(performance.now() / 160 + cx) });
+        return;
+      }
+      const col = (v.img as any).tintTopLeft ?? 0xb060ff;
+      lights.push({ x: a.x, y: a.y, r: 3 * TILE, k: 0.6 });
+      decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: col, a: 0.12 + 0.25 * a.v, prog: a.v > 0 ? a.v : undefined });
+      decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: col, a: 0.6, ring: true });
+    });
     // Cœur du donjon
     if (sc.heartImg) {
       const sp = add(sc.heartImg);
@@ -706,7 +737,11 @@ export class FpsMode {
           prog = sc.roomProg.get(id) ?? 0; name = lib ? "Bibliothèque : un sort de grimoire" : "Forge : améliorer l'arme"; break;
         }
         case "fountain": r = ROOMS.fountain.radius; col = 0x60b0ff; done = f.v <= 15; prog = f.v / ROOMS.fountain.capacity; name = "Fontaine de soin"; break;
-        case "altar": r = ROOMS.altar.radius; col = 0xc070ff; done = f.v >= 1; name = done ? "" : "Autel maudit : force contre malédiction"; break;
+        case "altar":
+          // Épreuve (vision I9) : en attente, en cours (cercle rouge et temps restant), finie
+          if (f.v >= 1 && f.v < 2) { decals.push({ x: f.x, y: f.y, r: TRIAL.ring, color: 0xff4040, a: 0.7, ring: true }); name = "Épreuve : abattez la meute !"; prog = f.v - 1; col = 0xff4040; r = 0; }
+          else { r = ROOMS.altar.radius; col = 0xff7050; done = f.v >= 2; name = done ? "" : "Épreuve : une meute d'élite, deux objets rares"; }
+          break;
         case "treasure": name = "Salle au trésor"; break;
       }
       if (r && !done) decals.push({ x: f.x, y: f.y, r, color: col, a: 0.55, ring: true });
@@ -1049,6 +1084,15 @@ export class FpsMode {
     g.globalAlpha = 1;
     // autres leviers : petits losanges ternes (direction à vol d'oiseau)
     for (const o of gi.others) if (inBand(o.bearing)) this.diamond(g, xOf(o.bearing), cy, 5, "rgba(255,208,64,.45)");
+    // Némésis : le monstre qui m'a tué me traque, son cap est sur la boussole (pilier « duel lisible »)
+    sc.state.monsters?.forEach((mo: any) => {
+      if (mo.nem !== sc.me || mo.hp <= 0) return;
+      const a = Math.atan2(mo.y - sc.pred.y, mo.x - sc.pred.x);
+      const x = inBand(a) ? xOf(a) : (wrap(a - this.yaw) > 0 ? cx + BW / 2 - 8 : cx - BW / 2 + 8);
+      this.diamond(g, x, cy, 7 + 1.5 * Math.sin(now * 6), "#ff6030");
+      g.font = `bold 11px ${PIXEL_FONT}`; g.lineWidth = 3; g.strokeStyle = "#000";
+      g.strokeText("Némésis", x, cy - 18); g.fillStyle = "#ff9070"; g.fillText("Némésis", x, cy - 18);
+    });
     g.restore();
     // cap de l'objectif : losange sur la bande, ou flèche au bord s'il est derrière
     if (m) {

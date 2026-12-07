@@ -16,7 +16,10 @@ export const PATCH_RATE_MS = 1000 / 30;
 
 export const GAME = {
   maxHeroes: 4,
-  prepTime: 45,           // s — phase de préparation du Maître du Donjon
+  prepTime: 90,           // s — phase de préparation du Maître du Donjon (45 avant la vision du 07/12 : plus de temps pour bâtir)
+  goldToMana: 0.5,        // l'or non dépensé en préparation devient du mana à l'ouverture des portes (2 or = 1 mana)
+  leverRefund: 60,        // or de reconstruction à chaque levier perdu, aussitôt converti en mana
+  streakMalus: 50,        // un Maître qui a gagné ses 2 dernières parties démarre avec 50 d'or de moins
   runTime: 600,           // s — temps imparti aux héros par défaut (10 min, choisi au salon : voir DURATIONS)
   endTime: 30,            // s — écran de fin (et statistiques) avant retour au salon
   heartHp: 7000,             // PV du cœur pour 1 héros (8500 avant le 1er test réel du 06/12 : héros trop désavantagés)
@@ -39,6 +42,8 @@ export const GAME = {
   trapMinDist: 4 * TILE,
   maxMonsters: 220,       // plafond, repaires et rejetons compris (110 avant le 06/12 au soir : Pierre veut 3 à 4 fois plus de repaires)
   potionDropChance: 0.2,
+  orbChance: 0.05,        // orbe de vie lâché par un monstre posé (jamais par un rejeton de repaire)
+  orbHeal: 0.15,          // … qui rend 15 % des PV max à qui le ramasse
 };
 
 // ── Durée des parties ─────────────────────────────────────────
@@ -57,7 +62,7 @@ export const paceOf = (runTime: number) => Math.max(0.25, runTime / PACE_REF);
 export const heartPace = (runTime: number) => Math.pow(paceOf(runTime), 0.75);
 
 /** Salles spéciales placées par la génération du donjon. */
-export type FeatureKind = "fountain" | "altar" | "treasure" | "library" | "forge" | "prison" | "lever";
+export type FeatureKind = "fountain" | "altar" | "treasure" | "lever";
 export const ROOMS = {
   // Fontaine de soin : soigne les héros proches, puis se tarit (se remplit lentement)
   fountain: { radius: 1.7 * TILE, heal: 14, capacity: 260, refill: 2.5 },
@@ -108,6 +113,22 @@ export const FALL = { minKnock: 300, dmg: 0.3, stun: 1.5 };
  * margin = dégagement minimal entre une arène et les autres salles,
  * pillars = piliers autour du levier (décalage depuis le centre, en tuiles).
  */
+/**
+ * Vision C12 : forme du donjon. Taille selon le nombre de héros (1, 2, 3-4), anneaux d'après la marche depuis l'entrée,
+ * boucles calculées, raccourcis ouverts par les leviers, niches secrètes, écluses des Égouts.
+ */
+export const SHAPE = {
+  size: [[80, 60], [104, 78], [128, 96]] as [number, number][],
+  rings: [0.33, 0.66] as [number, number],   // vestibule | carrefours et leviers | abords du cœur
+  ringLairTier: 0,        // anneau du vestibule : repaires au rang I, quel que soit le niveau du Maître
+  ringNearProd: 1.25,     // anneau des abords : +25 % de production
+  loops: 6, loopReach: 34, // boucles : 6 au plus, entre salles à moins de 34 tuiles l'une de l'autre
+  antechamber: 0.85,      // fontaine dans une salle proche du cœur (rang dans les salles triées par distance)
+  shortcutWall: 7, shortcutGain: 14,   // raccourci : un tunnel de 7 tuiles au plus, qui fait gagner 14 tuiles de marche (vers l'entrée ou le cœur)
+  secrets: 2, secretOpen: 1.0,   // s collé au mur pour l'ouvrir
+  sluices: 3, sluiceR: 4, sluiceOn: 12, sluiceCd: 35,
+};
+
 export const ARENA = {
   w: [15, 17] as [number, number],
   h: [11, 13] as [number, number],
@@ -149,8 +170,9 @@ export const HERO = {
   comboMult: 1.7,
   comboKnock: 520,
   respawn: 4,               // s (6 avant le 1er test réel)
-  xpBase: 170,
-  xpPerLevel: 100,
+  xpBase: 60,               // 170 avant la vision du 07/12 : un niveau toutes les 60-75 s (pilier « plus fort chaque minute »)
+  xpPerLevel: 35,           // 100 avant
+  leverPerk: 1,             // chaque levier actionné offre un choix d'amélioration à tous les héros
   shareXp: 0.5,             // part d'XP donnée aux autres héros
 };
 
@@ -462,18 +484,20 @@ export const auraRadius = (p: Perks) => SKILLS.auraRadius * (1 + 0.4 * perkCount
 export const splashRadius = (p: Perks) => HERO_PROJ.fire.splash * (1 + 0.4 * perkCount(p, "inferno"));
 
 // ── Sorts du Maître du Donjon (phase d'exploration uniquement) ─
-export type SpellKind = "dark" | "curse" | "rocks" | "freeze" | "gust";
-export const SPELL_IDS: SpellKind[] = ["dark", "curse", "rocks", "freeze", "gust"];
+export type SpellKind = "dark" | "curse" | "freeze" | "gust" | "raise" | "warcry";
+export const SPELL_IDS: SpellKind[] = ["freeze", "gust"];   // simplification du 07/12 : Ténèbres et Marquer retirés
 export const SPELLS = {
   dark: {
     name: "Ténèbres", cost: 45, cd: 35, dur: 9,
     desc: "Les torches faiblissent : la vision des héros est réduite de moitié",
     vision: 0.5,
   },
+  // Marquer une proie (fusion de la Malédiction et de la Horde, vision du 07/12) : la cible subit plus de dégâts,
+  // ne peut plus être soignée, et tous les monstres à portée la prennent en chasse.
   curse: {
-    name: "Malédiction", cost: 30, cd: 20, dur: 8,
-    desc: "Vise un héros : il subit +50 % de dégâts et ne peut plus être soigné",
-    mult: 1.5, pick: 56,
+    name: "Marquer une proie", cost: 30, cd: 20, dur: 8,
+    desc: "Vise un héros : +50 % de dégâts subis, plus de soins, et tes monstres alentour le chassent",
+    mult: 1.5, pick: 56, hunt: 14 * TILE,
   },
   rocks: {
     name: "Éboulement", cost: 25, cd: 8, delay: 1.2, radius: 70, dmg: 32, knock: 380,
@@ -490,6 +514,9 @@ export const SPELLS = {
     name: "Bourrasque", cost: 25, cd: 14, delay: 0.7, radius: 110, dmg: 6, knock: 900,
     desc: "Un souffle repousse les héros loin du point visé : vers un piège, la lave ou tes monstres",
   },
+  // pouvoirs exclusifs des doctrines (vision C4)
+  raise: { name: "Relever les morts", cost: 35, cd: 18, radius: 4 * TILE, n: 5, desc: "Nécromant : relève jusqu'à 5 squelettes tombés autour du point visé" },
+  warcry: { name: "Cri de guerre", cost: 30, cd: 20, radius: 5 * TILE, dur: 8, desc: "Seigneur de guerre : tes monstres autour du point visé gagnent +40 % de vitesse et +30 % de dégâts pendant 8 s" },
 } as const;
 
 /** Rayon de vision des héros selon les Ténèbres (dark = temps restant) et la Lanterne. */
@@ -520,10 +547,8 @@ export const TALENTS: Record<string, TalentDef> = {
   arcane: { name: "Arcanes interdites", desc: "Recharge des sorts −25 %", max: 2 },
   souls: { name: "Moisson d'âmes", desc: "Un héros abattu rend +60 % de mana", max: 2 },
   colossus: { name: "Boss colossal", desc: "Ton boss a +20 % de PV max", max: 2 },
-  tyrant: { name: "Tyran", desc: "Ordres au boss : recharge −30 %, coût −20 %", max: 1 },
   elite: { name: "Élites", desc: "20 % de chances qu'un monstre invoqué soit une élite (PV ×2, dégâts +30 %)", max: 2 },
   dread: { name: "Regard de l'abîme", desc: "Tu peux faire surgir les monstres 15 % plus près des héros", max: 2 },
-  hourglass: { name: "Sablier noir", desc: "Le temps restant diminue de 6 % de la durée de la partie (36 s sur 10 min)", max: 1 },
 };
 /** Secondes retirées par le Sablier noir (15 s pour une partie de 4 min). */
 export const hourglassCut = (runTime: number) => Math.round(runTime * 0.0625);
@@ -540,8 +565,6 @@ export const DM_T = {
   spellCd: (t: Talents) => 1 - 0.25 * tk(t, "arcane"),
   soul: (t: Talents) => Math.round(GAME.soulMana * (1 + 0.6 * tk(t, "souls"))),
   bossHp: (t: Talents) => 1 + 0.2 * tk(t, "colossus"),
-  orderCd: (t: Talents) => (tk(t, "tyrant") ? 0.7 : 1),
-  orderCost: (t: Talents) => (tk(t, "tyrant") ? 0.8 : 1),
   elite: (t: Talents) => 0.2 * tk(t, "elite"),
   spawnDist: (t: Talents) => 1 - 0.15 * tk(t, "dread"),
 };
@@ -611,7 +634,7 @@ export const LAIR = {
   elite: [0, 0, 0.1, 0.2],           // chance d'élite en plus du talent
   max: [12, 16, 24, 32],             // repaires en même temps (3/4/6/8 avant le 06/12 au soir : Pierre en veut 3 à 4 fois plus)
   xpSpawn: 2,                        // XP du Maître par rejeton produit
-  kidXp: 0.4,                        // un rejeton rapporte 40 % de l'XP normale aux héros (sinon la marée les ferait exploser de niveau)
+  kidXp: 0.8,                        // un rejeton rapporte 80 % de l'XP normale aux héros (vision C2 : progression ressentie, sans exploser de niveau)
   kidPotion: 0.05,                   // … et lâche rarement une potion
 };
 export const LAIR_ROMAN = ["I", "II", "III", "IV"];
@@ -676,7 +699,7 @@ export const DM_RANKS: DmRank[] = [
   { xp: 450, title: "Maître des ombres", slots: 1, unlock: ["horde", "souls"] },
   { xp: 800, title: "Tyran des profondeurs", slots: 2, unlock: ["fangs", "arcane"] },
   { xp: 1300, title: "Fléau des héros", slots: 2, unlock: ["elite", "dread"] },
-  { xp: 2000, title: "Souverain de l'abîme", slots: 2, unlock: ["colossus", "tyrant"] },
+  { xp: 2000, title: "Souverain de l'abîme", slots: 2, unlock: ["colossus"] },
 ];
 /** Rang (indice dans DM_RANKS) atteint avec cette renommée. */
 export function dmRankOf(xp: number) {
@@ -695,6 +718,25 @@ export function dmStartValid(xp: number, start: unknown): string[] {
   return out;
 }
 export const RENOWN = { base: 20, perLevel: 12, perKo: 6, win: 40 };
+/**
+ * Vision C11-B : Renommée des héros, de partie en partie. Elle ne donne aucune puissance brute :
+ * des titres, et de nouveaux légendaires dans la réserve (2 de chaque au départ, tous au rang 2).
+ */
+export const HERO_RENOWN = {
+  ranks: [0, 80, 220, 450, 800],
+  titles: ["Vagabond", "Aventurier", "Pilleur de tombes", "Briseur de cœurs", "Légende du donjon"],
+  colors: ["#c8c0b0", "#8fd0ff", "#ffd84a", "#ff8a2a", "#ff5a8a"],
+  base: 15, perLever: 10, perKill: 0.25, perHeart: 1 / 150, win: 35, maxKills: 120,
+  legBase: 2,
+};
+export const heroRankOf = (xp: number) => { let r = 0; HERO_RENOWN.ranks.forEach((v, i) => { if (xp >= v) r = i; }); return r; };
+export const heroRenownFor = (h: { levers: number; kills: number; heart: number }, won: boolean) =>
+  Math.round(HERO_RENOWN.base + HERO_RENOWN.perLever * h.levers + HERO_RENOWN.perKill * Math.min(h.kills, HERO_RENOWN.maxKills) + HERO_RENOWN.perHeart * h.heart + (won ? HERO_RENOWN.win : 0));
+/** Légendaires disponibles dans la réserve selon le meilleur rang des héros présents. */
+export const legendaryCount = (bestRank: number) => Math.min(4, HERO_RENOWN.legBase + bestRank);
+
+/** Vision I9 : Épreuve (remplace l'autel du pacte) : un héros l'éveille, une meute d'élite surgit ; vaincue à temps, 2 objets rares, on en garde un. */
+export const TRIAL = { activate: 1.0, time: 45, pack: 3, perHero: 1, ring: 3.5 * TILE, rarity: 2 };
 /** Renommée gagnée par le Maître à la fin d'une partie. */
 export const renownFor = (level: number, kos: number, won: boolean) =>
   RENOWN.base + RENOWN.perLevel * (level - 1) + RENOWN.perKo * Math.min(kos, 20) + (won ? RENOWN.win : 0);
@@ -741,4 +783,84 @@ export const CRATE = {
   crate: { radius: 42, dmg: 22, knock: 460 },
   barrel: { radius: 64, dmg: 30, knock: 560 },
   liftZ: 26,                  // px de hauteur quand la main la tient (les héros la voient flotter)
+};
+
+// ═════════════════════════════════════════════════════════════
+//  Vision du 07/12, étape 2 : « le Maître règne jusqu'au bout »
+// ═════════════════════════════════════════════════════════════
+
+// ── C9 · Siège du cœur en 3 paliers ─────────────────────────────
+// À l'ouverture des grilles puis à 66 % et 33 % des PV du cœur, le Maître choisit une défense parmi 3.
+export type SiegeKind = "boss" | "collapse" | "horde";
+export const SIEGE_IDS: SiegeKind[] = ["boss", "collapse", "horde"];
+export const SIEGE = {
+  at: [1, 0.66, 0.33],      // paliers (part des PV du cœur ; 1 = ouverture des grilles)
+  choose: 12,               // s pour choisir, sinon la première défense est prise
+  shield: 8,                // s de bouclier du cœur (« réveil » quand le boss est déjà levé)
+  collapse: 15,             // s pendant lesquelles les grilles retombent
+  hordeMult: 2,             // horde = 2 meutes de squelettes, gratuites
+  info: {
+    boss: { name: "Réveil du gardien", desc: "Ton boss se lève tout de suite (s'il est déjà levé : le cœur est invulnérable 8 s)." },
+    collapse: { name: "Effondrement", desc: "Les grilles retombent 15 s : le cœur est hors d'atteinte, les héros sont coupés en deux." },
+    horde: { name: "Renfort de la horde", desc: "Deux meutes de squelettes surgissent près des héros, et toutes tes marées sont lâchées." },
+  } as Record<SiegeKind, { name: string; desc: string }>,
+};
+
+// ── C7 · Marées des repaires ────────────────────────────────────
+// Les repaires ne produisent plus en continu : une marée toutes les 40 s, annoncée aux héros par un grondement.
+// Le Maître peut retenir jusqu'à 2 marées (les repaires gonflent à vue) pour les lâcher au moment choisi (touche X).
+export const TIDE = { every: 40, warn: 2, first: 6 };
+
+// ── C6 · Territoire : salles annexées, purifiables par les héros ─
+// Simplification du 07/12 : une seule sorte de salle annexée (le Nid), plus de choix à faire défiler.
+export type AnnexKind = "nest";
+export const ANNEX_IDS: AnnexKind[] = ["nest"];
+export const ANNEX = {
+  max: 3,
+  prepCost: 80, cost: 60,         // or en préparation, mana ensuite
+  purify: 3,                      // s sur l'autel de la salle vidée de ses monstres
+  radius: 1.4 * TILE,             // rayon de l'autel
+  nest: 1.4,                      // × production des repaires de la salle
+  altarMana: 1,                   // mana/s
+  info: {
+    nest: { name: "Nid", desc: "Les repaires de la salle produisent 40 % de monstres en plus, et tu gagnes +1 mana/s tant qu'elle n'est pas purifiée." },
+  } as Record<AnnexKind, { name: string; desc: string }>,
+};
+export const isAnnexKind = (k: unknown): k is AnnexKind => typeof k === "string" && (ANNEX_IDS as string[]).includes(k);
+
+// ── C13-B · Herses posées par le Maître ─────────────────────────
+// En préparation, sur un goulet (2 à 4 cases de large) qui laisse toujours un autre chemin.
+// En partie, un clic de la main l'abaisse 15 s (recharge 40 s), après 0,6 s d'annonce.
+export const HERSE = { max: 4, prepCost: 40, maxLen: 4, down: 15, cd: 40, warn: 0.6 };
+
+// ── C4 · Doctrines du Maître (choisies au salon, affichées aux héros) ──
+export type DoctrineKind = "necro" | "warlord";
+export const DOCTRINE_IDS: DoctrineKind[] = ["necro", "warlord"];
+// Simplification du 07/12 : une doctrine = un passif + UN pouvoir (touche J) + une faiblesse.
+export const DOCTRINES: Record<DoctrineKind, { name: string; passive: string; spells: string[]; weak: string }> = {
+  necro: {
+    name: "Nécromant",
+    passive: "Un squelette sur trois se relève une fois après sa mort.",
+    spells: ["raise"],
+    weak: "Ses monstres ont 10 % de PV en moins.",
+  },
+  warlord: {
+    name: "Seigneur de guerre",
+    passive: "Champions : +1 en même temps et +25 % de PV.",
+    spells: ["warcry"],
+    weak: "Ses pièges coûtent 30 % de plus.",
+  },
+};
+export const isDoctrine = (k: unknown): k is DoctrineKind => typeof k === "string" && (DOCTRINE_IDS as string[]).includes(k);
+export const NECRO_RISE = 0.33;
+export const WARCRY = { speed: 1.4, dmg: 1.3 };
+
+// ── C10 · Némésis ───────────────────────────────────────────────
+export const NEMESIS = { hp: 1.5, xp: 3 };
+const NEM_A = ["Grokk", "Morvax", "Skarn", "Vilgor", "Thrask", "Uldra", "Brok", "Zéphyr", "Kragg", "Ossian"];
+const NEM_B = ["Mangeur d'Archères", "Briseur de Boucliers", "Fléau des Mages", "Tueur de Prêtres", "Croque-Héros", "l'Implacable", "le Rancunier"];
+export const nemesisName = (cls: string, seed: number) => {
+  const a = NEM_A[seed % NEM_A.length];
+  const b = cls === "ranger" ? NEM_B[0] : cls === "warrior" ? NEM_B[1] : cls === "mage" ? NEM_B[2] : cls === "priest" ? NEM_B[3] : NEM_B[4 + (seed % 3)];
+  return `${a}, ${b}`;
 };

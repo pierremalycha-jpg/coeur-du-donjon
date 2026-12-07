@@ -69,6 +69,19 @@ export function renderEndStats(box: HTMLElement, st: EndStats | null, meId: stri
   if (st.leversOf) meta.push(`<span>Leviers ${st.levers}/${st.leversOf}</span>`);
 
   let html = `<div class="es-meta">${meta.join("")}</div>`;
+  // courbe des PV du cœur (un point toutes les 10 s) : on voit d'un coup d'œil quand la partie a basculé
+  const cv = (st as any).curve as number[] | undefined;
+  if (cv && cv.length > 1) {
+    const W = 320, Hh = 46, pts = cv.map((v, i) => `${((i / (cv.length - 1)) * W).toFixed(1)},${(Hh - (v / 100) * Hh).toFixed(1)}`).join(" ");
+    html += `<div class="es-curve" title="PV du cœur au fil de la partie"><svg viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" width="100%" height="${Hh}">`
+      + `<line x1="0" y1="${Hh / 2}" x2="${W}" y2="${Hh / 2}" stroke="rgba(255,255,255,.15)" stroke-dasharray="3 3"/>`
+      + `<polyline points="${pts}" fill="none" stroke="#ff5060" stroke-width="2"/></svg><small>Cœur au fil de la partie</small></div>`;
+  }
+  // récit : les moments marquants, dans l'ordre (leviers, siège, Némésis, marées lâchées…)
+  const story = (st as any).story as { t: number; k: string; text: string }[] | undefined;
+  if (story?.length) {
+    html += `<ol class="es-story">${story.map((e) => `<li class="k-${esc(e.k)}"><time>${clock(e.t)}</time> ${esc(e.text)}</li>`).join("")}</ol>`;
+  }
   const H = st.heroes;
   if (H.length) {
     const showHeal = H.some((h) => h.heal > 0);

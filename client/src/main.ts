@@ -10,20 +10,23 @@ import {
   BIOMES, BIOME_IDS, MIMIC, isBiome, type Biome, INVASION, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   DURATIONS, DEFAULT_MINUTES, isDuration, invasionCd,
   CHAMP, CHAMP_INFO, champMax, type ChampKind,
+  HERO_RENOWN, heroRankOf, heroRenownFor, legendaryCount, TRIAL, SHAPE,
+  ANNEX, ANNEX_IDS, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, TIDE, NEMESIS, type DoctrineKind, type SiegeKind,
 } from "../../shared/constants";
 /** Ce qu'apporte chaque rang de repaires (bannière du Maître). */
 const LAIR_PERKS = ["",
   `Fournées de 2, les rejetons chassent les héros proches, ${LAIR.max[1]} repaires`,
   `Fournées de 3, chasse plus lointaine, des élites, ${LAIR.max[2]} repaires`,
   `La marée : fournées de 4, les rejetons traquent les héros partout, ${LAIR.max[3]} repaires`];
-import { GameScene, ORDER_TOOLS, TOOLS, bossOf, champCount, heroCount, lairCount, orderCd, orderCost, spellCd, toolCost } from "./GameScene";
+import { GEAR_SLOTS, SLOT_NAMES, SLOT_MAIN, RARITY_NAMES, RARITY_CSS, decodeGear, gearName, gearLines, gearScore, affixOf, slotIndex, type Gear } from "../../shared/loot";
+import { GameScene, ORDER_TOOLS, TOOLS, bossOf, champCount, heroCount, lairCount, orderCd, orderCost, spellCd, toolAllowed, toolCost } from "./GameScene";
 import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
 import { Hand, type HandPose } from "./hand";
 import { startMenuFx } from "./menufx";
 import { closeAll, initNav, openOverlay, overlayOpen } from "./nav";
 import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Settings } from "./settings";
-import { addRenown, profile, toggleStart } from "./profile";
+import { addRenown, profile, toggleStart, heroProfile, addHeroRenown } from "./profile";
 import { renderEndStats, type EndStats } from "./endstats";
 import { loadFonts } from "./fonts";
 import { boot, goToHost, inviteLink, onHosting, parseInvite, renderInvite, setToast } from "./frontend";
@@ -239,7 +242,16 @@ function onJoined(r: Room<any, any>) {
     lastRenown = { before, ...m };
     renderRenown();
   });
-  r.onMessage("stats", (m: EndStats) => { lastStats = m; renderBoard(); });
+  r.onMessage("stats", (m: EndStats) => {
+    lastStats = m; renderBoard();
+    // Renommée du héros : gardée dans ce navigateur, de partie en partie
+    const mine = m.heroes.find((h) => h.id === r.sessionId);
+    if (mine && !mine.bot) {
+      const before = heroProfile.xp, won = m.winner === "heroes", v = heroRenownFor(mine, won);
+      addHeroRenown(v, won);
+      renderHeroRenown(before, v, mine, won);
+    }
+  });
   sendProfile(r);
   // Coupure réseau : le SDK se reconnecte tout seul (le serveur garde la place 20 s).
   // On ne rejoue pas une rafale de vieux déplacements à la reconnexion.
@@ -271,6 +283,25 @@ let profileSentAt = 0;
 function sendProfile(r: Room<any, any> | null = room) {
   profileSentAt = performance.now();
   r?.send("dmprofile", { xp: profile.xp, start: profile.start });
+  r?.send("hprofile", { rank: heroRankOf(heroProfile.xp) });
+}
+/** Écran de fin, côté héros : Renommée gagnée, titre, légendaires débloqués. */
+function renderHeroRenown(before: number, v: number, h: { levers: number; kills: number; heart: number }, won: boolean) {
+  const box = $("end-renown");
+  const H = HERO_RENOWN, r0 = heroRankOf(before), r1 = heroRankOf(heroProfile.xp), next = H.ranks[r1 + 1];
+  const parts = [`partie +${H.base}`];
+  if (h.levers) parts.push(`${h.levers} levier${h.levers > 1 ? "s" : ""} +${H.perLever * h.levers}`);
+  if (h.kills) parts.push(`${h.kills} monstres +${Math.round(H.perKill * Math.min(h.kills, H.maxKills))}`);
+  if (h.heart) parts.push(`cœur +${Math.round(H.perHeart * h.heart)}`);
+  if (won) parts.push(`victoire +${H.win}`);
+  const pct = (xp: number) => next ? Math.max(0, (100 * (xp - H.ranks[r1])) / (next - H.ranks[r1])) : 100;
+  box.innerHTML = `<b>Renommée +${v}</b><small>${parts.join(" · ")}</small>`
+    + `<div class="bar xp"><div style="width:${r1 > r0 ? 0 : pct(before)}%"></div></div>`
+    + `<span style="color:${H.colors[r1]}">${H.titles[r1]} — ${heroProfile.xp}${next ? ` / ${next}` : ""}</span>`
+    + (r1 > r0 ? `<span class="rankup">Nouveau titre : ${H.titles[r1]} !${legendaryCount(r1) > legendaryCount(r0) ? " Un nouveau légendaire de chaque sorte rejoint la réserve." : ""}</span>` : "");
+  const fill = box.querySelector<HTMLElement>(".bar > div")!;
+  requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = `${pct(heroProfile.xp)}%`; }));
+  if (r1 > r0) window.setTimeout(() => play("lvl"), 1400);
 }
 const talIcon = (id: string, cls = "") => `<img class="${cls}" src="/ui/talents/${id}.png" alt="" title="${TALENTS[id]?.name} — ${TALENTS[id]?.desc}">`;
 let metaKey = "";
@@ -376,7 +407,7 @@ function renderLobby(s: any) {
   const heroes = $("list-heroes"), dm = $("list-dm"), none = $("list-none");
   let nh = 0, nd = 0, key = "";
   s.players.forEach((p: any, id: string) => {
-    key += `${id}:${p.role}:${p.cls}:${p.color}:${p.name}:${p.dmRank}:${[...p.dmStart].join()}|`;
+    key += `${id}:${p.role}:${p.cls}:${p.color}:${p.name}:${p.dmRank}:${p.hRank}:${[...p.dmStart].join()}|`;
     if (p.role === "hero") nh++; else if (p.role === "dm") nd++;
   });
   if (key !== lobbyKey) {
@@ -384,7 +415,13 @@ function renderLobby(s: any) {
     heroes.replaceChildren(); dm.replaceChildren(); none.replaceChildren();
     s.players.forEach((p: any, id: string) => {
       const li = playerLi(p, id);
-      if (p.role === "hero") { li.append(` — ${classOf(p.cls).name}`); heroes.append(li); }
+      if (p.role === "hero") {
+        li.append(` — ${classOf(p.cls).name}`);
+        // titre de Renommée (vision C11-B)
+        const tt = document.createElement("small"); tt.textContent = ` · ${HERO_RENOWN.titles[p.hRank] ?? HERO_RENOWN.titles[0]}`;
+        tt.style.color = HERO_RENOWN.colors[p.hRank] ?? HERO_RENOWN.colors[0];
+        li.append(tt); heroes.append(li);
+      }
       else if (p.role === "dm") {
         const t = document.createElement("span");
         t.className = "ltitle";
@@ -398,6 +435,7 @@ function renderLobby(s: any) {
   renderClassPick(me);
   renderBossPick(s, me);
   renderBiomePick(s, me);
+  renderDocPick(s, me);
   renderTimePick(s, me);
   renderMeta(me);
   $<HTMLButtonElement>("btn-dm").disabled = nd > 0 && me?.role !== "dm";
@@ -408,7 +446,8 @@ function renderLobby(s: any) {
   $<HTMLButtonElement>("btn-start").disabled = !canStart;
   $("btn-start").textContent = nd === 0 ? "Lancer sans Maître" : "Lancer la partie";
   const bk = (isBoss(s.bossKind) ? s.bossKind : "boss") as BossKind;
-  $("dm-choice").textContent = nd === 0 ? "" : `Le Maître a choisi : ${MONSTERS[bk].name} · ${isBiome(s.biomePick) ? BIOMES[s.biomePick as Biome].name : "lieu surprise"} · ${isDuration(s.minutes) ? s.minutes : DEFAULT_MINUTES} min`;
+  $("dm-choice").textContent = nd === 0 ? "" : `Le Maître a choisi : ${MONSTERS[bk].name} · ${isBiome(s.biomePick) ? BIOMES[s.biomePick as Biome].name : "lieu surprise"} · ${isDuration(s.minutes) ? s.minutes : DEFAULT_MINUTES} min`
+    + (isDoctrine(s.doctrine) ? ` · doctrine ${DOCTRINES[s.doctrine as DoctrineKind].name} (faiblesse : ${DOCTRINES[s.doctrine as DoctrineKind].weak.toLowerCase()})` : "");
 }
 
 // ── Choix du boss (par le Maître, au salon ou pendant la préparation) ──
@@ -441,6 +480,23 @@ function renderBiomePick(s: any, me: any) {
   for (const c of biomePick) { c.el.classList.toggle("sel", c.k === k); c.el.disabled = me?.role !== "dm"; }
   $("biome-desc").innerHTML = k === "random" ? "<b>Au hasard</b> — Crypte, égouts, cavernes ou fournaise : la surprise à l'ouverture des portes."
     : `<b>${BIOMES[k as Biome].name}</b> — ${BIOMES[k as Biome].desc}`;
+}
+// ── Doctrine du Maître (au salon) : deux sorts, une annexe moins chère, une faiblesse connue des héros ──
+const DOC_DOT: Record<DoctrineKind, string> = { necro: "#7cff9a", warlord: "#ff8040" };
+const docPick = DOCTRINE_IDS.map((k) => {
+  const el = document.createElement("button");
+  el.className = "bcard biome";
+  el.innerHTML = `<i style="background:${DOC_DOT[k]}"></i><span>${DOCTRINES[k].name}</span>`;
+  el.onclick = () => { room?.send("doctrine", { k }); play("click"); };
+  $("doc-pick").append(el);
+  return { k, el };
+});
+function renderDocPick(s: any, me: any) {
+  const k = (isDoctrine(s.doctrine) ? s.doctrine : "necro") as DoctrineKind;
+  for (const c of docPick) { c.el.classList.toggle("sel", c.k === k); c.el.disabled = me?.role !== "dm"; }
+  const D = DOCTRINES[k];
+  const html = `<b>${D.name}</b> — ${D.passive} Pouvoir (J) : ${D.spells.map((x) => SPELLS[x as SpellKind].name).join(", ")}. <i>Faiblesse : ${D.weak}</i>`;
+  if ($("doc-desc").innerHTML !== html) $("doc-desc").innerHTML = html;
 }
 // ── Durée de la partie (par le Maître, au salon) ──
 const timePick = DURATIONS.map((m) => {
@@ -479,7 +535,9 @@ const slots = TOOLS.map((t) => {
     el.title = `Repaire : produit un ${name} toutes les ${L.every} s (au plus ${L.cap} vivants), plus vite et en plus grand nombre quand tu montes de niveau. Les héros peuvent le détruire.`;
   }
   if (t.a === "champ") el.title = champTitle(t.k as ChampKind);
-  el.append(paletteIcon(t.a === "lair" ? `lair_${t.k}` : t.k));
+  if (t.a === "annex") el.title = `Annexe une salle. ${ANNEX.info.nest.desc} Les héros la purifient en y restant ${ANNEX.purify} s sans monstre : ils gagnent un coffre. ${ANNEX.max} au plus.`;
+  if (t.a === "herse") el.title = `Herse : en préparation, pose-la en travers d'un couloir (${HERSE.maxLen} cases au plus, jamais de quoi couper le donjon). En jeu, clique dessus pour l'abaisser ${HERSE.down} s (recharge ${HERSE.cd} s). ${HERSE.max} au plus.`;
+  el.append(paletteIcon(t.a === "lair" ? `lair_${t.k}` : t.a === "annex" ? "annex" : t.k));
   const name = document.createElement("span"); name.textContent = t.a === "champ" ? CHAMP_INFO[t.k as ChampKind].short : t.label;
   if (!el.title) el.title = t.label; else el.title = `${t.label} — ${el.title}`;
   const cost = document.createElement("span"); cost.className = "cost";
@@ -488,7 +546,7 @@ const slots = TOOLS.map((t) => {
   el.onclick = () => scene.setTool(scene.tool === t ? null : t);
   // un petit espace entre monstres, pièges et sorts
   const prev = TOOLS[TOOLS.indexOf(t) - 1];
-  const grp = (x: typeof t) => x.a === "spell" ? "spell" : x.a === "lair" ? "lair" : x.a === "wave" ? "wave" : x.a === "champ" ? "champ" : "trap";
+  const grp = (x: typeof t) => x.a === "spell" ? "spell" : x.a === "lair" ? "lair" : x.a === "wave" ? "wave" : x.a === "champ" ? "champ" : x.a === "annex" || x.a === "herse" ? "build" : "trap";
   if (prev && grp(prev) !== grp(t)) el.classList.add("grp");
   palette.append(el);
   return { t, el, cost, name };
@@ -518,7 +576,7 @@ slots.find((sl) => sl.t.a === "lair")?.el.append(lairBadge);
 const champBadge = document.createElement("span");
 champBadge.className = "champ-badge";
 champSlot?.el.append(champBadge);
-// Ordres au boss réveillé (une rangée qui n'apparaît que pendant le combat de boss)
+// Attaques du boss incarné (une rangée qui n'apparaît que quand le Maître l'incarne)
 const orderSlots = ORDER_TOOLS.map((t) => {
   const el = document.createElement("div");
   el.className = "slot order";
@@ -568,8 +626,6 @@ function onFx(m: any) {
   if (m.t === "go") banner("Les portes du donjon s'ouvrent !<small>Détruisez le cœur avant la fin du temps</small>", 2200, "ic-time");
   if (m.t === "down" && m.id === room?.sessionId) banner(`K.O. !<small>Retour à l'entrée dans quelques secondes…</small>`, 2500, "ic-heart");
   const meRole = room?.state.players.get(room.sessionId)?.role;
-  if (m.t === "dark" && meRole === "hero") banner("Les torches faiblissent…<small>Le Maître a plongé le donjon dans les ténèbres</small>", 2200);
-  if (m.t === "curse" && m.id === room?.sessionId) banner("Tu es maudit !<small>Dégâts subis +50 %, plus aucun soin. La Lumière sacrée purifie.</small>", 2400, "ic-curse");
   if (m.t === "fall" && m.id === room?.sessionId) banner("Une trappe !<small>Tu es retombé à l'entrée du donjon… (l'esquive passe par-dessus)</small>", 2400);
   const bn = (k: string) => MONSTERS[(isBoss(k) ? k : "boss") as BossKind].name;
   const art = (k: string) => k === "boss" ? "Le " : "La ";
@@ -586,8 +642,34 @@ function onFx(m: any) {
   if (m.t === "die" && isBoss(m.k)) banner(meRole === "dm"
     ? `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"}…<small>Le cœur est à nouveau vulnérable</small>`
     : `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"} !<small>Le cœur est vulnérable — achevez-le !</small>`, 2800, "ic-boss");
-  if (m.t === "pact" && m.id === room?.sessionId) banner(`Pacte scellé !<small>+${Math.round((ROOMS.altar.dmgMult - 1) * 100)} % de dégâts pour la partie… mais tu es maudit ${ROOMS.altar.curse} s</small>`, 2600, "ic-curse");
-  if (m.t === "pact" && meRole === "dm") toast("Un héros a passé un pacte à l'autel maudit.");
+  // ── Étape 3 de la vision : raccourcis, niches secrètes, écluses, Épreuve ──
+  if (m.t === "shortcut") banner(meRole === "dm" ? "Un raccourci s'ouvre…<small>Le levier a fait tomber un mur : les héros reviennent plus vite</small>" : "Un raccourci s'ouvre !<small>Le levier a fait tomber un mur : la route est plus courte</small>", 2400);
+  if (m.t === "hollow" && m.id === room?.sessionId) toast("Ce mur sonne creux… reste collé contre lui.");
+  if (m.t === "secret") toast(meRole === "dm" ? "Les héros ont trouvé une niche secrète." : "Niche secrète ! Un coffre doré vous attend.");
+  if (m.t === "sluice" && meRole === "hero") toast("Les écluses s'ouvrent : le couloir est inondé, on y avance lentement.");
+  if (m.t === "trial") banner(meRole === "dm" ? "L'Épreuve est éveillée<small>Ta meute d'élite défend l'autel</small>" : `L'Épreuve commence !<small>Abattez les ${m.n} monstres d'élite en ${TRIAL.time} s : deux objets rares, un seul à garder</small>`, 2600);
+  if (m.t === "trialwin") banner(meRole === "dm" ? "L'Épreuve est remportée…" : "Épreuve remportée !<small>Un objet rare vous attend sur l'autel</small>", 2400);
+  if (m.t === "trialfail" && meRole === "hero") banner("Épreuve manquée<small>Le temps est écoulé</small>", 2000);
+  // ── Étape 2 de la vision : siège, marées, territoire, herses, Némésis ──
+  if (m.t === "siege") {
+    if (meRole === "dm") banner(`Siège du cœur, palier ${m.n} !<small>Choisis ta défense en haut de l'écran</small>`, 2200, "ic-heart");
+    else banner(`Le cœur vacille !<small>Le Maître prépare sa défense…</small>`, 2000, "ic-heart");
+  }
+  if (m.t === "siegepick") {
+    const I = SIEGE.info[m.k as SiegeKind];
+    if (I) banner(`${I.name}<small>${I.desc}</small>`, 2600, "ic-boss");
+  }
+  if (m.t === "rumble" && meRole === "hero") toast("Un grondement… une marée de monstres arrive.");
+  if (m.t === "annex" && meRole === "hero") toast("Le Maître a annexé une salle : purifiez son autel (salle vide de monstres) pour un coffre.");
+  if (m.t === "purify") banner(meRole === "dm" ? "Une salle est purifiée…<small>Tu perds son effet</small>" : "Salle purifiée !<small>Le Maître perd son emprise ; un coffre apparaît</small>", 2200);
+  if (m.t === "nemesis") {
+    const victim = room?.state.players.get(m.id)?.name ?? "un héros";
+    if (m.id === room?.sessionId) banner(`${m.n} t'a terrassé !<small>Il devient ta Némésis : plus fort, il te traque. Abats-le pour un gros butin.</small>`, 3000, "ic-boss");
+    else if (meRole === "dm") toast(`${m.n} devient la Némésis de ${victim}.`);
+    else toast(`${m.n} devient la Némésis de ${victim} !`);
+  }
+  if (m.t === "nemdown") banner(meRole === "dm" ? `${m.n} est tombé…<small>Ta Némésis n'est plus</small>` : `${m.n} est vaincu !<small>Vengeance : triple expérience et butin</small>`, 2400, "ic-boss");
+  if (m.t === "savings" && meRole === "dm" && m.v > 0) toast(`Or non dépensé : +${m.v} mana pour commencer.`);
   if (m.t === "lvl" && m.id === room?.sessionId) banner(`Niveau ${m.l} !<small>Choisis une amélioration (1, 2, 3)</small>`, 1600);
   // Objets rares, salles, ordres
   const mine = m.id === room?.sessionId;
@@ -595,13 +677,7 @@ function onFx(m: any) {
     const d = ITEMS[m.k as ItemKind];
     banner(`<span class="rar ${d.rarity}">${d.rarity === "epic" ? "Relique légendaire" : "Arme rare"}</span>${d.name}<small>${d.desc}</small>`, 2600, `items/${m.k}`);
   }
-  if (m.t === "read" && mine) banner(`Grimoire : ${m.n}<small>${m.d} — 3 charges, touche F</small>`, 2600, "items/library");
-  if (m.t === "forge" && mine) banner(`Arme forgée +${m.l} !<small>${m.w ? "Dégâts et effet de ton arme renforcés" : "+5 dégâts (trouve une arme rare pour en profiter encore plus)"}</small>`, 2400, "items/forge");
   if (m.t === "phoenix" && mine) banner("Renaissance !<small>La Plume de phénix t'a relevé… elle est consumée</small>", 2400, "items/phoenix");
-  if (m.t === "free") {
-    if (meRole === "dm") banner("Le prisonnier s'est évadé !<small>Un chevalier combat désormais aux côtés des héros</small>", 2400, "items/prison");
-    else banner("Chevalier libéré !<small>Il vous suit et attaque les monstres proches</small>", 2400, "items/prison");
-  }
   if (m.t === "wave" && m.r) {
     if (meRole === "dm") toast(`Ta horde de ${m.n} squelettes charge les héros !`);
     else { banner(`Le Maître lâche une horde !<small>${m.n} squelettes surgissent près de vous</small>`, 2400); play("roar", undefined, 0.4); }
@@ -641,10 +717,8 @@ function onFx(m: any) {
   }
   if (m.t === "elite" && meRole === "dm") toast("Un monstre d'élite surgit !");
   if (meRole === "dm") {
-    if (m.t === "read") toast("Un héros a lu un grimoire à la bibliothèque.");
-    if (m.t === "forge") toast("Un héros a forgé son arme.");
     if (m.t === "item" && m.n && ITEMS[m.k as ItemKind]?.rarity !== "common") toast(`Un héros a trouvé : ${m.n}.`);
-    if (m.t === "boss") toast("Commande ton boss (R, T, Y) ou incarne-le (E) !");
+    if (m.t === "boss") toast("Ton boss est réveillé : incarne-le avec E !");
   }
 }
 
@@ -709,6 +783,44 @@ function renderTalents(s: any, me: any) {
     box.append(el);
   });
 }
+// ── C9 · Siège du cœur : le Maître choisit une défense à chaque palier ──
+const siegeEl = $("siege-pick");
+let siegeKey = "";
+function renderSiege(s: any, me: any) {
+  const list: string[] = s.phase === "run" && s.rg?.siege ? [...s.rg?.siege] : [];
+  const on = list.length > 0;
+  siegeEl.classList.toggle("on", on);
+  if (!on) { siegeKey = ""; return; }
+  const dm = me?.role === "dm";
+  const key = list.join(",") + s.rg?.siegeStep + dm;
+  if (key !== siegeKey) {
+    siegeKey = key;
+    siegeEl.classList.toggle("wait", !dm);
+    siegeEl.querySelector("h4")!.textContent = dm ? `Siège du cœur, palier ${s.rg?.siegeStep} : choisis ta défense` : `Siège, palier ${s.rg?.siegeStep} : le Maître prépare sa défense…`;
+    const opts = siegeEl.querySelector(".opts")!;
+    opts.replaceChildren(...list.map((k) => {
+      const b = document.createElement("button");
+      const I = SIEGE.info[k as SiegeKind];
+      b.innerHTML = `<b>${I.name}</b>${dm ? I.desc : ""}`;
+      b.onclick = () => { room?.send("siege", { k }); play("click"); };
+      return b;
+    }));
+  }
+  const t = `${Math.max(0, Math.ceil(s.rg?.siegeT))} s` + (dm ? " — sinon la première défense est prise" : "");
+  const sm = siegeEl.querySelector("small")!;
+  if (sm.textContent !== t) sm.textContent = t;
+}
+// ── C7 · Marées : compte à rebours (automatiques) ──
+const tideEl = $("tide");
+function renderTide(s: any) {
+  const on = s.phase === "run";
+  tideEl.classList.toggle("on", on);
+  if (!on) return;
+  const txt = `Marée ${Math.max(0, Math.ceil(s.rg?.tideT))} s`;
+  const sp = tideEl.querySelector("span")!;
+  if (sp.textContent !== txt) sp.textContent = txt;
+}
+
 let dmTalKey = "";
 function renderDmProg(s: any) {
   $("dm-lvl").textContent = `Niv. ${s.dmLevel}`;
@@ -775,7 +887,7 @@ function renderInvasion(s: any, role?: string) {
   setBar($("inv-fill"), (100 * s.invasion) / s.invasionMax);
   let scouts = 0;
   s.monsters?.forEach((m: any) => { if (m.kind === "scout") scouts++; });
-  const shut = !s.tiles?.includes("4");
+  const shut = !!s.assault;
   const txt = `${s.invasion} / ${s.invasionMax}`;
   if ($("inv-txt").textContent !== txt) $("inv-txt").textContent = txt;
   const hero = role !== "dm";
@@ -841,6 +953,7 @@ function updateHud() {
     : `Cœur du donjon — ${Math.ceil(s.heart.hp)} / ${s.heart.maxHp}`;
   renderObjective(s, !!boss, me?.role);
   renderInvasion(s, me?.role);
+  renderSiege(s, me);
   const bb = $("boss-bar");
   bb.classList.toggle("show", !!boss);
   if (boss) {
@@ -868,6 +981,7 @@ function updateHud() {
 
   if (me?.role === "dm") renderTalents(s, me);
   else { if (talKey) { talKey = ""; $("perk-pick").classList.remove("dm", "show"); $("perk-pick").querySelector("h3")!.firstChild!.textContent = "Amélioration ! "; perkKey = ""; } renderPerks(me?.role === "hero" ? me : null); }
+  if (me?.role !== "hero") $("loot-card").hidden = true;
   if (me?.role === "hero") {
     $("hh-name").textContent = me.name;
     $("hh-level").innerHTML = `<small>niv.</small>${me.level}`;
@@ -875,20 +989,18 @@ function updateHud() {
     $("hh-hp-txt").textContent = `${Math.ceil(me.hp)}`;
     setOrb($("hh-xp"), (100 * me.xp) / me.xpNext);
     renderGear(me);
+    renderLootCard(s, me);
     const sk = classOf(me.cls).skill;
     $("hh-skill-name").textContent = sk.name;
     const skIco = `/ui/${SKILL_ICON[me.cls] ?? "talents/flux"}.png`;
     if (!$<HTMLImageElement>("hh-skill-ico").src.endsWith(skIco)) $<HTMLImageElement>("hh-skill-ico").src = skIco;
     $("act-skill").title = `${sk.name} : ${sk.desc} (clic droit ou E)`;
-    const skRdy = 1 - me.skillCd / (skillCdFor(me.cls, me.perks) * (me.relics.includes("hourglass") ? RELIC.hourglass : 1));
+    const skRdy = 1 - me.skillCd / (skillCdFor(me.cls, me.perks) * (me.relics.includes("hourglass") ? RELIC.hourglass : 1) * (1 - (me.gCdr ?? 0) / 100));
     $("act-skill").style.setProperty("--rdy", String(Math.max(0, Math.min(1, skRdy))));
     $("act-skill").classList.toggle("cd", me.skillCd > 0);
     const dRdy = 1 - scene.pred.dashCd / HERO.dashCd;
     $("act-dash").style.setProperty("--rdy", String(Math.max(0, Math.min(1, dRdy))));
     $("act-dash").classList.toggle("cd", scene.pred.dashCd > 0);
-    const tome = me.tome && me.tomeN > 0 ? TOMES[me.tome as TomeKind] : null;
-    $("act-tome").classList.toggle("show", !!tome);
-    if (tome) { $("act-tome").title = `${tome.name} : ${tome.desc} (F)`; $("hh-tome-n").textContent = String(me.tomeN); }
     // améliorations : dans l'infobulle de l'orbe d'expérience plutôt qu'à l'écran
     const chips: string[] = [];
     me.perks.forEach((n: number, id: string) => { if (PERKS[id]) chips.push(`${PERKS[id].name}${n > 1 ? ` ×${n}` : ""}`); });
@@ -914,11 +1026,27 @@ function updateHud() {
     const lb = `Repaires ${lairCount(s)}/${LAIR.max[lt]} · rang ${LAIR_ROMAN[lt]}`;
     if (lairBadge.textContent !== lb) lairBadge.textContent = lb;
     for (const sl of slots) {
+      const okDoc = toolAllowed(sl.t, s.doctrine);
+      if ((sl.el.style.display === "none") === okDoc) sl.el.style.display = okDoc ? "" : "none";
+      if (!okDoc) continue;
+      if (sl.t.a === "herse") {
+        // Herses : posées en préparation (or), abaissées en jeu d'un clic dessus
+        sl.cost.textContent = prep ? `${toolCost(sl.t, true, s.bossKind, s.dmTalents)}` : `${s.herses?.size ?? 0}/${HERSE.max}`;
+        sl.el.classList.toggle("poor", prep ? res < toolCost(sl.t, true, s.bossKind, s.dmTalents) || (s.herses?.size ?? 0) >= HERSE.max : !(s.herses?.size));
+        continue;
+      }
+      if (sl.t.a === "annex") {
+        if (sl.name.textContent !== sl.t.label) sl.name.textContent = sl.t.label;
+        const c = toolCost(sl.t, prep, s.bossKind, s.dmTalents, 4, s.doctrine);
+        sl.cost.textContent = `${c}`;
+        sl.el.classList.toggle("poor", res < c || (s.annexes?.size ?? 0) >= ANNEX.max);
+        continue;
+      }
       if (sl.t.a === "wave") {
         // Meute de pillards : en jeu seulement, avec recharge, tant que la chambre du cœur est fermée
         const c = toolCost(sl.t, false, s.bossKind, s.dmTalents, heroCount(s));
         // Assaut final (grilles levées) : la meute devient une horde qui charge les héros
-        const rush = !prep && !s.tiles?.includes("4");
+        const rush = !prep && !!s.assault;
         if (sl.el.classList.contains("rush") !== rush) {
           sl.el.classList.toggle("rush", rush);
           sl.el.title = rush ? RUSH_TITLE : WAVE_TITLE;
@@ -951,7 +1079,7 @@ function updateHud() {
       sl.cost.textContent = `${c}`;
       sl.el.classList.toggle("poor", res < c || (sl.t.a === "lair" && lairCount(s) >= LAIR.max[lairTier(s.dmLevel)]));
     }
-    const boss = bossOf(s);
+    const b0 = bossOf(s), boss = b0 && s.possessed && s.monsters.get(s.possessId) === b0 ? b0 : null;   // attaques du boss : seulement incarné
     $("dm-orders").classList.toggle("show", !!boss);
     if (boss) {
       const os = BOSS_ORDERS[boss.kind as "boss"];
@@ -965,7 +1093,8 @@ function updateHud() {
       }
     }
     if (s.phase === "run") renderDmProg(s);
-    $("dm-hint").textContent = s.possessed ? "Monstre incarné · E pour relâcher"
+    renderTide(s);
+    $("dm-hint").textContent = s.possessed ? "Monstre incarné · R T Y : attaques du boss · E pour relâcher"
       : s.dark > 0 ? `Ténèbres : ${Math.ceil(s.dark)} s` : "";
   }
   if (s.phase === "run" && $("banner").textContent?.startsWith("Le Maître du Donjon prépare")) $("banner").classList.remove("show");
@@ -983,7 +1112,7 @@ function renderRecap(me: any) {
   const perks: [string, number][] = [];
   me.perks.forEach((n: number, id: string) => { if (PERKS[id]) perks.push([id, n]); });
   const relics: string[] = [...me.relics];
-  const key = `${me.cls}|${me.level}|${me.maxHp}|${Math.round(me.hp)}|${me.dmgBonus}|${me.dmgMult}|${me.speed}|${me.weapon}|${me.wl}|${relics}|${me.tome}|${me.tomeN}|${perks}`;
+  const key = `${me.cls}|${me.level}|${me.maxHp}|${Math.round(me.hp)}|${me.dmgBonus}|${me.dmgMult}|${me.speed}|${[...(me.gear ?? [])].join()}|${me.wl}|${relics}|${perks}`;
   if (key === recapKey) return;
   recapKey = key;
   const C = classOf(me.cls);
@@ -991,14 +1120,10 @@ function renderRecap(me: any) {
   const row = (icon: string, name: string, desc: string, tag = "") =>
     `<li>${icon ? `<img src="/ui/items/${icon}.png" alt="">` : `<i class="dot"></i>`}<div><b>${esc(name)}</b>${tag ? ` <em>${esc(tag)}</em>` : ""}<span>${esc(desc)}</span></div></li>`;
   const gear: string[] = [];
-  if (me.weapon) { const d = ITEMS[me.weapon as ItemKind]; gear.push(row(me.weapon, d.name + (me.wl ? ` +${me.wl}` : ""), d.desc + ` · +${WEAPON.flatDmg} dégâts`, "arme")); }
-  else if (me.wl) gear.push(row("forge", `Arme forgée +${me.wl}`, `+${WEAPON.forgeDmg * me.wl} dégâts`, "forge"));
-  for (const r of relics) { const d = ITEMS[r as ItemKind]; gear.push(row(r, d.name, d.desc, "relique")); }
-  if (me.tome && me.tomeN > 0) { const t = TOMES[me.tome as TomeKind]; gear.push(row("library", t.name, `${t.desc} · touche F`, `${me.tomeN} charge${me.tomeN > 1 ? "s" : ""}`)); }
-  const bonus: string[] = [];
-  if (me.hpBonus) bonus.push(`+${me.hpBonus} PV`);
-  if (me.dmgBonus) bonus.push(`+${me.dmgBonus} dégâts`);
-  if (bonus.length) gear.push(row("trollheart", "Trouvailles", `Objets ramassés : ${bonus.join(", ")}`));
+  GEAR_SLOTS.forEach((sl, i) => {
+    const g = decodeGear(me.gear?.[i]);
+    if (g) gear.push(row(GEAR_ICON(g), gearName(g) + (sl === "weapon" && me.wl ? ` +${me.wl}` : ""), gearLines(g).join(" · "), `${SLOT_NAMES[sl]} ${RARITY_NAMES[g.r].toLowerCase()}`));
+  });
   const pk = perks.map(([id, n]) => { const d = PERKS[id]; return row("", d.name, d.desc, `${n}/${d.max}`); });
   box.innerHTML = `
     <h3>${esc(me.name)} <small>${esc(C.name)} · niveau ${me.level}</small></h3>
@@ -1006,36 +1131,66 @@ function renderRecap(me: any) {
     <h4>Compétence</h4>
     <ul>${row("", C.skill.name, `${C.skill.desc} · clic droit ou E · ${C.skill.cd} s de recharge`)}</ul>
     <h4>Équipement</h4>
-    <ul>${gear.join("") || `<li class="none">Rien pour l'instant : ouvre des coffres.</li>`}</ul>
+    <ul>${gear.join("") || `<li class="none">Rien pour l'instant : ouvre des coffres, maintiens F sur un objet pour l'équiper.</li>`}</ul>
     <h4>Améliorations</h4>
     <ul>${pk.join("") || `<li class="none">Aucune : monte de niveau pour en choisir.</li>`}</ul>`;
 }
 
+const GEAR_ICON = (g: Gear) => g.leg ?? (g.s === "weapon" ? "blade" : g.s === "armor" ? "aegis" : "lantern");
 let gearKey = "";
 function renderGear(me: any) {
-  const relics: string[] = [...me.relics];
-  const key = `${me.weapon}|${me.wl}|${relics.join(",")}|${me.tome}|${me.tomeN}|${me.ward > 0 ? 1 : 0}`;
+  const gear: string[] = [...(me.gear ?? [])];
+  const key = `${gear.join("|")}|${me.wl}|${me.ward > 0 ? 1 : 0}`;
   if (key === gearKey) return;
   gearKey = key;
   const box = $("hh-gear");
   box.replaceChildren();
-  const slot = (icon: string, title: string, cls: string, label = "") => {
+  GEAR_SLOTS.forEach((sl, i) => {
+    const g = decodeGear(gear[i]);
     const el = document.createElement("span");
-    el.className = "gear " + cls;
-    el.title = title;
-    if (icon) { const img = document.createElement("img"); img.src = `/ui/items/${icon}.png`; img.alt = ""; el.append(img); }
-    if (label) { const b = document.createElement("b"); b.textContent = label; el.append(b); }
+    el.className = "gear r" + (g ? g.r : "x") + (g?.leg === "aegis" && me.ward > 0 ? " cd" : "");
+    el.title = g ? `${gearName(g)} (${RARITY_NAMES[g.r]}) — ${gearLines(g).join(" · ")}` : `${SLOT_NAMES[sl]} : vide`;
+    const img = document.createElement("img"); img.src = `/ui/items/${g ? GEAR_ICON(g) : sl === "weapon" ? "blade" : sl === "armor" ? "aegis" : "lantern"}.png`; img.alt = "";
+    el.append(img);
+    if (sl === "weapon" && me.wl) { const b = document.createElement("b"); b.textContent = `+${me.wl}`; el.append(b); }
     box.append(el);
-  };
-  if (me.weapon) {
-    const d = ITEMS[me.weapon as ItemKind];
-    slot(me.weapon, `${d.name}${me.wl ? ` +${me.wl}` : ""} — ${d.desc}`, "rare", me.wl ? `+${me.wl}` : "");
-  } else if (me.wl) slot("forge", `Arme forgée +${me.wl}`, "", `+${me.wl}`);
-  for (const r of relics) {
-    const d = ITEMS[r as ItemKind];
-    slot(r, `${d.name} — ${d.desc}`, "epic" + (r === "aegis" && me.ward > 0 ? " cd" : ""));
-  }
-  // le grimoire a sa case dans la barre d'actions (touche F)
+  });
+}
+
+// ── Carte flottante du butin : chiffre clé comparé, appui long sur F pour équiper ──
+let fHeldSince = 0, lootKey = "", lootSent = "";
+addEventListener("keydown", (e) => { if ((e.key === "f" || e.key === "F") && !fHeldSince) fHeldSince = performance.now(); });
+addEventListener("keyup", (e) => { if (e.key === "f" || e.key === "F") { fHeldSince = 0; lootSent = ""; } });
+const EQUIP_HOLD = 450;
+function renderLootCard(s: any, me: any) {
+  const card = $("loot-card");
+  let best: { id: string; g: Gear } | null = null, bd = 46;
+  if (me?.role === "hero" && me.alive && s.phase === "run") s.pickups?.forEach((pk: any, id: string) => {
+    if (pk.kind !== "item") return;
+    const d = Math.hypot(pk.x - me.x, pk.y - me.y);
+    if (d < bd) { const g = decodeGear(pk.data); if (g) { bd = d; best = { id, g }; } }
+  });
+  if (!best) { card.hidden = true; lootKey = ""; return; }
+  const { id, g } = best as { id: string; g: Gear };
+  card.hidden = false;
+  const held = fHeldSince ? Math.min(1, (performance.now() - fHeldSince) / EQUIP_HOLD) : 0;
+  card.style.setProperty("--hold", String(held));
+  if (held >= 1 && lootSent !== id) { lootSent = id; room?.send("equip", { id }); }
+  const cur = decodeGear(me.gear?.[slotIndex(g.s)]);
+  const key = id + "|" + (me.gear ? [...me.gear].join("|") : "");
+  if (key === lootKey) return;
+  lootKey = key;
+  const main = SLOT_MAIN[g.s];
+  const delta = affixOf(g, main) - affixOf(cur, main);
+  const better = gearScore(g) >= gearScore(cur);
+  const mainLabel = { dmg: "dégâts", hp: "PV", cdr: "% recharge", spd: "vitesse", leech: "% vol de vie", armor: "% d'armure" }[main];
+  card.style.setProperty("--rar", RARITY_CSS[g.r]);
+  card.innerHTML = `
+    <div class="lc-head"><img src="/ui/items/${GEAR_ICON(g)}.png" alt=""><div><b>${esc(gearName(g))}</b><small>${RARITY_NAMES[g.r]} · ${SLOT_NAMES[g.s]} · niv. ${g.il}</small></div></div>
+    <div class="lc-key ${delta > 0 ? "up" : delta < 0 ? "down" : ""}">${delta > 0 ? "▲ +" : delta < 0 ? "▼ " : "= "}${delta} ${mainLabel}</div>
+    <ul>${gearLines(g).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+    <div class="lc-foot">${cur ? `Remplace : ${esc(gearName(cur))}${better ? "" : " <em>(meilleur)</em>"}` : "Emplacement vide"} · <kbd>F</kbd> maintenir pour équiper</div>
+    <i class="lc-hold"></i>`;
 }
 
 function showEnd(s: any) {

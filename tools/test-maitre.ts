@@ -30,7 +30,7 @@ const hx = me().x, hy = me().y;
 let far = { x: 0, y: 0 };
 for (let ty = 2; ty < s.mapH - 2 && !far.x; ty++) for (let tx = 2; tx < s.mapW - 2; tx++) {
   const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE;
-  if (grid.circleHitsWall(x, y, 22) || tileInRect(tx, ty, entrance, 1)) continue;
+  if (grid.circleHitsWall(x, y, 22) || tileInRect(tx, ty, entrance, 1) || grid.tiles[ty * grid.w + tx] !== 1) continue;   // sol sec (ni eau ni lave)
   if (Math.hypot(x - hx, y - hy) < 16 * TILE || Math.hypot(x - s.heart.x, y - s.heart.y) < 4 * TILE) continue;
   far = { x, y }; break;
 }
@@ -38,7 +38,7 @@ for (let ty = 2; ty < s.mapH - 2 && !far.x; ty++) for (let tx = 2; tx < s.mapW -
 let far2 = { x: 0, y: 0 };
 for (let ty = 2; ty < s.mapH - 2 && !far2.x; ty++) for (let tx = 2; tx < s.mapW - 2; tx++) {
   const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE;
-  if (grid.circleHitsWall(x, y, 22) || tileInRect(tx, ty, entrance, 1)) continue;
+  if (grid.circleHitsWall(x, y, 22) || tileInRect(tx, ty, entrance, 1) || grid.tiles[ty * grid.w + tx] !== 1) continue;   // sol sec (ni eau ni lave)
   if (Math.hypot(x - hx, y - hy) < 16 * TILE || Math.hypot(x - s.heart.x, y - s.heart.y) < 4 * TILE) continue;
   const d = Math.hypot(x - far.x, y - far.y);
   if (d < 2 * TILE || d > 8 * TILE) continue;
@@ -77,7 +77,7 @@ dm.send("test", { clear: true, mana: 9999 }); await sleep(150);
 for (let i = 0; i < 12; i++) dm.send("dm", { a: "spawn", k: "grunt", x: far.x + (i % 4) * 4 - 6, y: far.y + Math.floor(i / 4) * 4 - 4 });
 await sleep(300);
 const grunts = [...s.monsters.values()].filter((m: any) => m.kind === "grunt");
-const base = Math.round(MONSTERS.grunt.hp * DM_T.monHp(s.dmTalents));
+const base = Math.round(MONSTERS.grunt.hp * DM_T.monHp(s.dmTalents) * (s.doctrine === "necro" ? 0.9 : 1));   // Nécromant : PV −10 %
 const elites = grunts.filter((m: any) => m.elite);
 check(`Horde aguerrie : sbire à ${base} PV au lieu de ${MONSTERS.grunt.hp}`, grunts.some((m: any) => !m.elite && m.maxHp === base));
 check(`Élites : ${elites.length}/12 sbires d'élite (PV ×${ELITE.hp})`, elites.length > 0 && elites.every((m: any) => m.maxHp === Math.round(base * ELITE.hp)) && (fx.elite ?? 0) === elites.length);
@@ -155,8 +155,8 @@ check("le Maître relâche son boss", !s.possessed);
 
 // ── Sablier noir ──
 const t0 = s.timer;
-dm.send("test", { talent: "hourglass" }); await sleep(150);
-check(`Sablier noir : temps ${Math.round(t0)} s → ${Math.round(s.timer)} s`, Math.abs(t0 - s.timer - hourglassCut(s.runTime)) < 1.5);
+
+// Sablier noir retiré (vision du 07/12)
 
 console.log(ok ? "\nTout est bon." : "\nCertains contrôles ont échoué.");
 await hero.leave(); await dm.leave();

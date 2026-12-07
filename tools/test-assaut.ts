@@ -54,7 +54,7 @@ const before = kidsDist();
 check(`rejetons restés au repaire avant l'ouverture (le plus proche à ${before.toFixed(1)} tuiles des héros)`, before > 12);
 dm.send("test", { gates: true });
 let after = 1e9;
-for (let t = 0; t < 80; t++) { await sleep(250); const d = kidsDist(); if (d >= 0) after = Math.min(after, d); }
+for (let t = 0; t < 120; t++) { await sleep(250); const d = kidsDist(); if (d >= 0) after = Math.min(after, d); }
 check(`assaut final : les rejetons convergent sur les héros (${before.toFixed(1)} → ${after.toFixed(1)} tuiles)`, after < 3);
 
 // 2) V : une horde qui charge les héros

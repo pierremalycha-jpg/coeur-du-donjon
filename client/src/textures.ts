@@ -226,6 +226,35 @@ export function paletteIcon(kind: string): HTMLCanvasElement {
       c.beginPath(); c.arc(24, 24, 7 + i * 6, i * 2.1, i * 2.1 + 3.6); c.stroke();
     }
     c.fillStyle = "#bfc8d0"; c.fillRect(6, 38, 6, 3); c.fillRect(36, 9, 6, 3);
+  } else if (kind === "annex") {
+    // bannière plantée : la salle annexée
+    c.fillStyle = "#4a3828"; c.fillRect(13, 6, 3, 38);
+    c.fillStyle = "#8a1830"; c.beginPath(); c.moveTo(16, 8); c.lineTo(40, 8); c.lineTo(40, 30); c.lineTo(28, 24); c.lineTo(16, 30); c.fill();
+    c.strokeStyle = "#e0b050"; c.lineWidth = 2; c.strokeRect(19, 11, 18, 12);
+    circle(c, 28, 17, 3, "#e0b050");
+  } else if (kind === "herse") {
+    // herse : barreaux et pointes
+    c.fillStyle = "#3a3a44"; c.fillRect(6, 6, 36, 4);
+    for (let i = 0; i < 5; i++) {
+      const x = 8 + i * 8;
+      c.fillStyle = "#8a8a98"; c.fillRect(x, 8, 3, 30);
+      c.fillStyle = "#c8c8d8"; c.beginPath(); c.moveTo(x - 1, 38); c.lineTo(x + 4, 38); c.lineTo(x + 1.5, 44); c.fill();
+    }
+    c.fillStyle = "#6a6a78"; c.fillRect(6, 18, 36, 3); c.fillRect(6, 28, 36, 3);
+  } else if (kind === "raise") {
+    // main squelettique qui sort de terre
+    c.fillStyle = "#3a2c20"; c.fillRect(4, 36, 40, 8);
+    c.fillStyle = "#e8e0c8";
+    c.fillRect(21, 18, 7, 20);
+    for (let i = 0; i < 4; i++) c.fillRect(17 + i * 4, 6 + (i === 0 || i === 3 ? 6 : 0), 2.5, 14);
+    circle(c, 24, 40, 2, "#7cff9a");
+    circle(c, 34, 30, 1.5, "#7cff9a"); circle(c, 12, 28, 1.5, "#7cff9a");
+  } else if (kind === "warcry") {
+    // cor de guerre et ondes
+    c.strokeStyle = "#ff8040"; c.lineWidth = 2;
+    for (let i = 0; i < 3; i++) { c.beginPath(); c.arc(32, 22, 6 + i * 5, -0.9, 0.9); c.stroke(); }
+    c.fillStyle = "#c09040"; c.beginPath(); c.moveTo(6, 30); c.quadraticCurveTo(16, 14, 30, 16); c.lineTo(30, 28); c.quadraticCurveTo(18, 28, 10, 36); c.fill();
+    c.fillStyle = "#806020"; c.fillRect(28, 15, 3, 14);
   } else if (kind === "rocks") {
     const r = rasterize(ITEMS.rock, PAL);
     blit(c, r, 2, 18, 2); blit(c, r, 22, 22, 2); blit(c, r, 12, 4, 2);
