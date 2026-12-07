@@ -351,8 +351,10 @@ function generatePlan(seed: number, biome: Biome, force = false): Dungeon | null
   if (others.length) special.push({ kind: "fountain", room: take(Math.floor(others.length / 2)).i });
   if (others.length) special.push({ kind: "altar", room: take(Math.floor(rnd() * others.length)).i });
   // Prison plutôt loin, bibliothèque et forge n'importe où (on garde quelques salles ordinaires)
-  if (others.length > 2) special.push({ kind: "prison", room: take(Math.floor(others.length * (0.5 + 0.5 * rnd()))).i });
-  if (others.length > 2) special.push({ kind: "library", room: take(Math.floor(rnd() * others.length)).i });
+  // Prison (chevalier allié) et bibliothèque (grimoires) retirées par la vision du 07/12 : moins de systèmes, mieux liés.
+  // Les tirages restent faits pour que les graines gardent la même carte ; les salles redeviennent ordinaires.
+  if (others.length > 2) take(Math.floor(others.length * (0.5 + 0.5 * rnd())));
+  if (others.length > 2) take(Math.floor(rnd() * others.length));
   if (others.length > 2) special.push({ kind: "forge", room: take(Math.floor(rnd() * others.length)).i });
   for (const i of leverRooms) special.push({ kind: "lever", room: i });
   const isSpecial = (i: number) => special.some((sp) => sp.room === i);

@@ -36,12 +36,12 @@ export const TOOLS: Tool[] = [
   { a: "trap", k: "spikes", label: TRAPS.spikes.name, key: "5" },
   { a: "trap", k: "flames", label: TRAPS.flames.name, key: "6" },
   { a: "trap", k: "pit", label: TRAPS.pit.name, key: "7" },
-  { a: "spell", k: "dark", label: SPELLS.dark.name, key: "8" },
-  { a: "spell", k: "curse", label: SPELLS.curse.name, key: "9" },
-  { a: "spell", k: "rocks", label: SPELLS.rocks.name, key: "0" },
+  // la Mimique est le 4e piège (vision du 07/12 : moins de verbes)
+  { a: "mimic", k: "mimic", label: "Mimique", key: "8" },
+  { a: "spell", k: "dark", label: SPELLS.dark.name, key: "9" },
+  { a: "spell", k: "curse", label: SPELLS.curse.name, key: "0" },
   { a: "spell", k: "freeze", label: SPELLS.freeze.name, key: "g" },
   { a: "spell", k: "gust", label: SPELLS.gust.name, key: "f" },
-  { a: "mimic", k: "mimic", label: "Mimique", key: "c" },
   { a: "wave", k: "scout", label: "Meute de pillards", key: "v" },
 ];
 /** Couleur de lueur des repaires (même teinte que leur pixel art). */
@@ -386,11 +386,10 @@ export class GameScene extends Phaser.Scene {
     const s = this.state;
     if (!this.room || this.role !== "dm") return;
     if (s.possessed) { this.room.send("possess", { on: false }); return; }
-    if (s.phase !== "run") { this.onError("Tu pourras incarner tes monstres une fois le donjon ouvert."); return; }
-    // le monstre sous la souris, sinon le boss
-    const id = this.monsterUnderPointer();
-    if (!id && !bossOf(s)) { this.onError("Survole un de tes monstres puis appuie sur E pour l'incarner."); return; }
-    this.room.send("possess", id ? { on: true, id } : { on: true });
+    if (s.phase !== "run") { this.onError("Tu pourras incarner ton boss une fois le donjon ouvert."); return; }
+    // seul le boss s'incarne (vision du 07/12 : le Maître reste l'architecte de son donjon)
+    if (!bossOf(s)) { this.onError("Ton boss dort encore : il se réveille quand le cœur tombe à moitié."); return; }
+    this.room.send("possess", { on: true });
   }
 
   /** Monstre le plus proche du curseur (tolérance plus large quand la vue est dézoomée). */

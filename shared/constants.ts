@@ -476,10 +476,12 @@ export const SPELLS = {
     desc: "Les torches faiblissent : la vision des héros est réduite de moitié",
     vision: 0.5,
   },
+  // Marquer une proie (fusion de la Malédiction et de la Horde, vision du 07/12) : la cible subit plus de dégâts,
+  // ne peut plus être soignée, et tous les monstres à portée la prennent en chasse.
   curse: {
-    name: "Malédiction", cost: 30, cd: 20, dur: 8,
-    desc: "Vise un héros : il subit +50 % de dégâts et ne peut plus être soigné",
-    mult: 1.5, pick: 56,
+    name: "Marquer une proie", cost: 30, cd: 20, dur: 8,
+    desc: "Vise un héros : +50 % de dégâts subis, plus de soins, et tes monstres alentour le chassent",
+    mult: 1.5, pick: 56, hunt: 14 * TILE,
   },
   rocks: {
     name: "Éboulement", cost: 25, cd: 8, delay: 1.2, radius: 70, dmg: 32, knock: 380,
@@ -529,7 +531,6 @@ export const TALENTS: Record<string, TalentDef> = {
   tyrant: { name: "Tyran", desc: "Ordres au boss : recharge −30 %, coût −20 %", max: 1 },
   elite: { name: "Élites", desc: "20 % de chances qu'un monstre invoqué soit une élite (PV ×2, dégâts +30 %)", max: 2 },
   dread: { name: "Regard de l'abîme", desc: "Tu peux faire surgir les monstres 15 % plus près des héros", max: 2 },
-  hourglass: { name: "Sablier noir", desc: "Le temps restant diminue de 6 % de la durée de la partie (36 s sur 10 min)", max: 1 },
 };
 /** Secondes retirées par le Sablier noir (15 s pour une partie de 4 min). */
 export const hourglassCut = (runTime: number) => Math.round(runTime * 0.0625);

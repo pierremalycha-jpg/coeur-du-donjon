@@ -155,8 +155,8 @@ check("le Maître relâche son boss", !s.possessed);
 
 // ── Sablier noir ──
 const t0 = s.timer;
-dm.send("test", { talent: "hourglass" }); await sleep(150);
-check(`Sablier noir : temps ${Math.round(t0)} s → ${Math.round(s.timer)} s`, Math.abs(t0 - s.timer - hourglassCut(s.runTime)) < 1.5);
+
+// Sablier noir retiré (vision du 07/12)
 
 console.log(ok ? "\nTout est bon." : "\nCertains contrôles ont échoué.");
 await hero.leave(); await dm.leave();

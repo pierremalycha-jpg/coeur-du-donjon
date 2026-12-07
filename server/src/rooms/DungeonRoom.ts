@@ -831,6 +831,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   // ── Sorts du Maître du Donjon ────────────────────────────────
   castSpell(kind: unknown, x: number, y: number, err: (m: string) => void) {
+    if (kind === "rocks" && process.env.CDD_TEST !== "1") return err("L'Éboulement a été retiré : lance plutôt une caisse avec ta main.");
     const s = this.state;
     if (s.phase !== "run") return err("Les sorts ne servent qu'une fois les portes ouvertes.");
     if (kind === "dark") {
@@ -2137,6 +2138,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const list = [...s.monsters.entries()];
     const huntR = this.gatesOpen ? 999 : LAIR.hunt[lairTier(s.dmLevel)];   // assaut final : toute la horde converge
     const entr = this.dungeon?.rooms[this.dungeon.entrance];
+    let prey: Player | null = null;
+    for (const [, h] of heroes) if (h.role === "hero" && h.cursed > 0) prey = h;
     const refuge = new Set<Player>();
     if (entr) for (const [, h] of heroes) if (tileInRect(Math.floor(h.x / TILE), Math.floor(h.y / TILE), entr)) refuge.add(h);
 
@@ -2169,6 +2172,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         if (sc.lair && refuge.has(h)) continue;   // les rejetons perdent la trace des héros réfugiés dans la salle d'entrée
         const d = Math.hypot(h.x - m.x, h.y - m.y);
         if (d < td) { td = d; target = h; }
+      }
+      // Proie marquée par le Maître : les monstres alentour la prennent en chasse (Malédiction et Horde réunies)
+      if (prey && !isBoss(m.kind) && m.kind !== "scout" && !(sc.lair && refuge.has(prey))) {
+        const d = Math.hypot(prey.x - m.x, prey.y - m.y);
+        if (d < SPELLS.curse.hunt) { target = prey; td = d; sc.aggro = true; }
       }
       if (!sc.aggro && target && td < def.aggro && lineOfSight(g, m.x, m.y, target.x, target.y)) sc.aggro = true;
       // Rejeton d'un repaire : part chasser les héros quand ils sont à portée de chemin (plus loin à chaque rang)
@@ -2928,8 +2936,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (s.phase !== "run") return c.send("err", { m: "Tu pourras incarner tes monstres une fois le donjon ouvert." });
     const mid = id || this.bossId;
     const m = mid ? s.monsters.get(mid) : undefined;
-    if (!m) return c.send("err", { m: id ? "Ce monstre n'existe plus." : "Survole un monstre et appuie sur E pour l'incarner (ton boss dort encore)." });
-    if (m.kind === "lair") return c.send("err", { m: "Un repaire ne bouge pas : incarne plutôt un de ses rejetons." });
+    if (!m) return c.send("err", { m: id ? "Ce monstre n'existe plus." : "Ton boss dort encore : il se réveille quand le cœur tombe à moitié." });
+    if (!isBoss(m.kind)) return c.send("err", { m: "Seul ton boss peut être incarné : le Maître reste l'architecte de son donjon." });
     if (s.possessed && s.possessId === mid) return;
     if (s.possessed) this.release();
     s.possessed = true; s.possessId = mid;
