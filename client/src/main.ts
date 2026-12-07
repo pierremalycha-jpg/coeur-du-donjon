@@ -153,7 +153,7 @@ window.addEventListener("keydown", (e) => {
 
 // ── Réglages : volumes, secousses, éclairs, curseur ──────────
 const RANGES: [keyof Settings, string][] = [["volume", "set-volume"], ["music", "set-music"], ["sfx", "set-sfx"], ["shake", "set-shake"], ["mouseSens", "set-sens"]];
-const CHECKS: [keyof Settings, string][] = [["flash", "set-flash"], ["hand", "set-hand"], ["glow", "set-glow"], ["toon", "set-toon"], ["fxAuto", "set-fxauto"]];
+const CHECKS: [keyof Settings, string][] = [["flash", "set-flash"], ["hand", "set-hand"], ["glow", "set-glow"], ["toon", "set-toon"], ["fxAuto", "set-fxauto"], ["invertY", "set-inverty"]];
 function renderSettings() {
   for (const [k, id] of RANGES) {
     const v = Math.round((settings[k] as number) * 100);
@@ -162,7 +162,10 @@ function renderSettings() {
   }
   for (const [k, id] of CHECKS) $<HTMLInputElement>(id).checked = settings[k] as boolean;
   $<HTMLInputElement>("set-fps").checked = settings.heroView === "fps";
+  $<HTMLInputElement>("set-fov").value = String(settings.fov);
+  $("set-fov-v").textContent = `${settings.fov}°`;
 }
+$<HTMLInputElement>("set-fov").oninput = (e) => setSetting("fov", Number((e.target as HTMLInputElement).value));
 $<HTMLInputElement>("set-fps").onchange = (e) => setSetting("heroView", (e.target as HTMLInputElement).checked ? "fps" : "top");
 for (const [k, id] of RANGES) $<HTMLInputElement>(id).oninput = (e) => setSetting(k, Number((e.target as HTMLInputElement).value) / 100 as never);
 for (const [k, id] of CHECKS) $<HTMLInputElement>(id).onchange = (e) => setSetting(k, (e.target as HTMLInputElement).checked as never);
