@@ -6,7 +6,7 @@ import { RARITY_COLORS, RARITY_CSS, SLOT_NAMES, decodeGear, type GearSlot } from
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import {
-  ARENA, ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
+  ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
   holyRadius, meleeReach, novaRadius, whirlRadius, SPELLS, spawnMinDistNow, FLAMES, type MonsterKind, type SpellKind, type TrapKind,
   ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, isBiome, type Biome, type TomeKind,
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
@@ -495,10 +495,15 @@ export class GameScene extends Phaser.Scene {
     // Braseros des arènes à levier (vision du 07/12) : l'arène est éclairée, on en voit le fond en arrivant par le goulet
     s.features?.forEach((f: any) => {
       if (f.kind !== "lever") return;
-      for (const [ox, oy] of ARENA.pillars) {
-        const x = f.x + ox * TILE * 0.75, y = f.y + oy * TILE * 0.75;
-        const gl = this.add.image(x, y, "glow_w").setDepth(1).setBlendMode(Phaser.BlendModes.ADD).setTint(0xffa040).setScale(2.6).setAlpha(0.6);
-        this.tweens.add({ targets: gl, alpha: { from: 0.4, to: 0.6 }, scale: { from: 2.4, to: 2.8 }, duration: 160 + Math.random() * 160, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+      // braseros le long des murs de l'arène (tous les ~5 cases) : la lumière atteint le fond de la salle
+      const pts: [number, number][] = [];
+      const x0 = f.rx + 1, x1 = f.rx + f.rw - 2, y0 = f.ry + 1, y1 = f.ry + f.rh - 2;
+      for (let tx = x0; tx <= x1; tx += Math.max(3, Math.floor((x1 - x0) / 3))) pts.push([tx, y0], [tx, y1]);
+      for (let ty = y0 + 4; ty < y1 - 2; ty += 4) pts.push([x0, ty], [x1, ty]);
+      for (const [tx, ty] of pts) {
+        const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE;
+        const gl = this.add.image(x, y, "glow_w").setDepth(1).setBlendMode(Phaser.BlendModes.ADD).setTint(0xffa040).setScale(2.2).setAlpha(0.55);
+        this.tweens.add({ targets: gl, alpha: { from: 0.38, to: 0.55 }, scale: { from: 2, to: 2.4 }, duration: 160 + Math.random() * 160, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
         this.torchGlows.push(gl);
       }
     });
@@ -1570,7 +1575,7 @@ export class GameScene extends Phaser.Scene {
         }
         const vis = this.heroCanSee(p.x, p.y);
         img.setVisible(vis);
-        if (vis && p.kind === "item" && Math.random() < dt * (2 + 3 * ((img as any).rar ?? 0))) this.ember(p.x, p.y - 2, RARITY_COLORS[(img as any).rar ?? 0], 30);
+        if (vis && p.kind === "item" && ((img as any).rar ?? 0) >= 2 && Math.random() < dt * 1.5) this.ember(p.x, p.y - 2, RARITY_COLORS[(img as any).rar], 22);
         if (vis && p.kind === "orb" && Math.random() < dt * 5) this.ember(p.x, p.y - 2, 0xff4060, 18);
         if (vis && p.kind === "chest_gold" && Math.random() < dt * 4) this.ember(p.x, p.y - 4, 0xffe080, 26);
       });

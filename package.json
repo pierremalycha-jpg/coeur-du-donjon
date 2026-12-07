@@ -24,7 +24,8 @@
     "test:assaut": "tsx tools/test-assaut.ts",
     "test:stats": "tsx tools/test-stats.ts",
     "test:champions": "tsx tools/test-champions.ts",
-    "test:chute": "tsx tools/test-chute.ts"
+    "test:chute": "tsx tools/test-chute.ts",
+    "test:vision": "tsx tools/test-vision.ts"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",

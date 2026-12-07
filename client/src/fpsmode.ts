@@ -600,7 +600,7 @@ export class FpsMode {
       const rar = (img as any).rar;
       if (sp && rar !== undefined) {
         const col = [0xe8e2d4, 0x6a9cff, 0xffd84a, 0xff8a2a][rar] ?? 0xe8e2d4;
-        sp.size = Math.max(sp.size ?? 0, 0.35); sp.aura = col; sp.bright = rar >= 1;
+        sp.size = 0.32; sp.z = 0.12; sp.bright = rar >= 1; if (rar >= 2) sp.aura = col;
         lights.push({ x: img.x, y: img.y, r: (1.2 + 0.6 * rar) * TILE, k: 0.35 + 0.1 * rar });
       }
       // orbe de vie : lueur rouge, se voit dans le noir

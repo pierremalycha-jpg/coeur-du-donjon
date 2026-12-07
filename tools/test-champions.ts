@@ -101,9 +101,10 @@ for (let i = 0; i < 30 && s.monsters.has(wid); i++) {
 inp.a = 0;
 check("l'ogre est vaincu par le héros", !s.monsters.has(wid) && (fx.champdown?.length ?? 0) > 0);
 await sleep(300);
-const chests1 = [...s.pickups.values()].filter((p: any) => p.kind === "chest").length;
-const opened = (fx.item ?? []).filter((f: any) => f.k !== "potion").length;
-check(`il lâche un coffre (${chests0} → ${chests1} au sol, ${opened} ouvert par le héros)`, chests1 + opened >= chests0 + 1);
+// vision C1 : un champion vaincu lâche une gerbe de butin (1 rare ou légendaire + 3 objets ordinaires)
+const loot = [...s.pickups.values()].filter((p: any) => p.kind === "item").map((p: any) => JSON.parse(p.data).r);
+const equipped = (fx.equip ?? []).length;
+check(`il lâche une gerbe de butin (${loot.length} au sol [${loot.join(",")}], ${equipped} équipé(s))`, loot.length + equipped >= 4 && (loot.some((r: number) => r >= 2) || equipped > 0));
 
 // ── Champion en partie : recharge et distance aux héros ────
 dm.send("test", { tp: { x: s.entranceX, y: s.entranceY }, mana: 120 });

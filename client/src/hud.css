@@ -204,7 +204,7 @@ body #palette .slot > span.champ-badge { display: block; position: absolute; rig
 #hh-gear .gear.r3 { border-color: #ff8a2a; box-shadow: 0 0 10px rgba(255, 138, 42, .55); }
 #hh-gear .gear.rx { opacity: .35; }
 #hh-gear .gear.cd img { filter: grayscale(1) brightness(.6); }
-#loot-card { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); z-index: 30; min-width: 230px; max-width: 300px;
+#loot-card { position: fixed; left: calc(50% + 70px); top: 30%; z-index: 30; min-width: 230px; max-width: 300px;
   padding: 10px 12px 12px; background: rgba(12, 9, 8, .88); border: 1px solid var(--rar, #e8e2d4); border-radius: 6px;
   box-shadow: 0 0 18px color-mix(in srgb, var(--rar, #fff) 35%, transparent); color: #e8e2d4; font-size: 13px; pointer-events: none; }
 #loot-card[hidden] { display: none; }

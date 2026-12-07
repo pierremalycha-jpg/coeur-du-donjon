@@ -173,6 +173,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.bossHp === "number" && this.bossAlive()) this.state.monsters.get(this.bossId)!.hp = m.bossHp;
       if (m?.tp) this.state.players.forEach((p) => { if (p.role === "hero") { p.x = m.tp.x; p.y = m.tp.y; } });
       if (typeof m?.heroHp === "number") this.state.players.forEach((p) => { if (p.role === "hero" && p.alive) p.hp = Math.min(p.maxHp, m.heroHp); });
+      if (m?.kill) this.state.players.forEach((p, id) => { if (p.role === "hero" && p.alive) { p.invuln = 0; p.dashT = 0; this.damageHero(id, p, 99999, 0, 0, 0); } });
+      if (m?.orb && isNum(m.orb.x) && isNum(m.orb.y)) { const pk = new Pickup(); pk.kind = "orb"; pk.x = m.orb.x; pk.y = m.orb.y; this.state.pickups.set(this.newId("p"), pk); }
+      if (typeof m?.drop === "number" && isNum(m.x) && isNum(m.y)) this.dropGear(m.x, m.y, rollGear(Math.max(0, Math.min(3, m.drop)), 5, m.slot ?? "weapon"));
+      if (typeof m?.gear === "number") this.state.players.forEach((p, id) => { if (p.role === "hero") this.equipGear(id, p, rollGear(Math.max(0, Math.min(3, m.gear)), 3, "weapon"), p.x, p.y); });
       if (typeof m?.give === "string" && m.give in ITEMS) this.state.players.forEach((p) => { if (p.role === "hero") this.applyItem(p, m.give); });
       if (typeof m?.tome === "string" && (TOME_IDS as string[]).includes(m.tome)) this.state.players.forEach((p) => { if (p.role === "hero") { p.tome = m.tome; p.tomeN = 3; } });
       if (typeof m?.mana === "number") this.state.mana = m.mana;
