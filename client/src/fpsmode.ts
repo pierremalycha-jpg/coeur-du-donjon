@@ -10,7 +10,7 @@
 //    chiffres de dégâts, noms des alliés.
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
-import { KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
+import { KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, WELL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, CHASM, lineOfSight } from "../../shared/dungeon";
 /** Distance minimale (px) entre l'œil de la caméra FPS et un mur. */
 const CAM_WALL = 26;
@@ -655,7 +655,8 @@ export class FpsMode {
         // cible sous le réticule
         if (alive && dist < 9 * TILE && Math.abs(rel) < bestAim && lineOfSight(sc.grid!, cx, cy, m.x, m.y)) {
           bestAim = Math.abs(rel);
-          this.target = { name: m.nem ? `${m.nemName}, Némésis` : MONSTERS[m.kind as MonsterKind]?.name ?? "", hp: m.hp / Math.max(1, m.maxHp) };
+          const base = m.nem ? `${m.nemName}, Némésis` : MONSTERS[m.kind as MonsterKind]?.name ?? "";
+          this.target = { name: m.kind === "goblin" ? (m.load ? `${base} · chargé de mana` : base) : (m.lv ?? 0) >= 2 ? `${base} · niveau ${m.lv}` : base, hp: m.hp / Math.max(1, m.maxHp) };
         }
         // à portée de mêlée
         const def = MONSTERS[m.kind as MonsterKind];
@@ -797,6 +798,7 @@ export class FpsMode {
         }
       }
       if (sp && v.img.texture.key === "gold") sp.size = 0.35;
+      if (sp && f?.kind === "well") { lights.push({ x: f.x, y: f.y, r: (f.v >= 1 ? 3.5 : 2) * TILE, k: f.v >= 1 ? 0.6 : 0.3 }); }
       if (f?.kind === "lever" && f.v < 2 && near(f.x, f.y, 24)) this.beams.push({ x: f.x, y: f.y });
       for (const d of v.deco) add(d);
       if (v.glow.visible && near(v.glow.x, v.glow.y)) lights.push({ x: v.glow.x, y: v.glow.y, r: v.glow.displayWidth / 2, k: 0.5 * v.glow.alpha });
@@ -888,6 +890,8 @@ export class FpsMode {
           else { r = ROOMS.altar.radius; col = 0xff7050; done = f.v >= 2; name = done ? "" : "Épreuve : une meute d'élite, deux objets rares"; }
           break;
         case "treasure": name = "Salle au trésor"; break;
+        // puits de mana (08/12) : exploité, il nourrit le Maître ; on le coupe en abattant ses gobelins porteurs
+        case "well": r = WELL.radius; col = 0x60b0ff; name = f.v >= 1 ? "Puits du Maître : abattez ses porteurs" : "Puits de mana"; break;
       }
       if (r && !done) decals.push({ x: f.x, y: f.y, r, color: col, a: 0.55, ring: true });
       if (r && !done && prog >= 0 && Math.hypot(f.x - cx, f.y - cy) < r) this.crossGauge = { prog, color: col, name };

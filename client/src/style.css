@@ -282,6 +282,8 @@ body[data-role="dm"] #perk-pick.show { display: flex; }
 .perk.tal { flex-direction: row; align-items: center; gap: 10px; }
 .perk.tal img { width: 40px; height: 40px; image-rendering: pixelated; flex: none; }
 .perk.tal div { display: flex; flex-direction: column; gap: 2px; }
+.perk.tal.mana b em { color: #8fd0ff; }
+.perk.tal.mana { border-color: rgba(96, 176, 255, .45); }
 
 /* ── Incarnation ───────────────────────────────────── */
 .slot.possess { flex: 0 0 auto; min-width: 92px; flex-direction: column; gap: 0; padding: 4px 8px; border-color: #8a3ac0; color: #f0d0ff; font: inherit; font-size: 13px; }

@@ -14,7 +14,7 @@ import type { Tex } from "./fps";
 
 const SPRITES = [
   "warrior", "ranger", "mage", "priest",
-  "grunt", "archer", "brute", "necro", "scout", "lich", "boss", "spider", "spiderling", "mimic",
+  "grunt", "archer", "brute", "necro", "scout", "lich", "boss", "spider", "spiderling", "mimic", "goblin",
 ];
 const BIOMES = ["crypt", "sewers", "cavern", "furnace"];
 
@@ -376,7 +376,7 @@ export function preloadObjArt() {
 }
 export function objArt(k: string) { return objImages.get(k) ?? null; }
 /** Objets PixelLab sans ancien dessin : hauteur affichée (px du monde) — urne et chandelier cassables, flèches vues de face. */
-const EXTRA_ART: Record<string, number> = { urn: 24, candle: 40, arrow_back: 12, arrow_head: 12 };
+const EXTRA_ART: Record<string, number> = { well: 64, urn: 24, candle: 40, arrow_back: 12, arrow_head: 12 };
 for (const k of Object.keys(EXTRA_ART)) loadImage(`art/obj/${k}.png`).then((im) => objImages.set(k, im)).catch(() => {});
 
 /** Remplace une texture Phaser par une image fine affichée à la taille logique lw × lh. */

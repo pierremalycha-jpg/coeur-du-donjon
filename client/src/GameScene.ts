@@ -9,7 +9,7 @@ import {
   ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
   holyRadius, meleeReach, novaRadius, whirlRadius, SPELLS, spawnMinDistNow, FLAMES, type MonsterKind, type SpellKind, type TrapKind,
   ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, KICK, GIANT_HAND, isBiome, type Biome, type TomeKind,
-  INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
+  INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, WELL, UNIT_ROMAN,
   CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
   ANNEX, ANNEX_IDS, type AnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, type SiegeKind, TRIAL,
   CHAINS, CAMP, CHARGE, defaultBuild, powerCostMult,
@@ -128,6 +128,8 @@ export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any, n
   const def = t.a === "lair" ? LAIR_KINDS[t.k as keyof typeof LAIR_KINDS] : TRAPS[t.k as TrapKind];
   return Math.round((prep ? def.prepCost : def.cost) * DM_T.cost(tal));
 }
+/** Coût pour exploiter un puits de mana. */
+export const toolCostWell = (prep: boolean, tal?: any) => `${Math.round((prep ? WELL.prepCost : WELL.cost) * DM_T.cost(tal))} ${prep ? "or" : "mana"}`;
 /** Coût d'un ordre au boss, talents du Maître compris. */
 export const orderCost = (s: any, kind: string, k: number) => Math.round(BOSS_ORDERS[kind as "boss"][k].cost);
 
@@ -560,7 +562,7 @@ export class GameScene extends Phaser.Scene {
     }
     const special: { style: FloorStyle; rect: Rect }[] = [];
     // les arènes des leviers ont aussi leur sol (dalles à runes dorées) quand les tuiles PixelLab sont chargées
-    s.features?.forEach((f: any) => { if (f.kind !== "lever" || artSpecial("lever")) special.push({ style: f.kind as FloorStyle, rect: { x: f.rx, y: f.ry, w: f.rw, h: f.rh } }); });
+    s.features?.forEach((f: any) => { if (f.kind !== "well" && (f.kind !== "lever" || artSpecial("lever"))) special.push({ style: f.kind as FloorStyle, rect: { x: f.rx, y: f.ry, w: f.rw, h: f.rh } }); });
     this.biome = isBiome(s.biome) ? s.biome : "crypt";
     if (s.phase !== "end") startAmbience(this.biome);   // fond sonore du lieu dès l'arrivée (aussi en cours de partie)
     const look = LOOKS[this.biome];
@@ -1737,6 +1739,22 @@ export class GameScene extends Phaser.Scene {
         v.bar.fillStyle(0x000000, 0.7).fillRect(v.rx - w / 2, v.ry - def.radius - 8, w, 3);
         v.bar.fillStyle(0xe04848, 1).fillRect(v.rx - w / 2, v.ry - def.radius - 8, w * Math.max(0, m.hp / m.maxHp), 3);
       }
+      // niveau d'unité (08/12) : un chevron doré par niveau au-delà du 1er, lisible pour tous
+      if ((m.lv ?? 0) >= 2) {
+        const n = m.lv - 1, y0 = v.ry - def.radius * es - 13;
+        for (let i = 0; i < n; i++) {
+          const cx2 = v.rx + (i - (n - 1) / 2) * 6;
+          v.bar.fillStyle(0x000000, 0.8).fillTriangle(cx2 - 3.5, y0 + 1, cx2 + 3.5, y0 + 1, cx2, y0 - 4);
+          v.bar.fillStyle(m.lv >= 5 ? 0xff9a40 : 0xffd24a, 1).fillTriangle(cx2 - 2.5, y0, cx2 + 2.5, y0, cx2, y0 - 3);
+        }
+      }
+      // gobelin porteur chargé : une bulle de mana au-dessus de la tête
+      if (m.kind === "goblin" && m.load) {
+        const y0 = v.ry - def.radius - 14 + Math.sin(this.time.now / 160) * 1.5;
+        v.bar.fillStyle(0x10204a, 0.8).fillCircle(v.rx, y0, 5);
+        v.bar.fillStyle(0x6fc0ff, 1).fillCircle(v.rx, y0, 3.5);
+        v.bar.fillStyle(0xd8f0ff, 1).fillCircle(v.rx - 1, y0 - 1, 1.2);
+      }
       // Télégraphe d'attaque : laisse le temps d'esquiver
       v.tele.clear();
       if (air > 0) {
@@ -2171,10 +2189,19 @@ export class GameScene extends Phaser.Scene {
           g.lineStyle(2, 0x1a1620, 1).strokeRect(6, 14, 20, 12);
           g.generateTexture("lever_base", 32, 32); g.destroy();
         }
+        if (f.kind === "well" && !this.textures.exists("well")) {
+          // puits de mana (dessin de secours si l'image PixelLab manque) : margelle de pierre, eau bleue
+          const g = this.make.graphics({ x: 0, y: 0 }, false);
+          g.fillStyle(0x000000, 0.35).fillEllipse(16, 22, 30, 12);
+          g.fillStyle(0x5a5666, 1).fillEllipse(16, 18, 28, 18);
+          g.fillStyle(0x2a5ab0, 1).fillEllipse(16, 17, 18, 10);
+          g.fillStyle(0x7fd0ff, 1).fillEllipse(14, 16, 8, 4);
+          g.generateTexture("well", 32, 32); g.destroy();
+        }
         const img = this.add.image(f.x, f.y - (treasure ? 0 : 6), treasure ? "gold" : icon ? `it_${f.kind}` : f.kind === "lever" ? "lever_base" : f.kind).setDepth(treasure ? 3 : 12);
         if (f.kind === "lever") img.setScale(1.5);
         if (icon) img.setScale(f.kind === "prison" ? 0.56 : 0.48);
-        const GLOW: Record<string, number> = { fountain: 0x60c0ff, altar: 0xb060ff, library: 0xa070ff, forge: 0xff8030, prison: 0x9fb8d0, lever: 0xffd040 };
+        const GLOW: Record<string, number> = { well: 0x4f9fff, fountain: 0x60c0ff, altar: 0xb060ff, library: 0xa070ff, forge: 0xff8030, prison: 0x9fb8d0, lever: 0xffd040 };
         const glow = this.add.image(f.x, f.y - 10, "glow").setDepth(11).setBlendMode(Phaser.BlendModes.ADD)
           .setTint(GLOW[f.kind] ?? 0xffd060).setScale(treasure ? 3.2 : 2.2);
         const g = this.add.graphics().setDepth(2);
@@ -2189,7 +2216,7 @@ export class GameScene extends Phaser.Scene {
             deco.push(this.add.image(tx * TILE, ty * TILE, "gold").setDepth(3).setScale(0.7 + Math.random() * 0.4).setFlipX(Math.random() < 0.5));
           }
         }
-        const NAMES: Record<string, string> = { fountain: "Fontaine de soin", altar: "Épreuve", treasure: "Salle au trésor", library: "Bibliothèque", forge: "Forge", prison: "Prison", lever: "Levier" };
+        const NAMES: Record<string, string> = { well: "Puits de mana", fountain: "Fontaine de soin", altar: "Épreuve", treasure: "Salle au trésor", library: "Bibliothèque", forge: "Forge", prison: "Prison", lever: "Levier" };
         const name = NAMES[f.kind] ?? f.kind;
         const label = this.add.text(f.x, f.y - 40, name, {
           fontFamily: PIXEL_FONT, fontSize: "11px", color: "#e8dcc0", stroke: "#000", strokeThickness: 3, resolution: 2,
@@ -2200,7 +2227,18 @@ export class GameScene extends Phaser.Scene {
       const t = this.time.now / 1000;
       v.label?.setVisible(this.role !== "hero");
       v.g.clear();
-      if (f.kind === "fountain") {
+      if (f.kind === "well") {
+        // puits de mana : terne tant que le Maître ne l'exploite pas ; exploité, il bouillonne de bleu
+        const on = f.v >= 1;
+        v.glow.setAlpha(on ? 0.55 + 0.25 * Math.sin(t * 3) : 0.18);
+        v.img.setAlpha(on ? 1 : 0.85);
+        if (this.role === "dm") {
+          const lb = on ? "Puits exploité" : `Puits de mana · clic : ${toolCostWell(s.phase === "prep", s.dmTalents)}`;
+          if (v.label && v.label.text !== lb) v.label.setText(lb).setColor(on ? "#8fd0ff" : "#e8dcc0");
+        }
+        v.g.lineStyle(1.5, 0x60b0ff, on ? 0.3 + 0.2 * Math.sin(t * 2) : 0.12).strokeCircle(f.x, f.y, WELL.radius);
+        if (on && Math.random() < dt * 6 && this.heroCanSee(f.x, f.y)) this.ember(f.x + (Math.random() - 0.5) * 14, f.y - 12, 0x7fc8ff, 26);
+      } else if (f.kind === "fountain") {
         const k = f.v / ROOMS.fountain.capacity;
         v.img.setTexture(f.v > 15 ? "fountain" : "fountain_dry");
         v.glow.setAlpha((0.25 + 0.5 * k) * (0.85 + 0.15 * Math.sin(t * 3)));
@@ -2614,6 +2652,12 @@ export class GameScene extends Phaser.Scene {
 
   /** Clic de la main vide : saisit le piège survolé ou gifle le monstre survolé. Vrai si le clic est consommé. */
   /** Herse la plus proche du point (1,5 case), ou null. */
+  /** Puits de mana pas encore exploité sous le curseur (ou null). */
+  wellNear(x: number, y: number): string | null {
+    let best: string | null = null, bd: number = WELL.radius;
+    this.state.features?.forEach((f: any, id: string) => { if (f.kind !== "well" || f.v >= 1) return; const d = Math.hypot(f.x - x, f.y - y); if (d < bd) { bd = d; best = id; } });
+    return best;
+  }
   sluiceNear(x: number, y: number): string | null {
     let best: string | null = null, bd = 1.5 * TILE;
     this.state.sluices?.forEach((z: any, id: string) => { const d = Math.hypot(z.x - x, z.y - y); if (d < bd) { bd = d; best = id; } });
@@ -2640,7 +2684,14 @@ export class GameScene extends Phaser.Scene {
       const hz = this.herseNear(wp0.x, wp0.y);
       if (hz && (!h || h.t !== "prop")) { this.room.send("dm", { a: "hlower", id: hz, x: wp0.x, y: wp0.y }); this.onHand("place"); return true; }
       const sl = this.sluiceNear(wp0.x, wp0.y);
+      const wl = this.wellNear(wp0.x, wp0.y);
+      if (wl && (!h || h.t !== "prop")) { this.room.send("dm", { a: "well", id: wl, x: wp0.x, y: wp0.y }); this.onHand("place"); return true; }
       if (sl && (!h || h.t !== "prop")) { this.room.send("dm", { a: "sluice", id: sl, x: wp0.x, y: wp0.y }); this.onHand("place"); return true; }
+    }
+    if (s.phase === "prep" && this.room) {
+      const wp0 = p.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+      const wl = this.wellNear(wp0.x, wp0.y);
+      if (wl) { this.room.send("dm", { a: "well", id: wl, x: wp0.x, y: wp0.y }); this.onHand("place"); return true; }
     }
     if (!h || !this.room) return false;
     if (h.t === "trap") {
@@ -3539,6 +3590,24 @@ export class GameScene extends Phaser.Scene {
         play("dieBig", m); play("wallHit", m, 0.8);
         break;
       }
+      // ── Puits de mana (08/12) ──
+      case "wellon":
+        this.ring(m.x, m.y, 60, 0x60b0ff, 600);
+        this.burst(m.x, m.y - 10, 0x7fc8ff, 16, 160);
+        play("fountain", m, 0.8);
+        break;
+      case "gobfill":
+        if (this.heroCanSee(m.x, m.y)) this.burst(m.x, m.y - 12, 0x7fc8ff, 6, 90);
+        break;
+      case "gobspill":
+        if (this.heroCanSee(m.x, m.y)) { this.burst(m.x, m.y - 8, 0x7fc8ff, 14, 170); this.floatText(m.x, m.y - 30, "Mana renversée !", "#8fd0ff", 14, 1200); }
+        break;
+      case "welldrop":
+        if (this.role === "dm") { this.floatText(m.x, m.y - 40, `+${m.v} mana`, "#8fd0ff", 15, 1100); this.ring(m.x, m.y, 40, 0x60b0ff, 400); }
+        break;
+      case "unitup":
+        if (this.role === "dm") play("talent"); else play("roar", undefined, 0.35);
+        break;
       case "lairtier":
         play("roar", undefined, this.role === "dm" ? 0.7 : 0.45);
         break;

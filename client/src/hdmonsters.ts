@@ -14,7 +14,7 @@ const dim = (r: Ramp, k = 1): Ramp => r.map((_, i, a) => a[Math.max(0, i - k)]);
 /** Taille de texture de chaque monstre (identique à l'ancienne : (grille + 2) × 2). */
 export const MON_HD_SIZE: Record<string, [number, number]> = {
   mimic: [36, 36], grunt: [36, 36], archer: [36, 34], brute: [52, 50], necro: [36, 36],
-  boss: [68, 62], lich: [56, 62], spider: [76, 58], spiderling: [38, 28], scout: [36, 36],
+  boss: [68, 62], lich: [56, 62], spider: [76, 58], spiderling: [38, 28], scout: [36, 36], goblin: [36, 36],
 };
 
 const DRAW: Record<string, (p: Painter, f: number) => void> = {
@@ -325,6 +325,8 @@ const DRAW: Record<string, (p: Painter, f: number) => void> = {
 
   spider(p, f) { spider(p, f, false); },
   spiderling(p, f) { spider(p, f, true); },
+  // gobelin porteur : silhouette du pillard (l'image PixelLab le remplace dès qu'elle est chargée)
+  goblin(p, f) { DRAW.scout(p, f); },
 };
 
 /** Reine araignée (vue de face, plongeante) : pattes alternées selon l'image. */

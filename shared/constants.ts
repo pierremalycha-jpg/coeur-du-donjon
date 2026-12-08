@@ -311,7 +311,7 @@ export const HERO_PROJ = {
 };
 
 export type MonsterKind = "grunt" | "archer" | "brute" | "necro" | "boss" | "lich" | "spider" | "spiderling" | "mimic" | "scout" | "lair"
-  | "warlord" | "bonelord" | "blackknight" | "hand";
+  | "warlord" | "bonelord" | "blackknight" | "hand" | "goblin";
 export interface MonsterDef {
   name: string; hp: number; speed: number; radius: number; dmg: number;
   range: number; windup: number; recover: number; xp: number;
@@ -342,6 +342,8 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
   blackknight: { name: "Chevalier noir", hp: 460, speed: 112, radius: 14, dmg: 22, range: 34, windup: 0.5, recover: 0.6, xp: 200, cost: 0, prepCost: 0, knock: 360, aggro: 9 * TILE },
   // Main du Maître (08/12) : le Maître la fait descendre dans le donjon et la pilote lui-même (voir GIANT_HAND)
   hand: { name: "Main du Maître", hp: 300, speed: 150, radius: 16, dmg: 14, range: 46, windup: 0.3, recover: 0.35, xp: 160, cost: 0, prepCost: 0, knock: 640, aggro: 0 },
+  // Gobelin porteur (08/12) : va puiser au puits de mana et rapporte sa charge au cœur ; n'attaque pas (voir WELL)
+  goblin: { name: "Gobelin porteur", hp: 55, speed: 96, radius: 10, dmg: 0, range: 0, windup: 1, recover: 1, xp: 18, cost: 0, prepCost: 0, knock: 0, aggro: 0 },
   necro: { name: "Nécromancien", hp: 60, speed: 82, radius: 12, dmg: 0, range: 7 * TILE, windup: 1.1, recover: 0.8, xp: 60, cost: 50, prepCost: 60, knock: 0, aggro: 10 * TILE },
 };
 
@@ -937,6 +939,42 @@ export const SIEGE = {
 
 // ── C7 · Marées des repaires ────────────────────────────────────
 // Les repaires ne produisent plus en continu : une marée toutes les 40 s, annoncée aux héros par un grondement.
+// ── Puits de mana (08/12) : le Maître en exploite, des gobelins porteurs rapportent la mana au cœur ──
+// Un clic sur un puits l'exploite (or en préparation, mana ensuite) : des gobelins sortent du cœur, vont puiser
+// et reviennent verser leur charge. Ils n'attaquent pas ; les héros qui les abattent coupent la source.
+export const WELL = {
+  count: [2, 3, 3, 4],       // puits sur la carte selon le nombre de héros (1 à 4)
+  prepCost: 60, cost: 50,    // pour exploiter un puits : or en préparation, mana ensuite
+  goblins: 2,                // porteurs par puits exploité
+  respawn: 20,               // s : un porteur abattu est remplacé au cœur
+  fill: 2.5,                 // s à puiser
+  load: 22,                  // mana par voyage
+  reach: 1.2 * TILE,         // distance au puits ou au cœur pour puiser ou verser
+  radius: 1.3 * TILE,        // rayon du puits (dessin, clic)
+  minHeart: 14,              // tuiles de chemin au moins entre le cœur et un puits
+  panic: 1.35,               // vitesse × d'un porteur qui voit un héros à moins de 4 cases
+  potion: 0.25,              // un porteur chargé abattu lâche une potion
+  xpDm: 4,                   // XP du Maître par charge versée
+};
+
+// ── Niveaux des unités (08/12) : le Maître dépense sa mana pour renforcer une espèce, du niveau 1 au niveau 5 ──
+// Tous les monstres de l'espèce sont concernés, ceux déjà en jeu compris. Les meutes natives (habitants) n'en profitent pas.
+export const UNIT_KINDS = ["grunt", "archer", "brute", "necro"] as const;
+export type UnitKind = (typeof UNIT_KINDS)[number];
+export const isUnitKind = (k: unknown): k is UnitKind => typeof k === "string" && (UNIT_KINDS as readonly string[]).includes(k);
+export const UNIT_LV = {
+  max: 5,
+  cost: [0, 0, 50, 75, 100, 120],   // mana pour passer au niveau 2, 3, 4, 5
+  hp: 0.25,                          // +25 % de PV par niveau au-delà du 1er (niveau 5 : ×2)
+  dmg: 0.15,                         // +15 % de dégâts par niveau (niveau 5 : ×1,6)
+  xp: 0.2,                           // +20 % d'XP pour les héros par niveau (un monstre plus fort rapporte plus)
+};
+export const unitHp = (lv: number) => 1 + UNIT_LV.hp * Math.max(0, lv - 1);
+export const unitDmg = (lv: number) => 1 + UNIT_LV.dmg * Math.max(0, lv - 1);
+export const unitXp = (lv: number) => 1 + UNIT_LV.xp * Math.max(0, lv - 1);
+export const UNIT_ROMAN = ["", "I", "II", "III", "IV", "V"];
+export const UNIT_NAMES: Record<UnitKind, string> = { grunt: "squelettes", archer: "archers", brute: "ogres", necro: "nécromanciens" };
+
 // Le Maître peut retenir jusqu'à 2 marées (les repaires gonflent à vue) pour les lâcher au moment choisi (touche X).
 export const TIDE = { every: 40, warn: 2, first: 6 };
 /** Salon (08/12) : tout le monde se déclare prêt, puis compte à rebours avant le lancement. */

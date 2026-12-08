@@ -18,6 +18,7 @@ import {
   DEFAULT_MINUTES, isDuration, paceOf, hourglassCut, invasionCd, invasionFirst, heartPace,
   ALLY, TOME, TOME_IDS, TOMES, WEAPON, RELIC, LOOT, COMMON_ITEMS, WEAPON_ITEMS, RELIC_ITEMS, BOSS_ORDERS, BOSS_ORDER_RANGE, effMult,
   CHAMP, CHAMP_INFO, CRATE, BREAK, CHARGE, FALL, KICK, GIANT_HAND, champMax, isChamp, CHAMP_IDS, NATIVE, KEYS,
+  WELL, UNIT_LV, UNIT_NAMES, isUnitKind, unitHp, unitDmg, unitXp,
   type ItemKind, type MonsterKind, type Role, type TomeKind,
 } from "../../../shared/constants";
 import { ringField, WATER } from "../../../shared/dungeon";
@@ -47,6 +48,8 @@ interface MonScratch {
   spT?: number;                          // champion : s avant son attaque spéciale
   raiseT?: number;                       // Roi des os : s avant de relever des squelettes
   master?: string;                       // squelette relevé par un Roi des os : id de son maître
+  well?: string;                         // gobelin porteur : id du puits qu'il exploite
+  fillT?: number;                        // gobelin porteur : s passées à puiser
 }
 interface TrapScratch { t: number; hit: Set<string>; tick: number }
 interface ProjScratch {
@@ -138,6 +141,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   exitFlow = new Int32Array(MAP_W * MAP_H);
   lairFlow = new Int32Array(MAP_W * MAP_H);   // distances vers le repaire le plus proche (retour des rejetons)
   lairFlowT = 0;
+  // Puits de mana (08/12) : champ de distances vers le cœur et vers chaque puits, sur une grille où les grilles du cœur
+  // laissent passer les porteurs (ils se faufilent entre les barreaux)
+  gobGrid: Grid | null = null;
+  heartFlow = new Int32Array(MAP_W * MAP_H);
+  wellFlows = new Map<string, Int32Array<ArrayBuffer>>();
+  wellFlowT = 0;
+  wellT = new Map<string, number>();     // puits exploité → s avant le prochain porteur de remplacement
   burrows: { x: number; y: number; t: number; rush?: boolean }[] = [];
   escaped = 0;
 
@@ -498,6 +508,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
     this.altarT.clear(); this.healAcc.clear(); this.roomT.clear();
     this.setupKeys(d);
+    this.setupWells(d);
 
     let i = 0;
     s.players.forEach((p, id) => {
@@ -518,6 +529,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.story = []; this.risers = []; this.herseTiles.clear(); this.herseOrig.clear();
     this.siegeUsed.clear();
     s.annexes.clear(); s.herses.clear(); s.rg.siege.clear(); s.rg.siegeT = 0; s.rg.siegeStep = 0; s.rg.heartShield = 0; s.rg.collapse = 0;
+    s.rg.units.clear();
     s.rg.tideT = TIDE.first; s.assault = false; s.rg.cdRaise = 0; s.rg.cdWarcry = 0;
     // Talents de départ du Maître (débloqués par sa renommée, choisis au salon)
     s.players.forEach((p) => {
@@ -571,11 +583,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const a = (i / guards.length) * Math.PI * 2;
         let x = f.x + Math.cos(a) * 40, y = f.y + 20 + Math.sin(a) * 24;
         if (this.grid!.circleHitsWall(x, y, MONSTERS[k].radius)) { x = f.x; y = f.y + 20; }
-        this.spawnMonster(k, x, y, false);
+        this.spawnMonster(k, x, y, false, false, false);
       });
     });
     this.spawnVaultGuards();
     this.spawnNatives();
+    this.wellFlowT = 0;
+    this.state.features.forEach((f, fid) => { if (f.kind === "well" && f.v >= 1) this.wellT.set(fid, 0); });
     this.broadcast("fx", { t: "go" });
   }
 
@@ -699,7 +713,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const a = (i / kinds.length) * Math.PI * 2 + n, rad = isChamp(k) ? 46 : 70;
         let x = v.x + Math.cos(a) * rad, y = v.y + Math.sin(a) * rad;
         if (this.grid!.circleHitsWall(x, y, MONSTERS[k].radius) || !this.grid!.isFloorAt(x, y)) { x = v.x + Math.cos(a) * 20; y = v.y + Math.sin(a) * 20; }
-        const id = this.spawnMonster(k, x, y, false, true);
+        const id = this.spawnMonster(k, x, y, false, true, false);
         const sc = this.ms.get(id)!;
         sc.native = true;
         if (isChamp(k)) {
@@ -734,7 +748,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const a = (i / NATIVE.pack.length) * Math.PI * 2 + Math.random();
       let x = (c.tx + 0.5) * TILE + Math.cos(a) * 30, y = (c.ty + 0.5) * TILE + Math.sin(a) * 30;
       if (g.circleHitsWall(x, y, MONSTERS[k].radius) || !g.isFloorAt(x, y)) { x = (c.tx + 0.5) * TILE; y = (c.ty + 0.5) * TILE; }
-      const id = this.spawnMonster(k, x, y, false, true);
+      const id = this.spawnMonster(k, x, y, false, true, false);
       this.ms.get(id)!.native = true;
       this.natives.add(id);
     });
@@ -969,6 +983,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (m.a === "hand") return this.summonHand(c, m.x, m.y, err);
     if (m.a === "hlower") return this.lowerHerse(m.id, err);
     if (m.a === "sluice") return this.openSluice(m.id, err);
+    if (m.a === "well") return this.claimWell(m.id, err);
     if (m.a === "lift" || m.a === "drop" || m.a === "throw") return this.handProp(m.a, m.id, m.x, m.y, err);
     if (m.a === "wave" && s.phase !== "run") return err("Les pillards attendent l'ouverture des portes.");
     const assault = this.gatesOpen && s.phase === "run";
@@ -1323,6 +1338,168 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     void fid;
   }
 
+  // ── Puits de mana et gobelins porteurs (08/12) ─────────────
+  /** Puits posés dans des salles ordinaires, assez loin du cœur et les uns des autres (sans tirage : la graine garde sa carte). */
+  setupWells(d: Dungeon) {
+    const s = this.state, g = this.grid!;
+    this.wellFlows.clear(); this.wellT.clear(); this.gobGrid = null;
+    if (this.testCalm) return;
+    const nh = Math.max(1, this.countRole("hero"));
+    const n = WELL.count[Math.min(WELL.count.length - 1, nh - 1)];
+    const open = new Grid(g.w, g.h, g.tiles.map((t) => (t === GATE ? FLOOR : t)));
+    const fromHeart = bfs(open, [{ tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) }]);
+    // toute salle sauf l'entrée, le cœur et les arènes de levier ; à l'écart des objets déjà posés (fontaine, autel, coffre à clé…)
+    const levers = new Set(d.special.filter((sp) => sp.kind === "lever").map((sp) => sp.room));
+    const busy: { x: number; y: number }[] = [];
+    s.features.forEach((f) => busy.push({ x: f.x, y: f.y }));
+    for (const v of this.vaultPlan) busy.push({ x: v.x, y: v.y });
+    const free = (tx: number, ty: number) => busy.every((b) => Math.hypot(b.x - (tx + 0.5) * TILE, b.y - (ty + 0.5) * TILE) >= 4 * TILE);
+    const cands: { i: number; tx: number; ty: number; d: number }[] = [];
+    d.rooms.forEach((r, i) => {
+      if (i === d.entrance || i === d.heartRoom || levers.has(i) || r.w < 4 || r.h < 4) return;
+      const c = roomCenter(r);
+      let best: { tx: number; ty: number } | null = null, bd = Infinity;
+      for (let y = r.y + 1; y < r.y + r.h - 1; y++) for (let x = r.x + 1; x < r.x + r.w - 1; x++) {
+        let ok = true;
+        for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) if (!g.isFloor(x + dx, y + dy) || g.tileAt(x + dx, y + dy) !== FLOOR) { ok = false; break; }
+        const dd = Math.hypot(x - c.tx, y - c.ty);
+        if (ok && dd < bd && free(x, y)) { bd = dd; best = { tx: x, ty: y }; }
+      }
+      if (!best) return;
+      const dh = fromHeart[best.ty * g.w + best.tx];
+      if (dh < WELL.minHeart) return;
+      if (Math.hypot((best.tx + 0.5) * TILE - s.entranceX, (best.ty + 0.5) * TILE - s.entranceY) < 10 * TILE) return;
+      cands.push({ i, ...best, d: dh });
+    });
+    if (!cands.length) return;
+    // pas trop loin du cœur non plus : les voyages doivent rester raisonnables
+    cands.sort((a, b) => a.d - b.d);
+    const pool = cands.slice(0, Math.max(n, Math.ceil(cands.length * 0.7)));
+    const picked = [pool[Math.floor(pool.length / 2)]];
+    while (picked.length < n && picked.length < pool.length) {
+      let best = -1, bd = -1;
+      pool.forEach((c, j) => {
+        if (picked.includes(c)) return;
+        const dm = Math.min(...picked.map((p) => Math.hypot(p.tx - c.tx, p.ty - c.ty)));
+        if (dm > bd) { bd = dm; best = j; }
+      });
+      if (best < 0) break;
+      picked.push(pool[best]);
+    }
+    for (const c of picked) {
+      const r = d.rooms[c.i], f = new Feature();
+      f.kind = "well"; f.x = (c.tx + 0.5) * TILE; f.y = (c.ty + 0.5) * TILE; f.v = 0;
+      f.rx = r.x; f.ry = r.y; f.rw = r.w; f.rh = r.h;
+      s.features.set(this.newId("f"), f);
+    }
+  }
+
+  /** Le Maître exploite un puits : des porteurs sortent du cœur (dès l'ouverture des portes si c'est en préparation). */
+  claimWell(id: unknown, err: (m: string) => void) {
+    const s = this.state;
+    const f = typeof id === "string" ? s.features.get(id) : undefined;
+    if (!f || f.kind !== "well") return err("Vise un puits de mana.");
+    if (f.v >= 1) return err("Ce puits est déjà exploité.");
+    const isPrep = s.phase === "prep";
+    if (!this.pay(Math.round((isPrep ? WELL.prepCost : WELL.cost) * DM_T.cost(s.dmTalents)), isPrep)) return err(isPrep ? "Pas assez d'or." : "Pas assez de mana.");
+    f.v = 1;
+    if (!isPrep) { this.wellT.set(id as string, 0); this.wellFlowT = 0; }
+    this.broadcast("fx", { t: "wellon", x: Math.round(f.x), y: Math.round(f.y), prep: isPrep ? 1 : 0 });
+    this.handFx(f.x, f.y, "place");
+    if (!isPrep) this.tell("Le Maître exploite un puits de mana.", "well");
+  }
+
+  updateWells(dt: number) {
+    const s = this.state, g = this.grid!;
+    if (!this.wellT.size) return;
+    this.wellFlowT -= dt;
+    if (this.wellFlowT <= 0) {
+      this.wellFlowT = 2;
+      this.gobGrid = new Grid(g.w, g.h, g.tiles.map((t) => (t === GATE ? FLOOR : t)));
+      bfs(this.gobGrid, [{ tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) }], this.heartFlow);
+      for (const fid of this.wellT.keys()) {
+        const f = s.features.get(fid);
+        if (!f) continue;
+        let fl = this.wellFlows.get(fid);
+        if (!fl) { fl = new Int32Array(MAP_W * MAP_H); this.wellFlows.set(fid, fl); }
+        bfs(this.gobGrid, [{ tx: Math.floor(f.x / TILE), ty: Math.floor(f.y / TILE) }], fl);
+      }
+    }
+    const count = new Map<string, number>();
+    this.ms.forEach((sc, mid) => { if (sc.well && s.monsters.has(mid)) count.set(sc.well, (count.get(sc.well) ?? 0) + 1); });
+    for (const [fid, t] of this.wellT) {
+      const n = count.get(fid) ?? 0;
+      if (n >= WELL.goblins) { this.wellT.set(fid, WELL.respawn); continue; }
+      const nt = t - dt;
+      if (nt > 0) { this.wellT.set(fid, nt); continue; }
+      this.spawnGoblin(fid);
+      this.wellT.set(fid, n + 1 < WELL.goblins ? 1.5 : WELL.respawn);
+    }
+  }
+
+  spawnGoblin(fid: string) {
+    const s = this.state, gg = this.gobGrid ?? this.grid!;
+    const r = MONSTERS.goblin.radius;
+    let x = s.heart.x, y = s.heart.y + GAME.heartRadius + r + 4;
+    for (let k = 0; k < 8; k++) {
+      const a = Math.random() * Math.PI * 2, px = s.heart.x + Math.cos(a) * (GAME.heartRadius + r + 6), py = s.heart.y + Math.sin(a) * (GAME.heartRadius + r + 6);
+      if (!gg.circleHitsWall(px, py, r)) { x = px; y = py; break; }
+    }
+    const id = this.spawnMonster("goblin", x, y, false, true, true);
+    const sc = this.ms.get(id)!;
+    sc.well = fid; sc.fillT = 0;
+    this.broadcast("fx", { t: "gobout", x: Math.round(x), y: Math.round(y) });
+  }
+
+  /** Porteur : va puiser, revient verser sa charge au cœur ; il presse le pas quand un héros approche. */
+  updateGoblin(_mid: string, m: Monster, sc: MonScratch, _def: { radius: number }, dt: number, speed: number, heroes: [string, Player][]) {
+    const s = this.state, gg = this.gobGrid ?? this.grid!;
+    const f = s.features.get(sc.well ?? "");
+    let vx = 0, vy = 0;
+    if (f && sc.stun <= 0 && m.down <= 0 && m.frozen <= 0) {
+      let near = false;
+      for (const [, h] of heroes) if (Math.hypot(h.x - m.x, h.y - m.y) < 4 * TILE) near = true;
+      const sp = speed * (near ? WELL.panic : 1);
+      const go = (flow: Int32Array<ArrayBuffer> | undefined, tx: number, ty: number) => {
+        const dir = (flow ? this.flowDir(m.x, m.y, flow, gg) : null) ?? Math.atan2(ty - m.y, tx - m.x);
+        m.dir = dir; vx = Math.cos(dir) * sp; vy = Math.sin(dir) * sp;
+      };
+      if (!m.load) {
+        if (Math.hypot(f.x - m.x, f.y - m.y) < WELL.reach) {
+          sc.fillT = (sc.fillT ?? 0) + dt;
+          if (sc.fillT >= WELL.fill) { m.load = 1; sc.fillT = 0; this.broadcast("fx", { t: "gobfill", x: Math.round(m.x), y: Math.round(m.y) }); }
+        } else go(this.wellFlows.get(sc.well!), f.x, f.y);
+      } else if (Math.hypot(s.heart.x - m.x, s.heart.y - m.y) < GAME.heartRadius + WELL.reach) {
+        m.load = 0;
+        const v = Math.min(WELL.load, Math.max(0, s.manaMax - s.mana));
+        s.mana = Math.min(s.manaMax, s.mana + WELL.load);
+        this.stats.dm.well += v;
+        this.dmXp(WELL.xpDm);
+        this.broadcast("fx", { t: "welldrop", x: Math.round(s.heart.x), y: Math.round(s.heart.y), v: Math.round(v) });
+      } else go(this.heartFlow, s.heart.x, s.heart.y);
+    }
+    vx += sc.kbx; vy += sc.kby;
+    const damp = Math.max(0, 1 - 8 * dt);
+    sc.kbx *= damp; sc.kby *= damp;
+    const p = moveCircle(gg, m.x, m.y, vx * dt, vy * dt, MONSTERS.goblin.radius);
+    m.x = p.x; m.y = p.y;
+  }
+
+  /** Niveau d'une espèce : les monstres déjà en jeu suivent (PV relevés d'autant). */
+  upgradeUnit(k: keyof typeof UNIT_NAMES, lv: number) {
+    const s = this.state;
+    s.rg.units.set(k, lv);
+    let n = 0;
+    s.monsters.forEach((m) => {
+      if (m.kind !== k || !m.lv || m.lv >= lv) return;
+      const r = unitHp(lv) / unitHp(m.lv);
+      m.maxHp = Math.round(m.maxHp * r); m.hp = Math.round(m.hp * r); m.lv = lv; n++;
+    });
+    this.broadcast("fx", { t: "unitup", k, lv, n });
+    this.tell(`Le Maître élève ses ${UNIT_NAMES[k]} au niveau ${lv}.`, "unitup");
+    this.journal.dmUsed.add(`unit:${k}`);
+  }
+
   // ── Marchand des ombres : l'or gagné en partie ─────────────
   shop(c: Client, m: any) {
     const s = this.state, rg = s.rg;
@@ -1343,6 +1520,14 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (!buy(MERCHANT.rank[r + 1])) return;
       rg.ranks.set(id, r + 1);
       this.broadcast("fx", { t: "talent", k: id, n: `${SPELLS[id].name} rang ${["I", "II", "III"][r]}` });
+    } else if (m?.k === "unit") {
+      // niveaux des unités : payés en mana (celle des puits), pas en or
+      const id = m.id;
+      if (!isUnitKind(id)) return;
+      const lv = rg.units.get(id) ?? 1;
+      if (lv >= UNIT_LV.max) return err("Cette unité est déjà au niveau maximum.");
+      if (!this.pay(UNIT_LV.cost[lv + 1], false)) return err("Pas assez de mana.");
+      this.upgradeUnit(id, lv + 1);
     } else if (m?.k === "slot") {
       const id = m.id;
       if (rg.build.length >= GRIMOIRE.maxSlots) return err("Ton grimoire est complet.");
@@ -1709,12 +1894,14 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     return true;
   }
 
-  spawnMonster(kind: MonsterKind, x: number, y: number, aggro: boolean, quiet = false) {
+  spawnMonster(kind: MonsterKind, x: number, y: number, aggro: boolean, quiet = false, owned = true) {
     const def = MONSTERS[kind];
     const id = this.newId("m");
     const mo = new Monster();
     mo.kind = kind; mo.x = x; mo.y = y; mo.st = MST.MOVE;
-    mo.hp = mo.maxHp = isBoss(kind) ? def.hp : Math.round(def.hp * DM_T.monHp(this.state.dmTalents) * (this.state.doctrine === "necro" && kind !== "lair" ? 0.9 : 1));
+    // niveau d'unité (08/12) : les monstres du Maître suivent le niveau de leur espèce, pas les habitants du donjon
+    mo.lv = owned && isUnitKind(kind) ? (this.state.rg.units.get(kind) ?? 1) : 0;
+    mo.hp = mo.maxHp = isBoss(kind) ? def.hp : Math.round(def.hp * DM_T.monHp(this.state.dmTalents) * (this.state.doctrine === "necro" && kind !== "lair" ? 0.9 : 1) * (mo.lv ? unitHp(mo.lv) : 1));
     this.state.monsters.set(id, mo);
     this.ms.set(id, { aggro, kbx: 0, kby: 0, stun: aggro ? 0.6 : 0, atkCd: 0.5, lock: 0 });
     if (!quiet) this.broadcast("fx", { t: "spawn", x, y, k: kind });
@@ -1758,6 +1945,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.updateHeroes(dt, true);
         this.updateFlow(dt);
         this.updateLairs(dt);
+        this.updateWells(dt);
         this.updateMonsters(dt);
         this.updateProjectiles(dt);
         this.updateZones(dt);
@@ -2432,6 +2620,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const killerP = this.state.players.get(killer);
     if (m.kind === "lair") this.broadcast("fx", { t: "lairdown", x: m.x, y: m.y, k: m.sub });
     if (this.state.phase === "run") this.stats.dm.lost += m.kind === "lair" || m.kind === "hand" || isBoss(m.kind) || sc.native ? 0 : 1;
+    if (m.kind === "goblin") this.stats.dm.gobLost++;
     if (killerP?.role === "hero" && m.kind === "lair") heroStat(this.stats, killer).lairs++;
     if (sc.champ) {
       this.broadcast("fx", { t: "champdown", x: m.x, y: m.y, k: m.kind });
@@ -2440,7 +2629,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (killerP) {
       killerP.kills++;
       this.state.players.forEach((p, id) => {
-        const xp = def.xp * (m.elite ? ELITE.xp : 1) * (sc.lair ? LAIR.kidXp : 1) * (m.nem ? NEMESIS.xp : 1);
+        const xp = def.xp * (m.elite ? ELITE.xp : 1) * (sc.lair ? LAIR.kidXp : 1) * (m.nem ? NEMESIS.xp : 1) * (m.lv ? unitXp(m.lv) : 1);
         if (p.role === "hero") this.giveXp(id, p, id === killer ? xp : Math.round(xp * HERO.shareXp));
       });
     }
@@ -2464,12 +2653,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       return;
     }
     // Orbe de vie : petite récompense immédiate du combat (pas sur les rejetons : la marée en sèmerait partout)
-    if (!sc.lair && m.kind !== "lair" && m.kind !== "scout" && Math.random() < GAME.orbChance) {
+    if (!sc.lair && m.kind !== "lair" && m.kind !== "scout" && m.kind !== "goblin" && Math.random() < GAME.orbChance) {
       const pk = new Pickup();
       pk.kind = "orb"; pk.x = m.x + 8; pk.y = m.y;
       this.state.pickups.set(this.newId("p"), pk);
     }
-    if (m.kind === "lair" || Math.random() < (sc.lair ? LAIR.kidPotion : GAME.potionDropChance)) {   // un repaire détruit lâche toujours une potion
+    if (m.kind === "goblin" && m.load) this.broadcast("fx", { t: "gobspill", x: Math.round(m.x), y: Math.round(m.y) });
+    if (m.kind === "lair" || Math.random() < (sc.lair ? LAIR.kidPotion : m.kind === "goblin" ? (m.load ? WELL.potion : 0) : GAME.potionDropChance)) {   // un repaire détruit lâche toujours une potion
       const pk = new Pickup();
       pk.kind = "potion"; pk.x = m.x; pk.y = m.y;
       this.state.pickups.set(this.newId("p"), pk);
@@ -2657,8 +2847,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   }
 
   /** Direction à suivre depuis (x, y) en descendant le champ de distances. */
-  flowDir(x: number, y: number, flow = this.flow): number | null {
-    const g = this.grid!;
+  flowDir(x: number, y: number, flow = this.flow, g = this.grid!): number | null {
     const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
     let best = flow[ty * g.w + tx];
     if (best < 0) return null;
@@ -2717,6 +2906,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
       if (m.kind === "lair") { sc.kbx = sc.kby = 0; continue; }   // immobile : ni IA ni recul
       if (m.kind === "hand") { this.updateHand(mid, m, sc, dt, heroes); continue; }
+      if (m.kind === "goblin") { this.updateGoblin(mid, m, sc, def, dt, speed, heroes); continue; }
       let target: Player | null = null, td = Infinity;
       for (const [, h] of heroes) {
         if (sc.lair && refuge.has(h)) continue;   // les rejetons perdent la trace des héros réfugiés dans la salle d'entrée
@@ -2810,11 +3000,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // Séparation monstres / monstres et monstres / héros
     for (let i = 0; i < list.length; i++) {
       const [, a] = list[i];
-      if (!s.monsters.has(list[i][0]) || a.kind === "lair") continue;
+      if (!s.monsters.has(list[i][0]) || a.kind === "lair" || a.kind === "goblin") continue;
       const ra = MONSTERS[a.kind as MonsterKind].radius;
       for (let j = i + 1; j < list.length; j++) {
         const [, b] = list[j];
-        if (b.kind === "lair") continue;
+        if (b.kind === "lair" || b.kind === "goblin") continue;
         const rb = MONSTERS[b.kind as MonsterKind].radius;
         const dx = b.x - a.x, dy = b.y - a.y;
         const d = Math.hypot(dx, dy) || 0.01;
@@ -3815,7 +4005,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   // ── C10 · Némésis ───────────────────────────────────────────
   makeNemesis(heroId: string, hero: Player, mid: string) {
     const m = this.state.monsters.get(mid);
-    if (!m || isBoss(m.kind) || m.kind === "lair" || m.kind === "scout" || m.nem) return;
+    if (!m || isBoss(m.kind) || m.kind === "lair" || m.kind === "scout" || m.kind === "goblin" || m.nem) return;
     let has = false;
     this.state.monsters.forEach((o) => { if (o.nem === heroId) has = true; });
     if (has) return;
@@ -3829,7 +4019,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   dmCost(c: number) { return Math.round(c * DM_T.cost(this.state.dmTalents)); }
 
-  monDmg(m: Monster, base: number) { return base * DM_T.monDmg(this.state.dmTalents) * (m.elite ? ELITE.dmg : 1) * (m.cry > 0 ? WARCRY.dmg : 1); }
+  monDmg(m: Monster, base: number) { return base * DM_T.monDmg(this.state.dmTalents) * (m.elite ? ELITE.dmg : 1) * (m.cry > 0 ? WARCRY.dmg : 1) * (m.lv ? unitDmg(m.lv) : 1); }
 
   dmXp(v: number) {
     const s = this.state;
@@ -4293,7 +4483,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 // ── Statistiques de fin de partie ────────────────────────────
 type HeroStat = { dmg: number; heart: number; downs: number; heal: number; lairs: number; levers: number; chests: number; champs: number };
 function newStats() {
-  return { heroes: new Map<string, HeroStat>(), dm: { dmg: 0, born: 0, lairs: 0, traps: 0, gold: 0, mana: 0, lost: 0, champs: 0, frozen: 0, thrown: 0, crateHits: 0, herses: 0, sabotaged: 0 } };
+  return { heroes: new Map<string, HeroStat>(), dm: { dmg: 0, born: 0, lairs: 0, traps: 0, gold: 0, mana: 0, lost: 0, champs: 0, frozen: 0, thrown: 0, crateHits: 0, herses: 0, sabotaged: 0, well: 0, gobLost: 0 } };
 }
 function heroStat(st: ReturnType<typeof newStats>, id: string): HeroStat {
   let h = st.heroes.get(id);

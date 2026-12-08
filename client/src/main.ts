@@ -12,7 +12,7 @@ import {
   CHAMP, CHAMP_INFO, champMax, type ChampKind,
   HERO_RENOWN, heroRankOf, heroRenownFor, legendaryCount, TRIAL, SHAPE,
   ANNEX, ANNEX_IDS, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, TIDE, NEMESIS, type DoctrineKind, type SiegeKind,
-  GRIMOIRE, MERCHANT, POWER_KEYS, powerPool, powerCdMult, CAMP, type PowerKind,
+  GRIMOIRE, MERCHANT, POWER_KEYS, powerPool, powerCdMult, CAMP, type PowerKind, UNIT_KINDS, UNIT_LV, UNIT_NAMES, UNIT_ROMAN, WELL,
 } from "../../shared/constants";
 /** Ce qu'apporte chaque rang de repaires (bannière du Maître). */
 const LAIR_PERKS = ["",
@@ -751,6 +751,16 @@ function onFx(m: any) {
   if (m.t === "equip" && m.id === room?.sessionId) toast(`Équipé : ${m.n} (${(SLOT_NAMES as Record<string, string>)[m.s] ?? "objet"})${m.o ? ` · ${m.o} reste au sol` : ""}`);
   if (m.t === "hollow" && m.id === room?.sessionId) toast("Ce mur sonne creux… reste collé contre lui.");
   if (m.t === "secret") toast(meRole === "dm" ? "Les héros ont trouvé une niche secrète." : "Niche secrète ! Un coffre doré vous attend.");
+  // ── Puits de mana et niveaux d'unités (08/12) ──
+  if (m.t === "wellon" && !m.prep) {
+    if (meRole === "dm") toast("Puits exploité : tes gobelins porteurs sortent du cœur.");
+    else banner("Le Maître exploite un puits de mana<small>Ses gobelins porteurs vont et viennent jusqu'au cœur : abattez-les pour couper sa mana</small>", 2600);
+  }
+  if (m.t === "unitup") {
+    const nm = (UNIT_NAMES as Record<string, string>)[m.k] ?? "monstres";
+    if (meRole === "dm") toast(`Tes ${nm} passent au niveau ${m.lv} : plus de PV, plus de dégâts.`);
+    else banner(`Le Maître renforce ses ${nm}<small>Niveau ${m.lv} : plus robustes, plus dangereux (et plus d'expérience à prendre)</small>`, 2400);
+  }
   if (m.t === "sluice" && meRole === "hero") toast("Les écluses s'ouvrent : le couloir est inondé, on y avance lentement.");
   if (m.t === "trial") banner(meRole === "dm" ? "L'Épreuve est éveillée<small>Ta meute d'élite défend l'autel</small>" : `L'Épreuve commence !<small>Abattez les ${m.n} monstres d'élite en ${TRIAL.time} s : deux objets rares, un seul à garder</small>`, 2600);
   if (m.t === "trialwin") banner(meRole === "dm" ? "L'Épreuve est remportée…" : "Épreuve remportée !<small>Un objet rare vous attend sur l'autel</small>", 2400);
@@ -903,6 +913,13 @@ function renderPerks(me: any) {
   });
 }
 
+const unitIcons = new Map<string, string>();
+/** Icône d'une espèce (celle du repaire), mise en cache en data URL pour les cartes du marchand. */
+function unitIcon(k: string) {
+  let u = unitIcons.get(k);
+  if (!u) { u = paletteIcon(`lair_${k}`).toDataURL(); unitIcons.set(k, u); }
+  return u;
+}
 // ── Marchand des ombres (Maître, en partie) : l'or des niveaux et des héros abattus ──
 let talKey = "";
 let shopOpen = false;
@@ -921,7 +938,10 @@ function renderTalents(s: any, me: any) {
   if ($("shop-gold").textContent !== gt) $("shop-gold").textContent = gt;
   $("btn-shop").classList.toggle("ready", run && gold >= Math.min(MERCHANT.talent, MERCHANT.rank[2], MERCHANT.slot));
   const build = buildOf(s);
-  const key = `${shopOpen}|${gold}|${build.join()}|${[...(s.rg?.ranks?.entries?.() ?? [])].join()}|${[...s.dmTalents.entries()].join()}`;
+  const mana = Math.floor(s.mana ?? 0);
+  const units = UNIT_KINDS.map((k) => s.rg?.units?.get(k) ?? 1);
+  const unitOk = UNIT_KINDS.map((_, i) => units[i] < UNIT_LV.max && mana >= UNIT_LV.cost[units[i] + 1] ? 1 : 0);
+  const key = `${shopOpen}|${gold}|${build.join()}|${[...(s.rg?.ranks?.entries?.() ?? [])].join()}|${[...s.dmTalents.entries()].join()}|${units.join()}|${unitOk.join()}`;
   if (key === talKey) return;
   talKey = key;
   const pp = $("perk-pick");
@@ -930,16 +950,25 @@ function renderTalents(s: any, me: any) {
   pp.classList.toggle("show", run && shopOpen);
   pp.querySelector("h3")!.firstChild!.textContent = "Marchand des ombres ";
   $("perk-left").textContent = `(${gold} or)`;
-  $("perk-help").textContent = `+${MERCHANT.goldPerLevel} or par niveau, +${MERCHANT.goldPerKo} par héros abattu · N pour fermer`;
+  $("perk-help").textContent = `Or : +${MERCHANT.goldPerLevel} par niveau, +${MERCHANT.goldPerKo} par héros abattu · Mana : tes puits · N pour fermer`;
   const box = $("perk-cards");
   box.replaceChildren();
-  const card = (img: string, name: string, desc: string, price: number, extra: string, onBuy: () => void) => {
+  const card = (img: string, name: string, desc: string, price: number, extra: string, onBuy: () => void, inMana = false) => {
     const el = document.createElement("button");
-    el.className = "perk tal" + (gold < price ? " poor" : "");
-    el.innerHTML = `<img src="${img}" alt=""><div><b>${name} <em>${price} or</em></b><span>${desc}</span>${extra ? `<em>${extra}</em>` : ""}</div>`;
+    el.className = "perk tal" + ((inMana ? mana : gold) < price ? " poor" : "") + (inMana ? " mana" : "");
+    el.innerHTML = `<img src="${img}" alt=""><div><b>${name} <em>${price} ${inMana ? "mana" : "or"}</em></b><span>${desc}</span>${extra ? `<em>${extra}</em>` : ""}</div>`;
     el.onclick = () => { onBuy(); play("click"); };
     box.append(el);
   };
+  // niveaux des unités (08/12) : payés en mana, la ressource des puits ; toute l'espèce en profite, monstres en jeu compris
+  UNIT_KINDS.forEach((k, i) => {
+    const lv = units[i];
+    if (lv >= UNIT_LV.max) return;
+    const nm = UNIT_NAMES[k];
+    card(unitIcon(k), `${nm[0].toUpperCase()}${nm.slice(1)} → niveau ${lv + 1}`,
+      `+${Math.round(UNIT_LV.hp * 100)} % de PV et +${Math.round(UNIT_LV.dmg * 100)} % de dégâts par niveau, pour tous tes ${nm} (ceux déjà en jeu aussi).`,
+      UNIT_LV.cost[lv + 1], `niveau ${lv}/${UNIT_LV.max}`, () => room?.send("shop", { k: "unit", id: k }), true);
+  });
   // pouvoirs du grimoire : rang suivant
   for (const k of build) {
     const r = s.rg?.ranks?.get(k) ?? 1;
@@ -1274,6 +1303,11 @@ function updateHud() {
       }
       sl.cost.textContent = `${c}`;
       sl.el.classList.toggle("poor", res < c || (sl.t.a === "lair" && lairCount(s) >= LAIR.max[lairTier(s.dmLevel)]));
+      // niveau de l'espèce produite par ce repaire (08/12), affiché sur la case
+      if (sl.t.a === "lair") {
+        const lv = s.rg?.units?.get(sl.t.k) ?? 1, nt = lv >= 2 ? `${sl.t.label} · niv. ${lv}` : sl.t.label;
+        if (sl.name.textContent !== nt) sl.name.textContent = nt;
+      }
     }
     const b0 = bossOf(s), boss = b0 && s.possessed && s.monsters.get(s.possessId) === b0 ? b0 : null;   // attaques du boss : seulement incarné
     $("dm-orders").classList.toggle("show", !!boss);
