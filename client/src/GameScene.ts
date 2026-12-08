@@ -24,7 +24,9 @@ import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbien
 import type { FloorStyle } from "./pixelart";
 import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
-import { artTexKey } from "./art";
+import { artAttackK, artTexKey } from "./art";
+/** Durée du geste d'attaque des héros (pixel art). */
+const HERO_ATK_T = 0.32;
 /** Hauteur du pixel art dans la vue du Maître, rapportée à l'ancien dessin. */
 const ART_DM_K = 1.15;
 
@@ -120,6 +122,8 @@ interface HeroView {
   bar: Phaser.GameObjects.Graphics;
   rx: number; ry: number;
   swingT: number; swingDir: number; swingAim: number; finisher: boolean;
+  /** Geste d'attaque affiché (pixel art), en secondes restantes. */
+  atkT?: number;
   lastHp: number; flashUntil: number;
   key: string; px: number; py: number; walkT: number; front: boolean;
   hurtT: number; ghostT: number; stepT: number; dashing: boolean;
@@ -137,6 +141,8 @@ interface MonView {
   rx: number; ry: number; lastHp: number; flashUntil: number;
   squash: number; born: number; walkT: number; face: number;
   kind: string; lastSt: number; lunge: number; lungeDir: number;
+  /** Avancement du geste d'attaque (0 → 1), -1 hors attaque : choisit l'image d'attaque. */
+  atkP?: number;
 }
 interface FeatView { img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; g: Phaser.GameObjects.Graphics; label?: Phaser.GameObjects.Text; deco: Phaser.GameObjects.Image[] }
 
@@ -1104,6 +1110,8 @@ export class GameScene extends Phaser.Scene {
       v.wAng = Phaser.Math.Angle.Wrap(v.wAng);
       const wAng = v.wAng;
       let recoil = 0;
+      if (v.swingT > 0.13 && !(v.atkT && v.atkT > 0.2)) v.atkT = HERO_ATK_T;
+      v.atkT = Math.max(0, (v.atkT ?? 0) - dt);
       if (v.swingT > 0) v.swingT -= dt;
       if (melee) {
         if (v.swingT > 0) {
@@ -1155,11 +1163,12 @@ export class GameScene extends Phaser.Scene {
       const fr = walking ? WALK[Math.floor(v.walkT * 9) % 4] % HERO_FRAMES : 0;
       v.body.setTexture(heroTexKey(v.key, v.dir, fr));
       // vue du Maître : pixel art « Nuit de Velours » (le héros tient déjà son arme : l'arme dessinée n'apparaît qu'en frappant)
-      const heroArt = this.role === "dm" ? artTexKey(this, p.cls, v.wAng - Math.PI / 2, walking ? v.walkT : -1) : null;
+      const heroAtk = v.atkT ? 1 - v.atkT / HERO_ATK_T : -1;
+      const heroArt = this.role === "dm" ? artTexKey(this, p.cls, v.wAng - Math.PI / 2, walking ? v.walkT : -1, heroAtk) : null;
       if (heroArt) {
-        const h0 = v.body.height;
-        v.body.setTexture(heroArt).setFlipX(false);
-        const k = (h0 * ART_DM_K) / v.body.height;
+        const h0 = v.body.height, ka = heroAtk >= 0 ? artAttackK(p.cls) : 1;
+        v.body.setTexture(heroArt).setFlipX(false).setOrigin(0.5, 1 - 0.5 / ka);
+        const k = (h0 * ART_DM_K * ka) / v.body.height;
         v.body.setScale(v.body.scaleX * k, v.body.scaleY * k);
       }
       // l'arme passe derrière le corps quand le héros tourne le dos, devant quand elle pointe vers le bas
@@ -1353,8 +1362,17 @@ export class GameScene extends Phaser.Scene {
       v.img.setTexture(mf ? `mon_${m.kind}_${mf}` : `mon_${m.kind}`);
       // vue du Maître : pixel art « Nuit de Velours » en 8 orientations, à la hauteur de l'ancien dessin
       let artK = 1;
-      const artKey = this.role === "dm" && !isChamp(m.kind) ? artTexKey(this, m.kind, m.dir - Math.PI / 2, msp > 20 ? v.walkT : -1) : null;
-      if (artKey) { const h0 = v.img.height; v.img.setTexture(artKey).setFlipX(false); artK = (h0 * ART_DM_K) / v.img.height; }
+      // geste d'attaque : armé pendant l'incantation (60 %), frappe juste après (40 %)
+      {
+        const w = this.windupOf(m, def), pr = m.st === MST.WINDUP ? Phaser.Math.Clamp(1 - Math.max(0, m.stT) / w, 0, 1) : -1;
+        v.atkP = pr >= 0 ? pr * 0.6 : v.lunge > 0 ? 0.6 + (1 - v.lunge) * 0.4 : -1;
+      }
+      const artKey = this.role === "dm" && !isChamp(m.kind) ? artTexKey(this, m.kind, m.dir - Math.PI / 2, msp > 20 ? v.walkT : -1, v.atkP ?? -1) : null;
+      if (artKey) {
+        const h0 = v.img.height, ka = (v.atkP ?? -1) >= 0 ? artAttackK(m.kind) : 1;
+        v.img.setTexture(artKey).setFlipX(false).setOrigin(0.5, 1 - 0.5 / ka);
+        artK = (h0 * ART_DM_K * ka) / v.img.height;
+      }
 
       // ── Animation d'attaque : recul pendant l'incantation, bond en avant à la frappe ──
       const wind = this.windupOf(m, def);

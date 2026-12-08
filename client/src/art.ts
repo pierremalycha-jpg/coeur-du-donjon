@@ -18,7 +18,11 @@ const SPRITES = [
 ];
 const BIOMES = ["crypt", "sewers", "cavern", "furnace"];
 
-interface Sheet { still: Tex[]; walk: Tex[][] | null }
+interface Sheet {
+  still: Tex[]; walk: Tex[][] | null;
+  /** Attaque (une ligne par orientation), plus grande que l'image fixe : k = hauteur relative. */
+  attack: Tex[][] | null; k: number;
+}
 const sheets = new Map<string, Sheet>();
 const tileSheets = new Map<string, Tex[]>();
 
@@ -69,7 +73,21 @@ async function loadSprite(k: string) {
     const n = Math.floor(walkIm.width / cell);
     walk = Array.from({ length: 8 }, (_, r) => Array.from({ length: n }, (_, f) => cut(wg!, f * cell, r * cell, box)));
   }
-  sheets.set(k, { still, walk });
+  // attaque : toile plus grande (le geste déborde), personnage centré au même endroit ;
+  // on garde les pieds alignés et le centre horizontal, la boîte grandit vers le haut et les côtés
+  let attack: Tex[][] | null = null, ka = 1;
+  const atkIm = await loadImage(`art/${k}-attack.png`).catch(() => null);
+  if (atkIm && atkIm.height % 8 === 0 && atkIm.height / 8 >= cell) {
+    const ca = atkIm.height / 8, off = (ca - cell) / 2, ag = pixels(atkIm);
+    const A = growBox([ca, ca, -1, -1], ag, atkIm.width, atkIm.height, ca);
+    const cx = (box[0] + box[2]) / 2 + off;
+    const hw = Math.max(cx - A[0], A[2] - cx, (box[2] - box[0]) / 2);
+    const ab: Box = [Math.max(0, Math.floor(cx - hw)), Math.max(0, Math.min(A[1], box[1] + off)), Math.min(ca - 1, Math.ceil(cx + hw)), box[3] + off];
+    const n = Math.floor(atkIm.width / ca);
+    attack = Array.from({ length: 8 }, (_, r) => Array.from({ length: n }, (_, f) => cut(ag, f * ca, r * ca, ab)));
+    ka = (ab[3] - ab[1] + 1) / (box[3] - box[1] + 1);
+  }
+  sheets.set(k, { still, walk, attack, k: ka });
 }
 
 /** Lance le chargement (sans bloquer le jeu). */
@@ -95,6 +113,19 @@ export function artDir(key: string, rel: number, walk = -1): Tex | null {
   return s.still[i] ?? null;
 }
 
+/**
+ * Image d'attaque (prog = 0 → 1 pendant le geste), ou null s'il n'y en a pas.
+ * k = hauteur de l'image rapportée à l'image fixe (pour garder la même échelle).
+ */
+export function artAttack(key: string, rel: number, prog: number): { tex: Tex; k: number; i: number; f: number } | null {
+  const s = sheets.get(key);
+  if (!s?.attack) return null;
+  const i = ((Math.round(-rel / (Math.PI / 4)) % 8) + 8) % 8;
+  const row = s.attack[i];
+  const f = Math.min(row.length - 1, Math.max(0, Math.floor(prog * row.length)));
+  return { tex: row[f], k: s.k, i, f };
+}
+
 /** Tuiles d'un lieu (murs, sols, plafond), ou null si elles ne sont pas (encore) chargées. */
 export function artTiles(biome: string): Tex[] | null { return tileSheets.get(biome) ?? null; }
 
@@ -102,19 +133,22 @@ export function artTiles(biome: string): Tex[] | null { return tileSheets.get(bi
  * Même image, sous forme de texture Phaser (vue du Maître, vue de dessus) :
  * la clé est créée à la demande. Renvoie null tant que l'image n'est pas chargée.
  */
-export function artTexKey(scene: Phaser.Scene, key: string, rel: number, walk = -1): string | null {
+export function artTexKey(scene: Phaser.Scene, key: string, rel: number, walk = -1, atk = -1): string | null {
   const s = sheets.get(key);
   if (!s) return null;
   const i = ((Math.round(-rel / (Math.PI / 4)) % 8) + 8) % 8;
+  if (atk >= 0 && s.attack) {
+    const a = artAttack(key, rel, atk)!;
+    const name = `art:${key}:${i}:a${a.f}`;
+    if (!scene.textures.exists(name)) scene.textures.addCanvas(name, texCanvas(a.tex));
+    return name;
+  }
   const row = walk >= 0 && s.walk ? s.walk[i] : null;
   const f = row ? Math.floor(walk * 9) % row.length : -1;
   const name = `art:${key}:${i}:${f}`;
   if (!scene.textures.exists(name)) {
     const t = row ? row[f] : s.still[i];
-    const c = document.createElement("canvas");
-    c.width = t.w; c.height = t.h;
-    c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(t.px.buffer.slice(0) as ArrayBuffer), t.w, t.h), 0, 0);
-    scene.textures.addCanvas(name, c);
+    scene.textures.addCanvas(name, texCanvas(t));
   }
   return name;
 }
@@ -136,3 +170,12 @@ export const FP_ART: Record<string, { pivot: [number, number]; tip: [number, num
   mage: { pivot: [0.66, 0.84], tip: [0.18, 0.08] },
   priest: { pivot: [0.74, 0.86], tip: [0.25, 0.15] },
 };
+
+function texCanvas(t: Tex) {
+  const c = document.createElement("canvas");
+  c.width = t.w; c.height = t.h;
+  c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(t.px.buffer.slice(0) as ArrayBuffer), t.w, t.h), 0, 0);
+  return c;
+}
+/** Hauteur relative de l'image d'attaque d'un personnage (1 s'il n'en a pas). */
+export function artAttackK(key: string) { return sheets.get(key)?.k ?? 1; }

@@ -14,7 +14,7 @@ import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITE
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
-import { FP_ART, artDir, artFp } from "./art";
+import { FP_ART, artAttack, artDir, artFp } from "./art";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
 import { PIXEL_FONT } from "./fonts";
 import { settings } from "./settings";
@@ -528,14 +528,15 @@ export class FpsMode {
       const f = m ? Number(m[1]) : 0;
       const base = `hero_${p.cls}_${p.color % 4}`;
       const atk = v.swingT > 0;
-      const hd = artDir(p.cls, d, this.walkTime("h" + id, v.rx, v.ry));
+      const ha = v.atkT ? artAttack(p.cls, d, 1 - v.atkT / 0.32) : null;
+      const hd = ha?.tex ?? artDir(p.cls, d, this.walkTime("h" + id, v.rx, v.ry));
       const tex = hd ?? this.heroTex(base, p.cls, dir, f, atk);
       if (!tex) return;
       // un allié collé à la caméra devient translucide (il ne bouche pas la vue)
       const close = Math.hypot(v.rx - cx, v.ry - cy) / TILE;
       const sp: Sprite3D = {
         tex, x: v.rx, y: v.ry, flip: hd ? false : flip, alpha: v.c.alpha * (close < 0.9 ? 0 : close < 1.8 ? 0.2 + 0.8 * (close - 0.9) / 0.9 : 1),
-        size: hd ? 1.0 : tex.h * SPRITE_K,
+        size: hd ? (ha ? ha.k : 1.0) : tex.h * SPRITE_K,
         ...(p.alive ? {} : { tint: 0x707070 }),
         ...(v.hurtT > 0.6 ? { flash: (v.hurtT - 0.6) * 2 } : {}),
         label: { name: p.alive ? p.name : `${p.name} — K.O.`, hp: p.alive ? p.hp / Math.max(1, p.maxHp) : -1, color: HERO_COLORS[p.color % 4] },
@@ -555,8 +556,10 @@ export class FpsMode {
         // regarde à gauche ou à droite de l'écran selon sa direction
         if (m.kind !== "spider" && m.kind !== "spiderling" && m.kind !== "lair") sp.flip = Math.sin(m.dir - this.yaw) < 0;
         // pixel art en 8 orientations : l'image dépend de l'angle sous lequel on voit le monstre
-        const hd = artDir(m.kind, wrap(m.dir - Math.atan2(cy - m.y, cx - m.x)), this.walkTime("m" + id, m.x, m.y));
-        if (hd) { sp.tex = hd; sp.flip = false; }
+        const mrel = wrap(m.dir - Math.atan2(cy - m.y, cx - m.x));
+        const ma = (v.atkP ?? -1) >= 0 ? artAttack(m.kind, mrel, v.atkP!) : null;
+        const hd = ma?.tex ?? artDir(m.kind, mrel, this.walkTime("m" + id, m.x, m.y));
+        if (hd) { sp.tex = hd; sp.flip = false; if (ma) sp.size = (sp.size ?? hd.h * SPRITE_K) * ma.k; }
         if (m.hp > 0 && m.hp < m.maxHp && m.kind !== "lair") sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030 };
         if (isBoss(m.kind)) sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030, boss: true };
         const champ = isChamp(m.kind);
