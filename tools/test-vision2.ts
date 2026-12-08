@@ -17,7 +17,7 @@ let stats: any = null;
 hero.onMessage("fx", (m: any) => { fx[m.t] = (fx[m.t] ?? 0) + 1; });
 dm.onMessage("fx", () => {}); dm.onMessage("mimics", () => {}); dm.onMessage("err", (m: any) => errs.push(m.m));
 hero.onMessage("stats", (m: any) => { stats = m; }); dm.onMessage("stats", () => {}); hero.onMessage("renown", () => {}); dm.onMessage("renown", () => {});
-dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" });
+dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" });
 await sleep(300);
 const s = dm.state;
 const me = () => s.players.get(hero.sessionId);

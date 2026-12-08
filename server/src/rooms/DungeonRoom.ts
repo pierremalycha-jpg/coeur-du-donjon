@@ -122,6 +122,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   natives = new Set<string>();
   nativeT = 0;
   nativeTarget = 0;
+  testCalm = false;
   hintAt = new Map<string, number>();
   mimicLoot = new Map<string, { item: Gear | "potion" | null; gold: boolean }>();   // mimique réveillée → butin rendu à sa mort
   roomT = new Map<string, number>();    // temps passé par un héros sur une salle (clé « salle:héros »)
@@ -234,6 +235,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // Raccourci réservé aux tests automatiques (jamais actif en partie normale)
     if (process.env.CDD_TEST === "1") this.onMessage("test", (_c, m: any) => {
       if (m?.gates) this.openGates();
+      // tests des anciens systèmes : donjon sans habitants ni portes scellées
+      if (m?.calm) this.testCalm = true;
       if (m?.unseal) for (const fid of [...this.leverDoors.keys()]) this.unseal(fid);
       if (typeof m?.keys === "number") this.state.rg.keys = m.keys;
       if (this.state.phase === "run" && typeof m?.heart === "number") this.openGates(), this.damageHeart(Math.max(0, this.state.heart.hp - m.heart), false);
@@ -575,6 +578,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const s = this.state, g = this.grid!, W = g.w;
     this.leverDoors.clear(); this.vaultPlan = []; this.vaults.clear(); this.hintAt.clear();
     s.rg.keys = 0;
+    if (this.testCalm) return;
     const ec = roomCenter(d.rooms[d.entrance]);
     const openT = () => g.tiles.map((t) => (t === GATE ? FLOOR : t));
     const fromE = bfs(new Grid(W, g.h, openT()), [ec]);
@@ -585,34 +589,52 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (ri >= 0) levers.push({ fid, f, ri });
     });
     const leverRoom = new Set(levers.map((l) => l.ri));
+    // une salle compte comme accessible si une de ses cases l'est (son centre peut être un pilier ou un gouffre)
+    const roomOk = (reach: Int32Array | number[], o: { x: number; y: number; w: number; h: number }) => {
+      for (let y = o.y; y < o.y + o.h; y++) for (let x = o.x; x < o.x + o.w; x++) if (reach[y * W + x] >= 0) return true;
+      return false;
+    };
+    const base0 = bfs(new Grid(W, g.h, openT()), [ec]);
+    const mustReach = d.rooms.map((o, i) => !leverRoom.has(i) && roomOk(base0, o));
     for (const L of levers) {
       const r = d.rooms[L.ri], ring: number[] = [];
       for (let y = r.y - 1; y <= r.y + r.h; y++) for (let x = r.x - 1; x <= r.x + r.w; x++)
         if (!tileInRect(x, y, r) && g.isFloor(x, y)) ring.push(y * W + x);
-      if (!ring.length) continue;
       // jamais au prix d'une autre salle coupée de l'entrée (grilles du cœur supposées levées)
-      const test = new Grid(W, g.h, openT());
-      for (const i of ring) test.tiles[i] = WALL;
-      for (const ds of this.leverDoors.values()) for (const x of ds) test.tiles[x.i] = WALL;
-      const reach = bfs(test, [ec]);
-      const ok = d.rooms.every((o, i) => leverRoom.has(i) || reach[roomCenter(o).ty * W + roomCenter(o).tx] >= 0);
-      if (!ok) continue;
+      const cuts = (cells: number[]) => {
+        const test = new Grid(W, g.h, openT());
+        for (const i of cells) test.tiles[i] = WALL;
+        for (const ds of this.leverDoors.values()) for (const x of ds) test.tiles[x.i] = WALL;
+        const reach = bfs(test, [ec]);
+        return !d.rooms.every((o, i) => !mustReach[i] || roomOk(reach, o));
+      };
+      if (!ring.length || cuts(ring)) {
+        // salle de passage : on ne ferme pas la salle, on met le levier lui-même en cage (grilles tout autour)
+        const lx = Math.floor(L.f.x / TILE), ly = Math.floor(L.f.y / TILE);
+        ring.length = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++)
+          if ((dx || dy) && g.tileAt(lx + dx, ly + dy) === FLOOR) ring.push((ly + dy) * W + lx + dx);
+        if (!ring.length || cuts(ring)) continue;
+      }
       this.leverDoors.set(L.fid, ring.map((i) => ({ i, t: g.tiles[i] })));
       let main = ring[0];
       for (const i of ring) if (fromE[i] >= 0 && (fromE[main] < 0 || fromE[i] < fromE[main])) main = i;
       for (const i of ring) g.tiles[i] = GATE;
+      const shut = new Set(ring);
+      for (const [pid, pk] of [...s.pickups.entries()]) if (shut.has(Math.floor(pk.y / TILE) * W + Math.floor(pk.x / TILE))) { s.pickups.delete(pid); this.chestItems.delete(pid); }
       L.f.lock = 1; L.f.kx = (main % W + 0.5) * TILE; L.f.ky = (Math.floor(main / W) + 0.5) * TILE;
     }
     s.tiles = g.toString();
     // coffres à clé : un par porte, dans des salles ordinaires de l'anneau des carrefours, bien réparties
     const reach = bfs(g, [ec]);
     const special = new Set(d.special.map((sp) => sp.room));
-    const cands = d.rooms.map((r, i) => ({ r, i, c: roomCenter(r) })).filter(({ r, i, c }) =>
-      i !== d.entrance && i !== d.heartRoom && !special.has(i) && r.w >= 5 && r.h >= 5 && reach[c.ty * W + c.tx] >= 0
-      && Math.hypot(c.tx - ec.tx, c.ty - ec.ty) > 10);
+    const all = d.rooms.map((r, i) => ({ r, i, c: roomCenter(r) })).filter(({ r, i }) =>
+      i !== d.entrance && i !== d.heartRoom && !special.has(i) && roomOk(reach, r));
+    let cands = all.filter(({ r, c }) => r.w >= 5 && r.h >= 5 && Math.hypot(c.tx - ec.tx, c.ty - ec.ty) > 10);
+    if (cands.length < this.leverDoors.size) cands = all;   // petite carte : on prend aussi les petites salles
     const ringOf = (c: { tx: number; ty: number }) => this.rings[c.ty * W + c.tx] ?? 1;
     const picked: { tx: number; ty: number }[] = [ec, ...levers.map((l) => roomCenter(d.rooms[l.ri]))];
-    for (let k = 0; k < this.leverDoors.size; k++) {
+    while (this.vaultPlan.length < this.leverDoors.size && cands.length) {
       let best = -1, bs = -Infinity;
       cands.forEach((o, j) => {
         const dmin = Math.min(...picked.map((q) => Math.hypot(o.c.tx - q.tx, o.c.ty - q.ty)));
@@ -623,9 +645,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const o = cands.splice(best, 1)[0];
       picked.push(o.c);
       let tx = o.c.tx, ty = o.c.ty;
-      if (!g.isFloor(tx, ty) || g.tileAt(tx, ty) !== FLOOR) {
-        for (let rr = 1; rr < 4; rr++) for (let dy = -rr; dy <= rr; dy++) for (let dx = -rr; dx <= rr; dx++)
-          if (g.tileAt(o.c.tx + dx, o.c.ty + dy) === FLOOR && (tx === o.c.tx && ty === o.c.ty)) { tx = o.c.tx + dx; ty = o.c.ty + dy; }
+      if (g.tileAt(tx, ty) !== FLOOR || reach[ty * W + tx] < 0) {
+        let found = false;
+        for (let y = o.r.y; y < o.r.y + o.r.h; y++) for (let x = o.r.x; x < o.r.x + o.r.w; x++)
+          if (g.tileAt(x, y) === FLOOR && reach[y * W + x] >= 0 && (!found || Math.hypot(x - o.c.tx, y - o.c.ty) < Math.hypot(tx - o.c.tx, ty - o.c.ty))) { tx = x; ty = y; found = true; }
+        if (!found) continue;
       }
       // pas deux coffres sur la même case
       for (const [pid, pk] of [...s.pickups.entries()]) if (Math.floor(pk.x / TILE) === tx && Math.floor(pk.y / TILE) === ty) { s.pickups.delete(pid); this.chestItems.delete(pid); }
@@ -711,6 +735,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   spawnNatives() {
     this.natives.clear();
+    if (this.testCalm) { this.nativeTarget = 0; return; }
     const nh = Math.max(1, this.countRole("hero"));
     const packs = NATIVE.packs[Math.min(NATIVE.packs.length - 1, nh - 1)];
     this.nativeTarget = packs * NATIVE.pack.length;
@@ -720,7 +745,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   }
 
   updateNatives(dt: number) {
-    if (this.gatesOpen) return;
+    if (this.gatesOpen || this.testCalm) return;
     this.nativeT -= dt;
     if (this.nativeT > 0) return;
     this.nativeT = NATIVE.refill;

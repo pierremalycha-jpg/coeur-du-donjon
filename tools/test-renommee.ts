@@ -20,7 +20,7 @@ dm.onMessage("fx", () => {}); hero.onMessage("fx", () => {}); dm.onMessage("mimi
 dm.onMessage("err", () => {}); hero.onMessage("err", () => {});
 dm.onMessage("renown", (m: any) => renown.push(m));
 hero.onMessage("renown", (m: any) => heroRenown.push(m));
-dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" });
+dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" });
 await sleep(300);
 const s = dm.state;
 const meDm = () => s.players.get(dm.sessionId), meHero = () => s.players.get(hero.sessionId);

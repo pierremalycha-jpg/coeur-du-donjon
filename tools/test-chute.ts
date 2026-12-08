@@ -17,7 +17,7 @@ for (let k = 0; k < 6 && !grid; k++) {
   dm = await client.create("dungeon", { name: "Maître" });
   hero = await client.joinById(dm.roomId, { name: "Héros" });
   for (const c of [dm, hero]) for (const t of ["fx", "mimics", "err", "stats", "renown"]) c.onMessage(t, () => {});
-  dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" }); hero.send("cls", { cls: "warrior" });
+  dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" }); hero.send("cls", { cls: "warrior" });
   await sleep(300);
   dm.send("doctrine", { k: "warlord" }); await sleep(100); dm.send("start"); await sleep(500);
   s = dm.state;

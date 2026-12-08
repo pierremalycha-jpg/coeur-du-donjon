@@ -24,7 +24,8 @@ check(`${n} héros-bots dans l'équipe (${bots.map((b: any) => b.name).join(", "
 dm.send("start");
 await sleep(500);
 check(`partie en préparation (${s.phase})`, s.phase === "prep");
-const chests0 = [...s.pickups.values()].filter((p: any) => p.kind !== "potion").length;
+const chestsLeft = () => [...s.pickups.values()].filter((p: any) => p.kind.startsWith("chest")).length;
+const chests0 = chestsLeft();
 dm.send("ready");
 await sleep(300);
 const start = { x: 0, y: 0 };
@@ -36,11 +37,11 @@ while (s.phase === "run" && Date.now() - t0 < secs * 1000) {
   for (const b of bots as any[]) maxD = Math.max(maxD, Math.hypot(b.x - start.x, b.y - start.y));
   if (Math.round((Date.now() - t0) / 1000) % 15 === 0) {
     const levers = [...s.features.values()].filter((f: any) => f.kind === "lever");
-    console.log(`t=${Math.round(s.runTime - s.timer)}s cœur=${Math.round(s.heart.hp)}/${s.heart.maxHp} leviers ${levers.filter((f: any) => f.v >= 2).length}/${levers.length} coffres restants ${[...s.pickups.values()].filter((p: any) => p.kind !== "potion").length}/${chests0} | `
+    console.log(`t=${Math.round(s.runTime - s.timer)}s cœur=${Math.round(s.heart.hp)}/${s.heart.maxHp} leviers ${levers.filter((f: any) => f.v >= 2).length}/${levers.length} coffres restants ${chestsLeft()}/${chests0} · clés ${s.rg.keys} · portes ${levers.filter((f: any) => f.lock).length} · coffres à clé ${[...s.pickups.values()].filter((p: any) => p.kind === "chest_key").length} | `
       + bots.map((b: any) => `${b.cls} niv${b.level} ${Math.round(b.hp)}PV${b.alive ? "" : " KO"}`).join(" · "));
   }
 }
-const chests1 = [...s.pickups.values()].filter((p: any) => p.kind !== "potion").length;
+const chests1 = chestsLeft();
 check(`les bots se sont éloignés de l'entrée (${Math.round(maxD)} px)`, maxD > 600);
 check(`des coffres ont été ouverts (${chests0 - chests1})`, chests1 < chests0);
 check(`au moins un levier actionné (${fx.lever ?? 0})`, (fx.lever ?? 0) > 0);

@@ -18,7 +18,7 @@ for (const r of [dm, hero]) for (const t of ["mimics", "err", "stats"]) r.onMess
 dm.onMessage("fx", () => {});
 const s = dm.state;
 const me = () => s.players.get(hero.sessionId);
-dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" }); await sleep(200);
+dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" }); await sleep(200);
 hero.send("cls", { cls: "ranger" });
 hero.send("rdy", { on: true }); dm.send("rdy", { on: true }); await sleep(4500);
 dm.send("ready"); await sleep(400);

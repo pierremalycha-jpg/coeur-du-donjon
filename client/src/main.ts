@@ -716,7 +716,8 @@ function banner(html: string, ms = 2200, icon = "") {
 
 function onFx(m: any) {
   if (m.t === "go") banner("Les portes du donjon s'ouvrent !<small>Détruisez le cœur avant la fin du temps</small>", 2200, "ic-time");
-  if (m.t === "down" && m.id === room?.sessionId) banner(`K.O. !<small>Retour à l'entrée dans quelques secondes…</small>`, 2500, "ic-heart");
+  if (m.t === "down" && m.id === room?.sessionId) { let lv = false; room?.state.features?.forEach((f: any) => { if (f.kind === "lever" && f.v >= 2) lv = true; });
+    banner(`K.O. !<small>Retour ${lv ? "au dernier levier actionné" : "à l'entrée"} dans quelques secondes…</small>`, 2500, "ic-heart"); }
   const meRole = room?.state.players.get(room.sessionId)?.role;
   if (m.t === "fall" && m.id === room?.sessionId) banner("Une trappe !<small>Tu es retombé à l'entrée du donjon… (l'esquive passe par-dessus)</small>", 2400);
   const bn = (k: string) => MONSTERS[(isBoss(k) ? k : "boss") as BossKind].name;

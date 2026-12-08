@@ -21,7 +21,7 @@ dm.onMessage("mimics", () => {}); dm.onMessage("renown", () => {});
 hero.onMessage("fx", () => {}); hero.onMessage("mimics", () => {}); hero.onMessage("err", () => {});
 let bytes = 0;
 hero.connection?.transport?.ws?.addEventListener?.("message", (e: any) => { bytes += e.data?.byteLength ?? e.data?.length ?? 0; });
-dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" }); hero.send("cls", { cls: "warrior" });
+dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" }); hero.send("cls", { cls: "warrior" });
 await sleep(300);
 dm.send("start"); await sleep(500);
 const s = dm.state;
@@ -30,7 +30,7 @@ const ent = bfs(grid, [{ tx: Math.floor(s.entranceX / TILE), ty: Math.floor(s.en
 const lairs = () => [...s.monsters.entries()].filter(([, m]: any) => m.kind === "lair") as [string, any][];
 // tuiles de sol sec loin de l'entrée et du cœur, espacées les unes des autres
 const spots: { x: number; y: number }[] = [];
-for (let i = 0; i < ent.length && spots.length < LAIR.max[3] + 4; i += 3) {
+for (let i = 0; i < ent.length && spots.length < LAIR.max[3] + 4; i++) {
   if (ent[i] < 35 || grid.tiles[i] !== 1) continue;
   const x = (i % grid.w + 0.5) * TILE, y = (Math.floor(i / grid.w) + 0.5) * TILE;
   if (Math.hypot(x - s.heart.x, y - s.heart.y) < 4 * TILE) continue;
