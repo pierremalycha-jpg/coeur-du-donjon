@@ -559,8 +559,8 @@ body.desktop .desktop-only { display: inline-block; }
 .ready-status { margin-right: auto; margin-left: 12px; color: #c9a0ff; font-size: 13px; align-self: center; }
 #lobby li.ready::after { content: " ✓ prêt"; color: #7fe0a0; font-size: 12px; }
 #build-pick kbd { font: inherit; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; margin-left: 4px; }
-#perk-pick.dm { width: 380px; max-height: 72vh; left: 14px; right: auto; top: 110px; transform: none; animation: none; }
-#perk-pick.dm #perk-cards { overflow-y: auto; max-height: 60vh; }
+#perk-pick.dm { width: 380px; max-height: 64vh; left: 14px; right: auto; top: 110px; transform: none; animation: none; }
+#perk-pick.dm #perk-cards { overflow-y: auto; max-height: 52vh; }
 /* au camp : à gauche, sous la liste de l'équipe (la minimap occupe le coin haut-droit) */
 #perk-pick.camp { width: 290px; left: 14px; right: auto; top: 140px; transform: none; gap: 4px; animation: none; }
 #perk-pick.camp #perk-cards { gap: 3px; }
