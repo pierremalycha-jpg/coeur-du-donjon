@@ -21,7 +21,7 @@ import type { HeroDir } from "./pixelart";
 import { PIXEL_FONT } from "./fonts";
 import { LOOKS } from "./biomes";
 import { installPostFx, type GlowPipeline, type ToonPipeline } from "./postfx";
-import { footstep, play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbience, stopMusic } from "./sfx";
+import { footstep, play, playPan, setListener, setMusicLevel, startAmbience, startMusic, stopAmbience, stopMusic } from "./sfx";
 import type { FloorStyle } from "./pixelart";
 import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
@@ -1192,10 +1192,18 @@ export class GameScene extends Phaser.Scene {
       if (fin) { this.localCombo = 0; this.localComboT = 0; }
     }
     this.playSwing(this.me, aim, fin);
-    this.fps.onSwing(fin, cls);
     const atk = classOf(cls).attack;
-    play(atk === "arrow" ? "arrow" : atk === "fire" ? "fire" : fin ? "heavySwing" : "swing");
+    // mêlée : coups alternés (droite → gauche, puis revers gauche → droite), le coup final tombe d'en haut
+    const side = atk !== "melee" ? -1 : fin ? 0 : (this.swingAlt = -this.swingAlt);
+    this.fps.onSwing(fin, cls, side);
+    if (atk === "melee" && this.fps.active) {
+      // la lame siffle en traversant l'écran (stéréo dans le sens du geste), sous le froissement d'origine
+      playPan(fin ? "bladeHeavy" : "blade", 1, side * 0.45, fin ? 70 : 25);
+      play(fin ? "heavySwing" : "swing", undefined, 0.45);
+    } else play(atk === "arrow" ? "arrow" : atk === "fire" ? "fire" : fin ? "heavySwing" : "swing");
   }
+  /** Sens du prochain coup de mêlée (+1 / -1), alterné à chaque coup. */
+  swingAlt = 1;
 
   updateFreeCamera(dt: number) {
     const k = this.keys, cam = this.cameras.main;
@@ -1400,6 +1408,7 @@ export class GameScene extends Phaser.Scene {
         // départ d'esquive : nuage de poussière + souffle
         this.burst(v.rx, v.ry + 12, 0x9a8a7a, 7, 90);
         play("dash", { x: v.rx, y: v.ry }, id === this.me ? 0.8 : 0.4);
+        if (id === this.me) { playPan("dashAir", 0.9); this.fps.onDash(); }
       }
       v.dashing = dashing;
       if (dashing && seenH) {
@@ -3285,6 +3294,8 @@ export class GameScene extends Phaser.Scene {
           this.sparks(m.x, m.y + 6, m.dx ?? 0, m.dy ?? 0, crit ? 0xffc060 : 0xfff2c0, crit ? 12 : 6, crit ? 260 : 170);
           if (this.heroCanSee(m.x, m.y)) playFx(this, "impact", m.x, m.y + 6, { size: crit ? 40 : 26, rot: Math.random() * 6.28, start: 1, alpha: 0.9 });
           play(crit ? "crit" : "hit", m, mine ? 1 : 0.55);
+          // notre coup : une basse qui donne du poids, un craquement sur un critique
+          if (mine) { playPan("thud", crit ? 1 : 0.75); if (crit) playPan("crunch", 0.85, 0, 15); }
         }
         if (mine) {
           this.fps.onHitConfirm(crit, m.x, m.y, m.dx ?? 0, m.dy ?? 0);
