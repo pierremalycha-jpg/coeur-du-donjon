@@ -81,6 +81,8 @@ export const Monster = schema({
   sub: t.string().default(""),            // repaire : espèce produite (grunt | archer | brute | necro) ; Main du Maître : héros tenu
   down: t.float32().default(0),           // s à terre (renversé par un coup de pied)
   life: t.float32().default(0),           // Main du Maître : s avant qu'elle reparte
+  lv: t.uint8().default(0),               // niveau d'unité (1–5) donné par le Maître, 0 = sans niveau (natifs, boss…)
+  load: t.uint8().default(0),             // gobelin porteur : 1 = chargé de mana
 }, "Monster");
 export type Monster = SchemaType<typeof Monster>;
 
@@ -192,6 +194,7 @@ export const Reign = schema({
   go: t.float32().default(0),              // salon : s avant le lancement (tout le monde est prêt), 0 = pas de compte à rebours
   keys: t.uint8().default(0),              // clés en poche des héros (une ouvre la porte scellée d'un levier)
   cdHand: t.float32().default(0),          // recharge de la Main du Maître
+  units: t.map("uint8"),                   // niveau des unités du Maître par espèce (absent = 1)
   chokes: t.string().default(""),          // seuils à herse « tx,ty;… » (milieux, en tuiles), désignés par le générateur
 }, "Reign");
 export type Reign = SchemaType<typeof Reign>;

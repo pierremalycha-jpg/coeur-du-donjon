@@ -103,8 +103,8 @@ export function installMinimap(scene: GameScene) {
     box.classList.toggle("big", on);
     body.classList.toggle("mm-big", on);
     legend.innerHTML = !on ? "" : role === "dm"
-      ? `<span><i class="lg hero"></i>Héros</span><span><i class="lg mon"></i>Monstres</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg mimic"></i>Mimiques</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg key"></i>Clés et portes</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg scout"></i>Pillards</span><span class="hint">Clic : y aller · Tab : fermer</span>`
-      : `<span><i class="lg me"></i>Toi</span><span><i class="lg hero"></i>Équipe</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg scout"></i>Pillards</span><span><i class="lg exit"></i>Sortie</span><span class="hint">Tab : fermer la fiche</span>`;
+      ? `<span><i class="lg hero"></i>Héros</span><span><i class="lg mon"></i>Monstres</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg mimic"></i>Mimiques</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg key"></i>Clés et portes</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg well"></i>Puits de mana</span><span><i class="lg scout"></i>Pillards</span><span class="hint">Clic : y aller · Tab : fermer</span>`
+      : `<span><i class="lg me"></i>Toi</span><span><i class="lg hero"></i>Équipe</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg well"></i>Puits du Maître</span><span><i class="lg scout"></i>Pillards</span><span><i class="lg exit"></i>Sortie</span><span class="hint">Tab : fermer la fiche</span>`;
   }
 
   // Tab : agrandir / réduire ; Échap ferme la grande carte avant le menu de pause
@@ -178,6 +178,15 @@ export function installMinimap(scene: GameScene) {
     });
     // leviers, salle au trésor
     s.features.forEach((f: any) => {
+      // puits de mana (08/12) : connus du Maître ; un puits exploité est signalé aux héros (ils peuvent couper la source)
+      if (f.kind === "well") {
+        if (role === "hero" && f.v < 1 && !seenAt(f.x, f.y)) return;
+        const on = f.v >= 1;
+        ctx.beginPath(); ctx.arc(P(f.x), P(f.y), 6 * K, 0, Math.PI * 2);
+        ctx.fillStyle = on ? `rgba(96, 176, 255, ${0.7 + 0.3 * blink})` : "#3a5a80"; ctx.fill();
+        ctx.lineWidth = 2 * K; ctx.strokeStyle = "#000"; ctx.stroke();
+        return;
+      }
       if (f.kind !== "lever" || !seenAt(f.x, f.y)) return;
       const done = f.v >= 2;
       ctx.beginPath(); ctx.arc(P(f.x), P(f.y), 9 * K, 0, Math.PI * 2);
@@ -208,6 +217,7 @@ export function installMinimap(scene: GameScene) {
       }
       // les pillards sont repérés partout : les héros doivent pouvoir les intercepter
       if (m.kind === "scout") { dot(m.x, m.y, 3.5, `rgba(255, 120, 60, ${0.6 + 0.4 * blink})`, "#000"); return; }
+      if (m.kind === "goblin") { if (role === "hero" && !scene.heroCanSee(m.x, m.y)) return; dot(m.x, m.y, 2.5, m.load ? "#8fd0ff" : "#5a8fb0", "#000"); return; }
       if (role === "hero" && !scene.heroCanSee(m.x, m.y)) return;
       if (isBoss(m.kind)) dot(m.x, m.y, 7, "#c03cff", "#000");
       else if (isChamp(m.kind)) dot(m.x, m.y, 5, "#" + CHAMP_INFO[m.kind as ChampKind].tint.toString(16).padStart(6, "0"), "#000");

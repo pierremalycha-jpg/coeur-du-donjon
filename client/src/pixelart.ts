@@ -997,6 +997,7 @@ MON.scout = [
   [...SCOUT_TOP, ".....nn..nn.....", "....nn....nn....", "....kk....kk....", "................"],
   [...SCOUT_TOP, "......nnnn......", "......nn.n......", ".....kk..kk.....", "................"],
 ];
+MON.goblin = MON.scout;
 
 
 Object.assign(ITEMS, {

@@ -30,7 +30,8 @@
     "test:vision3": "tsx tools/test-vision3.ts",
     "test:build": "tsx tools/test-build.ts",
     "test:retours": "tsx tools/test-retours.ts",
-    "test:pied-main": "tsx tools/test-pied-main.ts"
+    "test:pied-main": "tsx tools/test-pied-main.ts",
+    "test:puits": "tsx tools/test-puits.ts"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",
