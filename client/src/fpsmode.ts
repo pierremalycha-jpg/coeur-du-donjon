@@ -16,7 +16,7 @@ import { WALL, CHASM, lineOfSight } from "../../shared/dungeon";
 const CAM_WALL = 26;
 import { FpsView, SPRITE_K, EYE_H, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
-import { FP_ART, artAttack, artDir, seedOf, artFp, artDeath, artHurt } from "./art";
+import { FP_ART, artAttack, artDir, seedOf, artFp, artDeath, artHurt, artKick, artDown, KICK_ANIM_T } from "./art";
 import { fxZ } from "./vfx";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
 import { PIXEL_FONT } from "./fonts";
@@ -576,7 +576,7 @@ export class FpsMode {
       const f = m ? Number(m[1]) : 0;
       const base = `hero_${p.cls}_${p.color % 4}`;
       const atk = v.swingT > 0;
-      const ha = v.atkT ? artAttack(p.cls, d, 1 - v.atkT / 0.32) : null;
+      const ha = v.kickT ? artKick(p.cls, d, 1 - v.kickT / KICK_ANIM_T) : v.atkT ? artAttack(p.cls, d, 1 - v.atkT / 0.32) : null;
       const hdd = !p.alive ? artDeath(p.cls, d, Math.min(0.999, (sc.time.now - (v.deadAt ?? sc.time.now)) / 600)) : null;
       const hd = hdd?.tex ?? ha?.tex ?? artDir(p.cls, d, this.walkTime("h" + id, v.rx, v.ry), seedOf(id));
       const tex = hd ?? this.heroTex(base, p.cls, dir, f, atk);
@@ -615,7 +615,7 @@ export class FpsMode {
         if (m.down > 0 && !isBoss(m.kind) && !isChamp(m.kind)) {
           const full = m.kind === "brute" ? KICK.downBrute : m.kind === "scout" ? KICK.downScout : KICK.down;
           const fallP = Math.min(1, (full - m.down) / 0.3), riseP = Math.min(1, m.down / 0.35);
-          const a = artDeath(m.kind, mrel, 0.82 * Math.min(fallP, riseP));
+          const a = artDown(m.kind, mrel, full, m.down);
           if (a) { const base = this.monSize.get(id) ?? sp.size ?? 0.9; sp.tex = a.tex; sp.flip = a.flip; sp.size = base * a.k; }
           else sp.size = (sp.size ?? 0.9) * (1 - 0.45 * Math.min(fallP, riseP));
         }

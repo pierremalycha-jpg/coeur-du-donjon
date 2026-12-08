@@ -25,7 +25,7 @@ import { footstep, play, setListener, setMusicLevel, startAmbience, startMusic, 
 import type { FloorStyle } from "./pixelart";
 import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
-import { applyObjArt, artAttackK, artSpecial, objAnimKey, artTexKey, seedOf, artExtraKey } from "./art";
+import { applyObjArt, artAttackK, artSpecial, objAnimKey, artTexKey, seedOf, artExtraKey, KICK_ANIM_T } from "./art";
 import { preloadFx, makeFxAnims, playFx, hasFx } from "./vfx";
 /** Durée du geste d'attaque des héros (pixel art). */
 const HERO_ATK_T = 0.32;
@@ -146,6 +146,8 @@ interface HeroView {
   swingT: number; swingDir: number; swingAim: number; finisher: boolean;
   /** Geste d'attaque affiché (pixel art), en secondes restantes. */
   atkT?: number;
+  /** Coup de pied affiché (pixel art), en secondes restantes. */
+  kickT?: number;
   lastHp: number; flashUntil: number;
   key: string; px: number; py: number; walkT: number; front: boolean;
   hurtT: number; ghostT: number; stepT: number; dashing: boolean;
@@ -1300,6 +1302,7 @@ export class GameScene extends Phaser.Scene {
       let recoil = 0;
       if (v.swingT > 0.13 && !(v.atkT && v.atkT > 0.2)) v.atkT = HERO_ATK_T;
       v.atkT = Math.max(0, (v.atkT ?? 0) - dt);
+      v.kickT = Math.max(0, (v.kickT ?? 0) - dt);
       if (v.swingT > 0) v.swingT -= dt;
       if (melee) {
         if (v.swingT > 0) {
@@ -1354,7 +1357,8 @@ export class GameScene extends Phaser.Scene {
       const heroAtk = v.atkT ? 1 - v.atkT / HERO_ATK_T : -1;
       const heroArt = this.role === "dm" ? artTexKey(this, p.cls, v.wAng - Math.PI / 2, walking ? v.walkT : -1, heroAtk, seedOf(id)) : null;
       if (!p.alive) v.deadAt ??= this.time.now; else v.deadAt = undefined;
-      const heroDeath = heroArt && !p.alive ? artExtraKey(this, p.cls, "death", v.wAng - Math.PI / 2, Math.min(0.999, (this.time.now - v.deadAt!) / 600)) : null;
+      const heroDeath = heroArt && !p.alive ? artExtraKey(this, p.cls, "death", v.wAng - Math.PI / 2, Math.min(0.999, (this.time.now - v.deadAt!) / 600))
+        : heroArt && v.kickT ? artExtraKey(this, p.cls, "kick", v.wAng - Math.PI / 2, 1 - v.kickT / KICK_ANIM_T) : null;
       if (heroArt) {
         const h0 = v.body.height, ka = heroDeath ? heroDeath.k : heroAtk >= 0 ? artAttackK(p.cls) : 1;
         v.body.setTexture(heroDeath ? heroDeath.name : heroArt).setFlipX(heroDeath?.flip ?? false).setOrigin(0.5, 1 - 0.5 / ka);
@@ -1485,6 +1489,7 @@ export class GameScene extends Phaser.Scene {
     if (!v) return;
     v.aimHold = Math.max(v.aimHold, 0.35);
     v.swingAim = aim;
+    v.kickT = KICK_ANIM_T; v.atkT = 0;
     const g = this.add.graphics().setDepth(21).setPosition(v.rx, v.ry);
     const r = KICK.reach + HERO.radius + 6, arc = KICK.halfArc * 0.8;
     g.fillStyle(0xe8d8b0, 0.32).slice(0, 0, r, aim - arc, aim + arc, false).fillPath();
@@ -1649,11 +1654,14 @@ export class GameScene extends Phaser.Scene {
       if (v.hpSeen !== undefined && m.hp < v.hpSeen) v.hurtAt = this.time.now;
       v.hpSeen = m.hp;
       const hurtP = v.hurtAt !== undefined && (v.atkP ?? -1) < 0 ? (this.time.now - v.hurtAt) / 320 : 2;
-      const artHurtK = this.role === "dm" && !isChamp(m.kind) && hurtP < 1 ? artExtraKey(this, m.kind, "hurt", m.dir - Math.PI / 2, hurtP) : null;
+      // renversé par un coup de pied : chute, à terre, puis relevé (pixel art)
+      const downFull = m.kind === "brute" ? KICK.downBrute : m.kind === "scout" ? KICK.downScout : KICK.down;
+      const artDownK = this.role === "dm" && m.down > 0 && !isChamp(m.kind) && !isBoss(m.kind) && m.kind !== "hand" ? artExtraKey(this, m.kind, "down", m.dir - Math.PI / 2, downFull, m.down) : null;
+      const artHurtK = artDownK ?? (this.role === "dm" && !isChamp(m.kind) && hurtP < 1 ? artExtraKey(this, m.kind, "hurt", m.dir - Math.PI / 2, hurtP) : null);
       const artKey = artHurtK ? artHurtK.name : this.role === "dm" && !isChamp(m.kind) ? artTexKey(this, m.kind, m.dir - Math.PI / 2, msp > 20 ? v.walkT : -1, v.atkP ?? -1, seedOf(id)) : null;
       if (artKey) {
         const h0 = v.img.height, ka = artHurtK ? artHurtK.k : (v.atkP ?? -1) >= 0 ? artAttackK(m.kind) : 1;
-        v.img.setTexture(artKey).setFlipX(false).setOrigin(0.5, 1 - 0.5 / ka);
+        v.img.setTexture(artKey).setFlipX(artDownK?.flip ?? false).setOrigin(0.5, 1 - 0.5 / ka);
         artK = (h0 * ART_DM_K * ka) / v.img.height;
       }
 
@@ -1682,10 +1690,10 @@ export class GameScene extends Phaser.Scene {
       // renversé par un coup de pied : couché sur le flanc, puis se relève
       v.downK = (v.downK ?? 0) + ((m.down > 0.25 ? 1 : 0) - (v.downK ?? 0)) * lerpK(dt, m.down > 0.25 ? 22 : 9);
       if (v.downK > 0.02) {
-        dy += 5 * v.downK;
+        if (!artDownK) dy += 5 * v.downK;
         if (m.down > 0 && Math.random() < dt * 6 && this.heroCanSee(v.rx, v.ry)) this.ember(v.rx + (Math.random() - 0.5) * 14, v.ry - 10, 0xfff0a0, 14);
       }
-      v.img.setAngle((v.face < 0 ? -1 : 1) * 84 * v.downK);
+      v.img.setAngle(artDownK ? 0 : (v.face < 0 ? -1 : 1) * 84 * v.downK);
       v.img.setPosition(v.rx + dx, v.ry + dy).setDepth(air > 4 ? 40 : 15);
 
       if (m.hp < v.lastHp) { v.flashUntil = this.time.now + 70; v.squash = 1; }

@@ -27,6 +27,9 @@ interface Sheet {
   /** Chute mortelle (ligne 0 de face, ligne 1 de profil vers l'est) et coup encaissé (de face). */
   death: { rows: Tex[][]; k: number } | null;
   hurt: { row: Tex[]; k: number } | null;
+  /** Coup de pied (héros, 8 orientations) et relevé après une chute (monstres, de face / de profil est). */
+  kick: { rows: Tex[][]; k: number } | null;
+  getup: { rows: Tex[][]; k: number } | null;
 }
 /** Personnages dont la chute de profil est ratée (couleurs) : on garde celle de face. */
 const DEATH_FRONT_ONLY = new Set(["necro", "ranger"]);
@@ -114,7 +117,9 @@ async function loadSprite(k: string) {
   };
   const death = await extra("death", 2);
   const h = await extra("hurt", 1);
-  sheets.set(k, { still, walk, idle, attack, k: ka, death, hurt: h ? { row: h.rows[0], k: h.k } : null });
+  const kick = await extra("kick", 8);
+  const getup = await extra("getup", 2);
+  sheets.set(k, { still, walk, idle, attack, k: ka, death, hurt: h ? { row: h.rows[0], k: h.k } : null, kick, getup });
 }
 
 /** Lance le chargement (sans bloquer le jeu). */
@@ -225,9 +230,40 @@ export function artHurt(key: string, rel: number, prog: number): { tex: Tex; k: 
   const row = s.hurt.row;
   return { tex: row[Math.min(row.length - 1, Math.max(0, Math.floor(prog * row.length)))], k: s.hurt.k };
 }
-/** Texture Phaser d'une image de chute ou de coup encaissé (vue du Maître). */
-export function artExtraKey(scene: Phaser.Scene, key: string, kind: "death" | "hurt", rel: number, prog: number): { name: string; k: number; flip: boolean } | null {
-  const a = kind === "death" ? artDeath(key, rel, prog) : artHurt(key, rel, prog);
+/** Coup de pied d'un héros (prog = 0 → 1), dans ses 8 orientations. */
+export function artKick(key: string, rel: number, prog: number): { tex: Tex; k: number } | null {
+  const s = sheets.get(key);
+  if (!s?.kick) return null;
+  const i = ((Math.round(-rel / (Math.PI / 4)) % 8) + 8) % 8;
+  const row = s.kick.rows[i];
+  return { tex: row[Math.min(row.length - 1, Math.max(0, Math.floor(prog * row.length)))], k: s.kick.k };
+}
+/** Durée du coup de pied affiché (s). */
+export const KICK_ANIM_T = 0.42;
+/** Durée du relevé (s) à la fin d'une chute par coup de pied. */
+export const GETUP_T = 0.45;
+/**
+ * Monstre renversé par un coup de pied : chute (images de mort, sans la dernière), reste couché,
+ * puis se relève (images de relevé PixelLab, sinon la chute à l'envers).
+ * full = durée totale à terre, down = temps restant.
+ */
+export function artDown(key: string, rel: number, full: number, down: number): { tex: Tex; k: number; flip: boolean } | null {
+  const s = sheets.get(key);
+  if (!s?.death) return null;
+  const fallP = Math.min(1, (full - down) / 0.3);
+  if (s.getup && down < GETUP_T) {
+    const i = ((Math.round(-rel / (Math.PI / 4)) % 8) + 8) % 8;
+    const side = i === 2 || i === 6;
+    const row = s.getup.rows[side ? 1 : 0];
+    const p = 1 - down / GETUP_T;
+    return { tex: row[Math.min(row.length - 1, Math.max(0, Math.floor(p * row.length)))], k: s.getup.k, flip: side && i === 6 };
+  }
+  const riseP = s.getup ? 1 : Math.min(1, down / 0.35);
+  return artDeath(key, rel, 0.82 * Math.min(fallP, riseP));
+}
+/** Texture Phaser d'une image de chute, de coup encaissé, de coup de pied ou de relevé (vue du Maître). */
+export function artExtraKey(scene: Phaser.Scene, key: string, kind: "death" | "hurt" | "kick" | "down", rel: number, prog: number, down = 0): { name: string; k: number; flip: boolean } | null {
+  const a = kind === "death" ? artDeath(key, rel, prog) : kind === "hurt" ? artHurt(key, rel, prog) : kind === "kick" ? artKick(key, rel, prog) : artDown(key, rel, prog, down);
   if (!a) return null;
   const id = `art:${key}:${kind}:${keyOfTex(a.tex)}`;
   if (!scene.textures.exists(id)) scene.textures.addCanvas(id, texCanvas(a.tex));
