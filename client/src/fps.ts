@@ -49,6 +49,8 @@ export interface Sprite3D {
   fill?: number;               // 0xRRGGBB : silhouette unie (teinte pleine de Phaser)
   wk?: number;                 // facteur de largeur (écrasement)
   aura?: number;               // 0xRRGGBB : liseré lumineux (monstre incarné par le Maître)
+  edge?: number;               // 0xRRGGBB : contour sombre (créatures : se détachent du décor)
+  lit?: number;                // éclairage minimal (0..1) au bord de la lanterne (0,4 par défaut)
   /** Nom et barre de vie à afficher au-dessus (dessinés par l'interface). */
   label?: { name: string; hp: number; color: number; boss?: boolean; foe?: boolean };
   /** Retourné par render : position à l'écran (pour les étiquettes HTML). */
@@ -98,6 +100,15 @@ const PLANE = 0.8;        // demi-largeur du plan caméra par défaut (≈ 77° 
 
 /** Demi-largeur du plan caméra pour un champ de vision horizontal donné (degrés). */
 export const planeForFov = (deg: number) => Math.tan(Math.max(40, Math.min(130, deg)) * Math.PI / 360);
+/**
+ * Part de projection « cylindrique » mêlée à la projection plane (type Panini, comme les FOV larges des jeux
+ * récents) : 0 jusqu'à 85°, puis jusqu'à 0,65 à 110°. En plan pur, un grand champ étire les bords (murs latéraux
+ * qui défilent trop vite, sprites écrasés au centre) : la vue semble glisser de biais. La part cylindrique garde
+ * les verticales droites et l'horizon plat, grossit le centre (les ennemis restent lisibles) et tasse les bords.
+ */
+export const paniniForFov = (deg: number) => Math.max(0, Math.min(1, (deg - 85) / 25)) * 0.65;
+/** En deçà (tuiles), un sprite est dessiné comme s'il était à cette distance : un monstre collé ne bouche plus tout l'écran. */
+const SPRITE_NEAR = 1.0;
 
 export class FpsView {
   readonly canvas: HTMLCanvasElement;
@@ -110,6 +121,12 @@ export class FpsView {
   private proj: number;
   /** Demi-largeur du plan caméra (règle le champ de vision). */
   private plane = PLANE;
+  /** Part cylindrique de la projection (0 : plane), et par colonne : tangente du rayon et échelle verticale. */
+  private pan = 0;
+  private colTan: Float32Array;
+  private colV: Float32Array;
+  private rdx: Float32Array;
+  private rdy: Float32Array;
 
   private grid?: Grid;
   private walls: Tex[] = [];
@@ -148,12 +165,44 @@ export class FpsView {
     this.buf = new Uint32Array(this.img.data.buffer);
     this.depth = new Float32Array(W * H);
     this.colDepth = new Float32Array(W);
+    this.colTan = new Float32Array(W); this.colV = new Float32Array(W);
+    this.rdx = new Float32Array(W); this.rdy = new Float32Array(W);
+    this.setFov(2 * Math.atan(PLANE) * 180 / Math.PI);
   }
 
   destroy() { this.canvas.remove(); }
 
   /** Champ de vision horizontal (degrés). */
-  setFov(deg: number) { this.plane = planeForFov(deg); this.proj = (this.W / 2) / this.plane; }
+  setFov(deg: number) {
+    const W = this.W, pl = planeForFov(deg), s = paniniForFov(deg);
+    const hf = Math.max(40, Math.min(130, deg)) * Math.PI / 360;
+    this.plane = pl; this.pan = s;
+    // échelle au centre : pixels par unité de tangente (plan pur : W/2/plane)
+    this.proj = (W / 2) / (pl + (hf - pl) * s);
+    for (let x = 0; x < W; x++) {
+      const cx = 2 * x / W - 1;
+      if (s === 0) { this.colTan[x] = cx * pl; this.colV[x] = this.proj; continue; }
+      const th = Math.atan(cx * pl) * (1 - s) + cx * hf * s;
+      this.colTan[x] = Math.tan(th);
+      this.colV[x] = this.proj * (1 + (Math.cos(th) - 1) * s);   // cylindrique : la hauteur suit 1 / distance réelle
+    }
+  }
+  /** Colonne d'écran (fractionnaire) d'une direction de tangente t (latéral / profondeur). */
+  private screenX(t: number) {
+    const W = this.W;
+    if (this.pan === 0) return W / 2 * (1 + t / this.plane);
+    const c = this.colTan;
+    if (t <= c[0]) return (t - c[0]) / (c[1] - c[0]);
+    if (t >= c[W - 1]) return W - 1 + (t - c[W - 1]) / (c[W - 1] - c[W - 2]);
+    let lo = 0, hi = W - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= t) lo = m; else hi = m; }
+    return lo + (t - c[lo]) / (c[hi] - c[lo]);
+  }
+  /** Échelle verticale (px par unité à profondeur 1) dans la colonne sx. */
+  private vAt(sx: number) {
+    if (this.pan === 0) return this.proj;
+    return this.colV[Math.max(0, Math.min(this.W - 1, Math.round(sx)))];
+  }
   /** Pixels de projection par unité à distance 1 (pour convertir un angle de regard vertical en décalage d'horizon). */
   get focal() { return this.proj; }
 
@@ -166,10 +215,11 @@ export class FpsView {
   project(x: number, y: number, z = 0): { sx: number; sy: number; scale: number; d: number } | null {
     const c = this.cam;
     const ox = x / TILE - c.px, oy = y / TILE - c.py;
-    const inv = 1 / (c.plx * c.dy - c.dx * c.ply);
-    const lat = inv * (c.dy * ox - c.dx * oy), d = inv * (-c.ply * ox + c.plx * oy);
+    // latéral (vers la droite) et profondeur, en tuiles
+    const lat = -c.dy * ox + c.dx * oy, d = c.dx * ox + c.dy * oy;
     if (d < 0.2) return null;
-    return { sx: this.W / 2 * (1 + lat / d / this.plane), sy: c.hor + (c.eye - z) * this.proj / d, scale: this.proj / d, d };
+    const sx = this.screenX(lat / d), v = this.vAt(sx);
+    return { sx, sy: c.hor + (c.eye - z) * v / d, scale: v / d, d };
   }
 
   /** Distance du premier mur dans la colonne d'écran sx (même au-delà de la lanterne) : pour cacher les repères derrière les murs. */
@@ -315,6 +365,11 @@ export class FpsView {
 
     depth.fill(1e9);
     const fog = this.fog;
+    const pan = this.pan !== 0, colV = this.colV, colTan = this.colTan, rdx = this.rdx, rdy = this.rdy;
+    for (let x = 0; x < W; x++) { rdx[x] = dx - dy * colTan[x]; rdy[x] = dy + dx * colTan[x]; }
+    let vMin = proj;
+    if (pan) for (let x = 0; x < W; x++) if (colV[x] < vMin) vMin = colV[x];
+    const visCut = vis * 1.05;
 
     // ── Sol et plafond (projection ligne par ligne) ──
     const lx0 = dx - plx, ly0 = dy - ply, lx1 = dx + plx, ly1 = dy + ply;
@@ -330,14 +385,22 @@ export class FpsView {
       const below = y > hor;
       const p = below ? y - hor : hor - y;
       if (p === 0) { for (let x = 0; x < W; x++) buf[y * W + x] = fog; continue; }
-      const rowDist = (below ? EYE : WALL_H - EYE) * proj / p;
-      if (rowDist > vis * 1.05) { for (let x = 0; x < W; x++) { buf[y * W + x] = fog; depth[y * W + x] = rowDist; } continue; }
+      const hk = (below ? EYE : WALL_H - EYE) / p;
+      const rowDist = hk * proj;
+      if (hk * vMin > visCut) { for (let x = 0; x < W; x++) { buf[y * W + x] = fog; depth[y * W + x] = rowDist; } continue; }
       const sx = rowDist * (lx1 - lx0) / W, sy = rowDist * (ly1 - ly0) / W;
       let fx = px + rowDist * lx0, fy = py + rowDist * ly0;
       for (let x = 0; x < W; x++, fx += sx, fy += sy) {
-        const tx = Math.floor(fx), ty = Math.floor(fy);
+        let rd = rowDist;
         const o = y * W + x;
-        depth[o] = rowDist;
+        if (pan) {
+          // projection mêlée : profondeur et point du sol propres à chaque colonne
+          rd = hk * colV[x];
+          if (rd > visCut) { buf[o] = fog; depth[o] = rd; continue; }
+          fx = px + rd * rdx[x]; fy = py + rd * rdy[x];
+        }
+        const tx = Math.floor(fx), ty = Math.floor(fy);
+        depth[o] = rd;
         let tex: Tex = ceil, bright = false;
         if (below) {
           const tt = tx >= 0 && ty >= 0 && tx < gw && ty < gh ? tiles[ty * gw + tx] : WALL;
@@ -347,20 +410,20 @@ export class FpsView {
           else tex = this.cellFloor?.[ty * gw + tx] ?? floors[((tx * 7 + ty * 13) & 0x7fffffff) % floors.length];
           // berge : bordure sur le sol qui touche l'eau ou la lave
           if (this.hasLiquid && tt !== WATER && tt !== LAVA) {
-            const ex = fx - tx, ey = fy - ty, E = Math.min(0.26, 0.14 + rowDist * 0.02);
+            const ex = fx - tx, ey = fy - ty, E = Math.min(0.26, 0.14 + rd * 0.02);
             const lq = (i: number) => tiles[i] === WATER || tiles[i] === LAVA;
             if ((ex < E && tx > 0 && lq(ty * gw + tx - 1)) || (ex > 1 - E && tx < gw - 1 && lq(ty * gw + tx + 1))
               || (ey < E && ty > 0 && lq((ty - 1) * gw + tx)) || (ey > 1 - E && ty < gh - 1 && lq((ty + 1) * gw + tx))) {
-              buf[o] = mix(this.bank, shade(rowDist, tx, ty), fog); continue;
+              buf[o] = mix(this.bank, shade(rd, tx, ty), fog); continue;
             }
           }
           // bord d'un gouffre : liseré clair sur la dernière bande de sol
           if (this.hasChasm) {
             // le liseré s'élargit avec la distance : on lit le bord du gouffre de loin (vision du 07/12)
-            const ex = fx - tx, ey = fy - ty, E = Math.min(0.3, 0.09 + rowDist * 0.03);
+            const ex = fx - tx, ey = fy - ty, E = Math.min(0.3, 0.09 + rd * 0.03);
             if ((ex < E && tx > 0 && tiles[ty * gw + tx - 1] === CHASM) || (ex > 1 - E && tx < gw - 1 && tiles[ty * gw + tx + 1] === CHASM)
               || (ey < E && ty > 0 && tiles[(ty - 1) * gw + tx] === CHASM) || (ey > 1 - E && ty < gh - 1 && tiles[(ty + 1) * gw + tx] === CHASM)) {
-              buf[o] = mix(this.rim, Math.max(0.5, shade(rowDist, tx, ty)), fog); continue;
+              buf[o] = mix(this.rim, Math.max(0.5, shade(rd, tx, ty)), fog); continue;
             }
           }
         }
@@ -368,7 +431,7 @@ export class FpsView {
         const c = tex.px[v * tex.w + u];
         let col = c;
         if (below && nDec) col = this.decalAt(decs, fx, fy, col, t);
-        const k = bright ? 1 : shade(rowDist, tx, ty) * (below ? 1 : 0.55);
+        const k = bright ? 1 : shade(rd, tx, ty) * (below ? 1 : 0.55);
         buf[o] = mix(bright ? col : tinted(col), k, fog);
       }
     }
@@ -376,8 +439,7 @@ export class FpsView {
     // ── Murs (DDA par colonne) ; les grilles du cœur sont ajourées ──
     const walls = this.walls, bars = this.bars!;
     for (let x = 0; x < W; x++) {
-      const cx = 2 * x / W - 1;
-      const rx = dx + plx * cx, ry = dy + ply * cx;
+      const rx = rdx[x], ry = rdy[x];
       let mapX = Math.floor(px), mapY = Math.floor(py);
       const ddx = rx === 0 ? 1e30 : Math.abs(1 / rx), ddy = ry === 0 ? 1e30 : Math.abs(1 / ry);
       const stepX = rx < 0 ? -1 : 1, stepY = ry < 0 ? -1 : 1;
@@ -397,7 +459,7 @@ export class FpsView {
         if (tt === GATE && !gateDone) {
           // grille : barreaux dessinés, le rayon continue derrière
           gateDone = true;
-          this.drawColumn(x, dist, side, rx, ry, px, py, bars, true, hor, shade(dist, mapX, mapY), fog);
+          this.drawColumn(x, dist, side, rx, ry, px, py, bars, true, hor, shade(dist, mapX, mapY), fog, colV[x]);
           continue;
         }
         if (tt === WALL) { hit = 1; break; }
@@ -409,16 +471,17 @@ export class FpsView {
       // la tuile éclairée est celle devant le mur, côté caméra
       const lx = side === 0 ? mapX - stepX : mapX, ly = side === 1 ? mapY - stepY : mapY;
       const k = isDoor ? Math.max(0.85, shade(dist, lx, ly)) : shade(dist, lx, ly) * (side === 1 ? 0.78 : 1);
-      this.drawColumn(x, dist, side, rx, ry, px, py, tex, false, hor, k, fog);
+      this.drawColumn(x, dist, side, rx, ry, px, py, tex, false, hor, k, fog, colV[x]);
     }
 
     // ── Sprites, du plus lointain au plus proche ──
-    const inv = 1 / (plx * dy - dx * ply);
     const list: { s: Sprite3D; d: number; lat: number }[] = [];
     for (const s of sprites) {
       const ox = s.x / TILE - px, oy = s.y / TILE - py;
-      const lat = inv * (dy * ox - dx * oy);
-      const d = inv * (-ply * ox + plx * oy);
+      // latéral (vers la droite) et profondeur, en tuiles. (Avant le 08/12, le latéral était encore divisé par
+      // le plan caméra : les sprites glissaient sur le sol en tournant, d'autant plus que le FOV s'écartait de 90°.)
+      const lat = -dy * ox + dx * oy;
+      const d = dx * ox + dy * oy;
       s.out = s.out ?? { sx: 0, sy: 0, scale: 0, visible: false, depth: 0 };
       s.out.visible = false;
       if (d < 0.15 || d > vis * 1.05) continue;
@@ -430,18 +493,28 @@ export class FpsView {
       // rien ne dépasse du plafond (les boss sont grands, mais on doit voir leur tête)
       const size = Math.min(WALL_H * 0.92 - (s.z ?? 0), s.size ?? tex.h * SPRITE_K);
       const wdt = size * tex.w / tex.h * (s.wk ?? 1);
-      const scx = W / 2 * (1 + lat / d / this.plane);
-      const hPx = size * proj / d, wPx = wdt * proj / d;
-      const footY = hor + (EYE - (s.z ?? 0)) * proj / d;
-      const top = footY - hPx, left = scx - wPx / 2;
+      // collé à nous, un monstre est dessiné comme s'il était à SPRITE_NEAR : même direction, taille plafonnée
+      const dd = d < SPRITE_NEAR ? SPRITE_NEAR : d;
+      const tc = lat / d;
+      const scx = this.screenX(tc);
+      const vs = this.vAt(scx);
+      const left = this.screenX(tc - wdt / 2 / dd), right = this.screenX(tc + wdt / 2 / dd);
+      const hPx = size * vs / dd, wPx = right - left;
+      const footY = hor + (EYE - (s.z ?? 0)) * vs / dd;
+      const top = footY - hPx;
       const o = s.out!;
-      o.sx = scx; o.sy = top; o.scale = proj / d; o.depth = d;
-      const x0 = Math.max(0, Math.ceil(left)), x1 = Math.min(W - 1, Math.floor(left + wPx));
+      o.sx = scx; o.sy = top; o.scale = vs / dd; o.depth = d;
+      const x0 = Math.max(0, Math.ceil(left)), x1 = Math.min(W - 1, Math.floor(right));
       const y0 = Math.max(0, Math.ceil(top)), y1 = Math.min(H - 1, Math.floor(footY));
-      if (x0 > x1 || y0 > y1) continue;
+      if (x0 > x1 || y0 > y1 || wPx <= 0) continue;
       const tx = Math.floor(s.x / TILE), ty = Math.floor(s.y / TILE);
-      const k = s.bright ? 1.1 : Math.max(d < vis * 1.15 ? 0.4 : 0, shade(d, tx, ty));   // une silhouette reste lisible au bord de la lanterne
+      // une silhouette reste lisible au bord de la lanterne ; les créatures (lit) gardent un éclairage minimal plus
+      // haut, comme les sprites de Doom qui ne plongent jamais dans le noir complet de leur secteur
+      const k = s.bright ? 1.1 : Math.max(d < vis * 1.15 ? (s.lit ?? 0.4) : 0, shade(d, tx, ty));
       const a = s.alpha ?? 1, fl = s.flash ?? 0;
+      // éclair blanc d'un coup reçu (teinte pleine blanche) : plein feu, même dans le noir
+      const whiteFill = s.fill === 0xffffff;
+      const kk = whiteFill ? 1.05 : fl > 0 ? Math.max(k, fl) : k;
       const tr = s.tint !== undefined ? ((s.tint >> 16) & 255) / 255 : 1;
       const tg = s.tint !== undefined ? ((s.tint >> 8) & 255) / 255 : 1;
       const tb = s.tint !== undefined ? (s.tint & 255) / 255 : 1;
@@ -461,7 +534,7 @@ export class FpsView {
           let r = (c & 255) * tr, gg = ((c >> 8) & 255) * tg, b = ((c >> 16) & 255) * tb;
           if (s.fill !== undefined) { r = (s.fill >> 16) & 255; gg = (s.fill >> 8) & 255; b = s.fill & 255; }
           if (fl > 0) { r += (255 - r) * fl; gg += (255 - gg) * fl; b += (255 - b) * fl; }
-          const col = mix(s.bright ? rgb(r, gg, b) : tinted(rgb(r, gg, b)), fl > 0 ? Math.max(k, fl) : k, fog);
+          const col = mix(s.bright || whiteFill ? rgb(r, gg, b) : tinted(rgb(r, gg, b)), kk, fog);
           buf[o2] = a >= 1 ? col : blend(buf[o2], col, a);
           if (a >= 0.5) depth[o2] = d;
           any = true;
@@ -469,9 +542,27 @@ export class FpsView {
         if (any) o.visible = true;
       }
       if (s.aura !== undefined && o.visible) this.auraOutline(x0, x1, y0, y1, d, s.aura, f.t);
+      else if (s.edge !== undefined && o.visible && a >= 0.5) this.edgeOutline(x0, x1, y0, y1, d, s.edge);
     }
 
     this.ctx.putImageData(this.img, 0, 0);
+  }
+
+  /**
+   * Contour sombre d'un pixel autour d'un sprite déjà dessiné (pixels de profondeur = d), seulement sur ce qui est
+   * derrière lui : la silhouette se détache du décor chargé (sprites détourés de Doom / Barony).
+   */
+  private edgeOutline(x0: number, x1: number, y0: number, y1: number, d: number, col: number) {
+    const { W, H, buf, depth } = this;
+    const c = rgb((col >> 16) & 255, (col >> 8) & 255, col & 255);
+    for (let y = Math.max(1, y0 - 1); y <= Math.min(H - 2, y1 + 1); y++) {
+      const row = y * W;
+      for (let x = Math.max(1, x0 - 1); x <= Math.min(W - 2, x1 + 1); x++) {
+        const o = row + x;
+        if (depth[o] <= d) continue;   // le sprite lui-même, ou plus proche que lui
+        if (depth[o - 1] === d || depth[o + 1] === d || depth[o - W] === d || depth[o + W] === d) buf[o] = c;
+      }
+    }
   }
 
   /** Liseré qui pulse autour d'un sprite déjà dessiné (pixels de profondeur = d). */
@@ -533,8 +624,8 @@ export class FpsView {
 
   /** Une colonne de mur (ou de grille ajourée) à la distance donnée. */
   private drawColumn(x: number, dist: number, side: number, rx: number, ry: number, px: number, py: number,
-    tex: Tex, cut: boolean, hor: number, k: number, fog: number) {
-    const { W, H, buf, depth, proj } = this;
+    tex: Tex, cut: boolean, hor: number, k: number, fog: number, proj: number) {
+    const { W, H, buf, depth } = this;
     let wallX = side === 0 ? py + dist * ry : px + dist * rx;
     wallX -= Math.floor(wallX);
     let u = Math.floor(wallX * tex.w);
