@@ -673,8 +673,10 @@ export class FpsMode {
         // manette : penchée à gauche (rouge) tant que le levier n'est pas actionné, à droite (verte) ensuite
         const pulled = f.v >= 2;
         const k = pulled ? 1 : Math.min(1, f.v);
-        const tex = this.leverTex(Math.round(k * 4), pulled);
-        out.push({ tex, x: f.x, y: f.y, size: 0.95, flip: false });
+        // levier PixelLab (même image que la vue du Maître) ; sinon, le levier dessiné en code
+        const art = v.img.texture.key.startsWith("lever_a") ? this.texOf(v.img) : null;
+        const tex = art ?? this.leverTex(Math.round(k * 4), pulled);
+        out.push({ tex, x: f.x, y: f.y, size: art ? 0.8 : 0.95, flip: false });
         // éclairé par sa propre lueur, et une colonne de lumière tant qu'il reste à actionner
         lights.push({ x: f.x, y: f.y, r: (pulled ? 2.5 : 4) * TILE, k: pulled ? 0.35 : 0.8 });
         if (!pulled) {
@@ -867,11 +869,13 @@ export class FpsMode {
     if (t) return t;
     const src = fr.source.image as HTMLCanvasElement | HTMLImageElement | undefined;
     if (!src || !(src as any).width) return null;
-    const w = Math.max(1, fr.cutWidth), h = Math.max(1, fr.cutHeight);
+    // image fine (objets PixelLab) : le cadre a une taille logique, l'image entière est lue
+    const hi = (fr.customData as any)?.hi as { w: number; h: number } | undefined;
+    const w = hi ? hi.w : Math.max(1, fr.cutWidth), h = hi ? hi.h : Math.max(1, fr.cutHeight);
     const c = document.createElement("canvas");
     c.width = w; c.height = h;
     const g = c.getContext("2d")!;
-    try { g.drawImage(src, fr.cutX, fr.cutY, w, h, 0, 0, w, h); } catch { return null; }
+    try { g.drawImage(src, hi ? 0 : fr.cutX, hi ? 0 : fr.cutY, w, h, 0, 0, w, h); } catch { return null; }
     t = { w, h, px: new Uint32Array(g.getImageData(0, 0, w, h).data.buffer) };
     this.texCache.set(key, t);
     return t;

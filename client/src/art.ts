@@ -93,6 +93,7 @@ async function loadSprite(k: string) {
 /** Lance le chargement (sans bloquer le jeu). */
 export function preloadArt() {
   preloadFpArt();
+  preloadObjArt();
   for (const k of SPRITES) loadSprite(k).catch(() => {});
   for (const b of BIOMES) loadImage(`art/${b}-tiles.png`).then((im) => {
     const g = pixels(im), out: Tex[] = [];
@@ -179,3 +180,90 @@ function texCanvas(t: Tex) {
 }
 /** Hauteur relative de l'image d'attaque d'un personnage (1 s'il n'en a pas). */
 export function artAttackK(key: string) { return sheets.get(key)?.k ?? 1; }
+
+// ── Objets de la carte (coffres, tonneaux, fontaine, cœur…) ───────────
+//  art/obj/<clé>.png remplace la texture Phaser de même clé. L'image
+//  PixelLab est plus fine que l'ancien dessin : elle garde sa pleine
+//  définition, mais s'affiche à la taille de l'ancienne texture (cadre
+//  « logique »), pour que les échelles du jeu restent justes.
+//  OBJ_ART : clé → hauteur affichée relative à l'ancienne texture.
+export const OBJ_ART: Record<string, number> = {
+  chest: 1.25, crate: 1.2, barrel: 1.2, potion: 1.25, heart: 1.25,
+  fountain: 1.25, fountain_dry: 1.25, altar: 1.3, altar_used: 1.3,
+  torch: 1.6, gold: 1.3, lever_base: 1, spikes_idle: 1, spikes_on: 1,
+  pit_closed: 1, pit_open: 1, flames_grate: 1, gate: 1,
+};
+const objImages = new Map<string, HTMLImageElement>();
+export function preloadObjArt() {
+  for (const k of Object.keys(OBJ_ART)) loadImage(`art/obj/${k}.png`).then((im) => objImages.set(k, im)).catch(() => {});
+  for (const k of ["heart-anim", "torch-anim", "lever-anim", "lair", "pillar"]) loadImage(`art/obj/${k}.png`).then((im) => objImages.set(k, im)).catch(() => {});
+}
+export function objArt(k: string) { return objImages.get(k) ?? null; }
+
+/** Remplace une texture Phaser par une image fine affichée à la taille logique lw × lh. */
+export function hiResTex(scene: Phaser.Scene, key: string, src: HTMLImageElement | HTMLCanvasElement, lw: number, lh: number) {
+  if (scene.textures.exists(key)) scene.textures.remove(key);
+  const c = document.createElement("canvas");
+  c.width = src.width; c.height = src.height;
+  c.getContext("2d")!.drawImage(src, 0, 0);
+  const t = scene.textures.addCanvas(key, c)!;
+  t.setFilter(1 /* NEAREST */);
+  const fr: any = t.get();
+  // UV : toute l'image ; quad : taille logique
+  fr.cutWidth = fr.width = lw;
+  fr.cutHeight = fr.height = lh;
+  fr.halfWidth = lw / 2; fr.halfHeight = lh / 2;
+  fr.centerX = Math.floor(lw / 2); fr.centerY = Math.floor(lh / 2);
+  fr.data.sourceSize.w = fr.data.cut.w = lw;
+  fr.data.sourceSize.h = fr.data.cut.h = lh;
+  fr.customData.hi = { w: src.width, h: src.height };
+}
+
+/** Textures créées plus tard par la scène (taille de l'ancien dessin). */
+const LAZY: Record<string, { width: number; height: number }> = { lever_base: { width: 32, height: 32 }, gate: { width: 32, height: 32 } };
+
+/** Après makeTextures : les objets PixelLab chargés remplacent les dessins en code. */
+export function applyObjArt(scene: Phaser.Scene) {
+  for (const [k, kh] of Object.entries(OBJ_ART)) {
+    const im = objImages.get(k);
+    if (!im) continue;
+    const old = scene.textures.exists(k) ? scene.textures.get(k).get() : LAZY[k];
+    if (!old) continue;
+    const lh = Math.round(old.height * kh), lw = Math.round(lh * im.width / im.height);
+    hiResTex(scene, k, im, lw, lh);
+  }
+  // animations en bandes (images côte à côte, carrées par la hauteur de la bande) : <clé>_a<n>
+  for (const [k, n, base] of [["heart", 3, "heart"], ["torch", 7, "torch"], ["lever", 7, "lever_base"]] as const) {
+    const im = objImages.get(`${k}-anim`);
+    if (!im || !scene.textures.exists(base)) continue;
+    const ref = scene.textures.get(base).get(), fw = im.width / n;
+    const lh = ref.height, lw = Math.round(lh * fw / im.height);
+    for (let i = 0; i < n; i++) {
+      const c = document.createElement("canvas");
+      c.width = fw; c.height = im.height;
+      c.getContext("2d")!.drawImage(im, i * fw, 0, fw, im.height, 0, 0, fw, im.height);
+      hiResTex(scene, `${k}_a${i}`, c, lw, lh);
+    }
+  }
+  // repaires : même antre pour toutes les espèces, teinté par la scène ; l'image « _1 » (clignement) est assombrie
+  const lair = objImages.get("lair");
+  if (lair) for (const key of scene.textures.getTextureKeys()) {
+    if (!/^lair_[a-z]+(_1)?$/.test(key)) continue;
+    const old = scene.textures.get(key).get();
+    const lh = Math.round(old.height * 1.15), lw = Math.round(lh * lair.width / lair.height);
+    let src: HTMLImageElement | HTMLCanvasElement = lair;
+    if (key.endsWith("_1")) {
+      const c = document.createElement("canvas"); c.width = lair.width; c.height = lair.height;
+      const g = c.getContext("2d")!; g.drawImage(lair, 0, 0);
+      g.globalCompositeOperation = "source-atop"; g.fillStyle = "rgba(10,4,16,.45)"; g.fillRect(0, 0, c.width, c.height);
+      src = c;
+    }
+    hiResTex(scene, key, src, lw, lh);
+  }
+}
+/** Image de l'animation d'un objet (cœur, torche) à l'instant t (s), ou null. */
+export function objAnimKey(scene: Phaser.Scene, k: "heart" | "torch" | "lever", t: number, seq: number[]) {
+  const i = seq[Math.floor(t) % seq.length];
+  const key = `${k}_a${i}`;
+  return scene.textures.exists(key) ? key : null;
+}

@@ -24,7 +24,7 @@ import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbien
 import type { FloorStyle } from "./pixelart";
 import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
-import { artAttackK, artTexKey } from "./art";
+import { applyObjArt, artAttackK, objAnimKey, artTexKey } from "./art";
 /** Durée du geste d'attaque des héros (pixel art). */
 const HERO_ATK_T = 0.32;
 /** Hauteur du pixel art dans la vue du Maître, rapportée à l'ancien dessin. */
@@ -189,6 +189,7 @@ export class GameScene extends Phaser.Scene {
   heartImg?: Phaser.GameObjects.Image;
   heartGlow?: Phaser.GameObjects.Image;
   torchGlows: Phaser.GameObjects.Image[] = [];
+  torchImgs: Phaser.GameObjects.Image[] = [];
   // Lieu : fonds en parallaxe, terrains animés, poussières d'ambiance, post-traitement
   biome: Biome = "crypt";
   parallax: { ts: Phaser.GameObjects.TileSprite; f: number; zk: number; scale: number; vx: number; vy: number }[] = [];
@@ -269,6 +270,7 @@ export class GameScene extends Phaser.Scene {
 
   create() {
     makeTextures(this);
+    applyObjArt(this);
     this.lightImg = this.make.image({ x: 0, y: 0, key: "light", add: false });
     this.overlay = this.add.graphics().setDepth(60);
     this.heartRing = this.add.graphics().setDepth(9);
@@ -520,6 +522,13 @@ export class GameScene extends Phaser.Scene {
         ? { targets: gl, alpha: { from: l.alpha * 0.65, to: l.alpha }, scale: { from: l.scale * 0.94, to: l.scale * 1.1 }, duration: 140 + Math.random() * 160, yoyo: true, repeat: -1, ease: "Sine.easeInOut", delay: Math.random() * 300 }
         : { targets: gl, alpha: { from: l.alpha * 0.6, to: l.alpha }, duration: 1300 + Math.random() * 1400, yoyo: true, repeat: -1, ease: "Sine.easeInOut", delay: Math.random() * 1500 });
       this.torchGlows.push(gl);
+    }
+    // torches PixelLab animées sur les faces de mur (dans la vue FPS : posées juste devant le mur, à mi-hauteur)
+    for (const t of decor.torches) {
+      const img = this.add.image(t.x, t.y, "torch_a0").setOrigin(0.5, 1).setDepth(1.5);
+      (img as any).animT = Math.random() * 7;
+      this.torchImgs.push(img);
+      this.fpsExtras.push({ img, gx: t.x, gy: Math.floor(t.y / TILE) * TILE + TILE + 3, z: () => 0.3, size: 0.42 });
     }
     // Braseros des arènes à levier (vision du 07/12) : l'arène est éclairée, on en voit le fond en arrivant par le goulet
     s.features?.forEach((f: any) => {
@@ -800,6 +809,7 @@ export class GameScene extends Phaser.Scene {
     this.shapeG?.destroy(); this.shapeG = undefined;
     this.nemLabels.forEach((t) => t.destroy()); this.nemLabels.clear();
     this.torchGlows.forEach((g) => g.destroy()); this.torchGlows = [];
+    this.torchImgs.forEach((g) => g.destroy()); this.torchImgs = [];
     this.parallax.forEach((l) => l.ts.destroy()); this.parallax = [];
     this.terrainFx.forEach((t) => { t.img.destroy(); t.glow?.destroy(); }); this.terrainFx = [];
     this.decorFx = [];
@@ -902,6 +912,11 @@ export class GameScene extends Phaser.Scene {
     this.syncTerritory(dt);
     this.drawExit();
     this.updateHeart(dt);
+    // flammes des torches (7 images, ~9 par seconde, chacune décalée)
+    for (const t of this.torchImgs) {
+      const k = objAnimKey(this, "torch", this.time.now / 110 + (t as any).animT, [0, 1, 2, 3, 4, 5, 6]);
+      if (k && t.texture.key !== k) t.setTexture(k);
+    }
     this.updateAmbience(dt);
     this.updateFog();
     this.drawOverlay();
@@ -1920,9 +1935,14 @@ export class GameScene extends Phaser.Scene {
         const pulled = f.v >= 2, R = ROOMS.lever.radius, k = pulled ? 1 : Math.min(1, f.v);
         const a = -0.9 + 1.8 * k, hx = f.x, hy = f.y + 6;
         v.g.setDepth(12.5);
-        v.g.lineStyle(4, 0x2a2430, 1).lineBetween(hx, hy, hx + Math.sin(a) * 26, hy - Math.cos(a) * 26);
-        v.g.lineStyle(2, 0xb8b0c0, 1).lineBetween(hx, hy, hx + Math.sin(a) * 25, hy - Math.cos(a) * 25);
-        v.g.fillStyle(pulled ? 0x60e080 : 0xe04040, 1).fillCircle(hx + Math.sin(a) * 26, hy - Math.cos(a) * 26, 5);
+        // levier PixelLab : la manette bascule image par image (rune rose, puis cyan une fois actionné)
+        const lk = objAnimKey(this, "lever", pulled ? 6 : k <= 0 ? 0 : 1 + Math.min(4, Math.round(k * 4)), [0, 1, 2, 3, 4, 5, 6]);
+        if (lk) { if (v.img.texture.key !== lk) v.img.setTexture(lk); }
+        else {
+          v.g.lineStyle(4, 0x2a2430, 1).lineBetween(hx, hy, hx + Math.sin(a) * 26, hy - Math.cos(a) * 26);
+          v.g.lineStyle(2, 0xb8b0c0, 1).lineBetween(hx, hy, hx + Math.sin(a) * 25, hy - Math.cos(a) * 25);
+          v.g.fillStyle(pulled ? 0x60e080 : 0xe04040, 1).fillCircle(hx + Math.sin(a) * 26, hy - Math.cos(a) * 26, 5);
+        }
         v.glow.setDepth(pulled ? 11 : 51).setTint(pulled ? 0x60e080 : 0xffd040)
           .setAlpha(pulled ? 0.25 : 0.35 + 0.25 * Math.sin(t * 3)).setScale(pulled ? 1.6 : 2.6 + 0.3 * Math.sin(t * 3));
         if (!pulled) {
@@ -1984,6 +2004,9 @@ export class GameScene extends Phaser.Scene {
     if (!this.heartImg || !h) return;
     const beat = 1.3 * (1 + Math.sin(this.time.now / 180) * 0.04);
     this.heartImg.setScale(beat);
+    // cœur PixelLab : il bat (image animée calée sur la pulsation)
+    const hk = objAnimKey(this, "heart", this.time.now / 1131 * 4, [0, 1, 2, 1]);
+    if (hk && this.heartImg.texture.key !== hk) this.heartImg.setTexture(hk);
     if (h.hp < this.heartLastHp) this.heartFlash = this.time.now + 70;
     if (this.time.now < this.heartFlash) this.heartImg.setTintFill(0xffffff); else this.heartImg.clearTint();
     this.heartLastHp = h.hp;
