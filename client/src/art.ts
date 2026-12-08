@@ -100,7 +100,49 @@ export function preloadArt() {
     for (let i = 0; i < 16; i++) out.push(cut(g, (i % 8) * 32, Math.floor(i / 8) * 32, [0, 0, 31, 31]));
     tileSheets.set(b, out);
   }).catch(() => {});
+  for (const b of BIOMES) for (const kind of ["walls", "chasm"]) loadImage(`art/${b}-${kind}.png`).then((im) => wangSheets.set(`${b}-${kind}`, loadWang(pixels(im)))).catch(() => {});
 }
+
+// ── Jeux de tuiles « Wang » (PixelLab, raccords par les coins) ─────────
+//  <lieu>-walls.png : sol (bas) → mur (haut) ; <lieu>-chasm.png : vide (bas) → sol (haut).
+//  16 tuiles de 32 px (4 × 4). Chaque coin est classé « haut »/« bas » par sa luminosité
+//  (le mur et le vide sont bien plus sombres que le sol), d'où une clé « NW NE SW SE ».
+const wangSheets = new Map<string, Map<string, Tex>>();
+function loadWang(g: CanvasRenderingContext2D): Map<string, Tex> {
+  const lum = (x0: number, y0: number) => {
+    const d = g.getImageData(x0, y0, 5, 5).data; let s = 0;
+    for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+    return s / 75;
+  };
+  const tiles: { t: Tex; c: number[] }[] = [];
+  let lo = 255, hi = 0;
+  for (let i = 0; i < 16; i++) {
+    const ox = (i % 4) * 32, oy = Math.floor(i / 4) * 32;
+    const c = [lum(ox + 1, oy + 1), lum(ox + 26, oy + 1), lum(ox + 1, oy + 26), lum(ox + 26, oy + 26)];
+    c.forEach((v) => { lo = Math.min(lo, v); hi = Math.max(hi, v); });
+    tiles.push({ t: cut(g, ox, oy, [0, 0, 31, 31]), c });
+  }
+  const mid = (lo + hi) / 2, out = new Map<string, Tex>();
+  for (const { t, c } of tiles) out.set(c.map((v) => (v < mid ? "U" : "L")).join(""), t);
+  return out;
+}
+// Sols des salles clés (special-tiles.png, 16 tuiles de 32 px sur 8 colonnes)
+const SPECIAL: Record<string, number[]> = {
+  heart: [0, 1, 2, 2, 2, 0], lever: [3, 4, 5, 5, 5, 5], fountain: [6, 7, 8, 8, 6, 8],
+  altar: [9, 10, 11, 11, 11, 9], entrance: [12, 13, 14, 14, 14, 12], treasure: [15, 5, 5, 15, 5, 5],
+};
+const specialTiles: Tex[] = [];
+loadImage("art/special-tiles.png").then((im) => {
+  const g = pixels(im);
+  for (let i = 0; i < 16; i++) specialTiles.push(cut(g, (i % 8) * 32, Math.floor(i / 8) * 32, [0, 0, 31, 31]));
+}).catch(() => {});
+/** Tuiles de sol d'une salle clé (tirage pondéré), ou null. */
+export function artSpecial(style: string): Tex[] | null {
+  const ix = SPECIAL[style];
+  return ix && specialTiles.length ? ix.map((i) => specialTiles[i]) : null;
+}
+/** Tuile Wang du lieu pour des coins donnés (« U » = haut : mur ou sol au-dessus du vide), ou null. */
+export function artWang(biome: string, kind: "walls" | "chasm") { return wangSheets.get(`${biome}-${kind}`) ?? null; }
 
 /**
  * Image vue sous un angle : rel = orientation du sujet moins la direction sujet → caméra (0 = de face).
@@ -219,6 +261,33 @@ export function hiResTex(scene: Phaser.Scene, key: string, src: HTMLImageElement
   fr.customData.hi = { w: src.width, h: src.height };
 }
 
+// ── Décors signature des lieux (PixelLab) ──────────────────────────────
+//  h : hauteur affichée (px du monde) ; wall : seulement contre un mur ; p : probabilité par case ;
+//  flat : posé au sol (cuit dans la carte), sinon debout (image à part, visible aussi en FPS).
+export interface Deco { key: string; h: number; p: number; wall?: boolean; flat?: boolean; light?: { tint: number; scale: number; alpha: number }; fx?: "drip" | "ember" | "spore" }
+export const DECOS: Record<string, Deco[]> = {
+  crypt: [
+    { key: "deco-sarcophage", h: 30, p: 0.025, wall: true },
+    { key: "deco-candelabre", h: 46, p: 0.02, wall: true, light: { tint: 0xffd0a0, scale: 1.4, alpha: 0.55 } },
+    { key: "deco-ossements", h: 20, p: 0.03, flat: true },
+  ],
+  sewers: [
+    { key: "deco-grille", h: 24, p: 0.025, flat: true },
+    { key: "deco-tuyau", h: 24, p: 0.05, wall: true, flat: true, light: { tint: 0x70e070, scale: 0.8, alpha: 0.35 }, fx: "spore" },
+  ],
+  cavern: [
+    { key: "deco-cristaux", h: 38, p: 0.06, wall: true, light: { tint: 0x60e8ff, scale: 1.5, alpha: 0.6 } },
+    { key: "deco-stalagmite", h: 36, p: 0.06, wall: true },
+    { key: "deco-champignons", h: 22, p: 0.025, light: { tint: 0xff9ad8, scale: 0.9, alpha: 0.45 }, fx: "spore" },
+  ],
+  furnace: [
+    { key: "deco-brasero", h: 40, p: 0.03, wall: true, light: { tint: 0xff8040, scale: 1.6, alpha: 0.7 }, fx: "ember" },
+    { key: "deco-enclume", h: 22, p: 0.025, wall: true },
+    { key: "deco-wagonnet", h: 24, p: 0.025, wall: true, light: { tint: 0xff5020, scale: 0.8, alpha: 0.45 } },
+  ],
+};
+for (const list of Object.values(DECOS)) for (const d of list) loadImage(`art/obj/${d.key}.png`).then((im) => objImages.set(d.key, im)).catch(() => {});
+
 /** Textures créées plus tard par la scène (taille de l'ancien dessin). */
 const LAZY: Record<string, { width: number; height: number }> = { lever_base: { width: 32, height: 32 }, gate: { width: 32, height: 32 } };
 
@@ -244,6 +313,11 @@ export function applyObjArt(scene: Phaser.Scene) {
       c.getContext("2d")!.drawImage(im, i * fw, 0, fw, im.height, 0, 0, fw, im.height);
       hiResTex(scene, `${k}_a${i}`, c, lw, lh);
     }
+  }
+  // décors debout : une texture par décor, à sa hauteur affichée
+  for (const list of Object.values(DECOS)) for (const d of list) {
+    const im = objImages.get(d.key);
+    if (im) hiResTex(scene, d.key, im, Math.round(d.h * im.width / im.height), d.h);
   }
   // repaires : même antre pour toutes les espèces, teinté par la scène ; l'image « _1 » (clignement) est assombrie
   const lair = objImages.get("lair");

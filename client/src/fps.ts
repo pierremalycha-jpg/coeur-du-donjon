@@ -5,7 +5,7 @@
 //  de Phaser : la scène lui passe la caméra et les sprites à dessiner.
 //  Monde : 1 unité = 1 tuile (TILE px). Coordonnées du jeu (y vers le bas).
 // ─────────────────────────────────────────────────────────────
-import { artTiles } from "./art";
+import { artSpecial, artTiles, artWang } from "./art";
 import { TILE, type Biome } from "../../shared/constants";
 import { CHASM, GATE, LAVA, WALL, WATER, type Grid } from "../../shared/dungeon";
 import { biomeFloor, biomeWallFace, biomeWallTop, terrainFrames, LOOKS } from "./biomes";
@@ -175,7 +175,10 @@ export class FpsView {
   }
 
   /** Prépare les textures du lieu et la carte de lumière fixe. */
-  setLevel(grid: Grid, biome: Biome, seed: number, torches: { x: number; y: number }[] = []) {
+  /** Sol propre à certaines cases (salles clés, sol « Wang » du lieu), ou null. */
+  private cellFloor: (Tex | null)[] | null = null;
+  setLevel(grid: Grid, biome: Biome, seed: number, torches: { x: number; y: number }[] = [],
+    special: { style: string; rect: { x: number; y: number; w: number; h: number } }[] = []) {
     this.grid = grid;
     this.walls = [0, 1, 2, 3].map((i) => texFromPix(biomeWallFace(biome, seed + i * 17)));
     this.floors = [0, 1, 2, 3].map((i) => texFromPix(biomeFloor(biome, seed + i * 31)));
@@ -186,6 +189,26 @@ export class FpsView {
       this.walls = [0, 0, 1, 2, 3, 0, 4, 5, 15, 3].map((i) => art[i]);
       this.floors = [6, 6, 11, 11, 9, 7].map((i) => art[i]);
       this.ceil = art[13];
+    }
+    // même sol que la vue du Maître : dalle pleine du jeu Wang, et sols des salles clés
+    const wang = artWang(biome, "walls")?.get("LLLL");
+    if (wang) this.floors = [wang];
+    this.cellFloor = null;
+    if (special.length) {
+      const cf: (Tex | null)[] = new Array(grid.w * grid.h).fill(null);
+      let h = seed >>> 0;
+      for (const sp of special) {
+        const set = artSpecial(sp.style);
+        if (!set) continue;
+        for (let y = sp.rect.y; y < sp.rect.y + sp.rect.h; y++) for (let x = sp.rect.x; x < sp.rect.x + sp.rect.w; x++) {
+          if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) continue;
+          // le sanctuaire du cœur est un disque de 5,5 cases (comme dans la vue du Maître)
+          if (sp.style === "heart" && Math.hypot(x - (sp.rect.x + 5), y - (sp.rect.y + 5)) >= 5.5) continue;
+          h = (h * 1103515245 + 12345) >>> 0;
+          cf[y * grid.w + x] = set[(h >>> 16) % set.length];
+        }
+      }
+      this.cellFloor = cf;
     }
     this.water = terrainFrames(biome, false).map(texFromPix);
     this.lava = terrainFrames(biome, true).map(texFromPix);
@@ -300,7 +323,7 @@ export class FpsView {
           if (tt === CHASM) { buf[o] = mix(this.abyss, 1, fog); continue; }
           if (tt === WATER && wFrame) tex = wFrame;
           else if (tt === LAVA && lFrame) { tex = lFrame; bright = true; }
-          else tex = floors[((tx * 7 + ty * 13) & 0x7fffffff) % floors.length];
+          else tex = this.cellFloor?.[ty * gw + tx] ?? floors[((tx * 7 + ty * 13) & 0x7fffffff) % floors.length];
           // bord d'un gouffre : liseré clair sur la dernière bande de sol
           if (this.hasChasm) {
             // le liseré s'élargit avec la distance : on lit le bord du gouffre de loin (vision du 07/12)

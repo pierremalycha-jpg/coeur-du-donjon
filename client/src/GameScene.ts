@@ -24,7 +24,7 @@ import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbien
 import type { FloorStyle } from "./pixelart";
 import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
-import { applyObjArt, artAttackK, objAnimKey, artTexKey } from "./art";
+import { applyObjArt, artAttackK, artSpecial, objAnimKey, artTexKey } from "./art";
 /** Durée du geste d'attaque des héros (pixel art). */
 const HERO_ATK_T = 0.32;
 /** Hauteur du pixel art dans la vue du Maître, rapportée à l'ancien dessin. */
@@ -158,6 +158,7 @@ export class GameScene extends Phaser.Scene {
   grid: Grid | null = null;
   mapKey = "";
   entrance: Rect | null = null;
+  fpsSpecial: { style: string; rect: Rect }[] = [];
   exitDist: Int32Array | null = null;     // distance (en tuiles) jusqu'à la porte du donjon
   exitG?: Phaser.GameObjects.Graphics;     // porte et barricade
   exitGlow?: Phaser.GameObjects.Image;
@@ -190,6 +191,7 @@ export class GameScene extends Phaser.Scene {
   heartGlow?: Phaser.GameObjects.Image;
   torchGlows: Phaser.GameObjects.Image[] = [];
   torchImgs: Phaser.GameObjects.Image[] = [];
+  decoImgs: Phaser.GameObjects.Image[] = [];
   // Lieu : fonds en parallaxe, terrains animés, poussières d'ambiance, post-traitement
   biome: Biome = "crypt";
   parallax: { ts: Phaser.GameObjects.TileSprite; f: number; zk: number; scale: number; vx: number; vy: number }[] = [];
@@ -506,13 +508,18 @@ export class GameScene extends Phaser.Scene {
       }).setOrigin(0.5).setDepth(61);
     }
     const special: { style: FloorStyle; rect: Rect }[] = [];
-    s.features?.forEach((f: any) => { if (f.kind !== "lever") special.push({ style: f.kind as FloorStyle, rect: { x: f.rx, y: f.ry, w: f.rw, h: f.rh } }); });
+    // les arènes des leviers ont aussi leur sol (dalles à runes dorées) quand les tuiles PixelLab sont chargées
+    s.features?.forEach((f: any) => { if (f.kind !== "lever" || artSpecial("lever")) special.push({ style: f.kind as FloorStyle, rect: { x: f.rx, y: f.ry, w: f.rw, h: f.rh } }); });
     this.biome = isBiome(s.biome) ? s.biome : "crypt";
     const look = LOOKS[this.biome];
     const blocked = new Set<number>();
     s.pickups?.forEach((p: any) => blocked.add(Math.floor(p.y / TILE) * s.mapW + Math.floor(p.x / TILE)));
     // la carte est dessinée grilles levées (sol dessous) ; les grilles sont des images posées par-dessus
     const openGrid = new Grid(this.grid.w, this.grid.h, this.grid.tiles.map((t) => (t === GATE ? FLOOR : t)));
+    // mêmes sols de salles clés dans la vue FPS (entrée, sanctuaire du cœur, salles spéciales)
+    this.fpsSpecial = [...special.map((p) => ({ style: p.style as string, rect: p.rect })),
+      ...(this.entrance ? [{ style: "entrance", rect: this.entrance }] : []),
+      { style: "heart", rect: { x: Math.floor(s.heart.x / TILE) - 5, y: Math.floor(s.heart.y / TILE) - 5, w: 11, h: 11 } }];
     const decor = makeMapTexture(this, openGrid, s.seed, this.entrance,
       { tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) }, special, this.biome, blocked);
     // lumières du lieu : torches qui vacillent, cristaux et lave qui pulsent doucement
@@ -529,6 +536,12 @@ export class GameScene extends Phaser.Scene {
       (img as any).animT = Math.random() * 7;
       this.torchImgs.push(img);
       this.fpsExtras.push({ img, gx: t.x, gy: Math.floor(t.y / TILE) * TILE + TILE + 3, z: () => 0.3, size: 0.42 });
+    }
+    // décors debout PixelLab : de vraies images (on passe derrière), visibles aussi en FPS
+    for (const pr of decor.props) {
+      const img = this.add.image(pr.x, pr.y, pr.key).setOrigin(0.5, 1).setDepth(3);
+      this.decoImgs.push(img);
+      this.fpsExtras.push({ img, gx: pr.x, gy: pr.y - 4, size: img.displayHeight / TILE * 0.95 });
     }
     // Braseros des arènes à levier (vision du 07/12) : l'arène est éclairée, on en voit le fond en arrivant par le goulet
     s.features?.forEach((f: any) => {
@@ -810,6 +823,7 @@ export class GameScene extends Phaser.Scene {
     this.nemLabels.forEach((t) => t.destroy()); this.nemLabels.clear();
     this.torchGlows.forEach((g) => g.destroy()); this.torchGlows = [];
     this.torchImgs.forEach((g) => g.destroy()); this.torchImgs = [];
+    this.decoImgs.forEach((g) => g.destroy()); this.decoImgs = [];
     this.parallax.forEach((l) => l.ts.destroy()); this.parallax = [];
     this.terrainFx.forEach((t) => { t.img.destroy(); t.glow?.destroy(); }); this.terrainFx = [];
     this.decorFx = [];

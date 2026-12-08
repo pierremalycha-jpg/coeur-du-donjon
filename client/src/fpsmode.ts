@@ -383,7 +383,7 @@ export class FpsMode {
     if (sc.mapKey !== this.seenMap) { this.seenMap = sc.mapKey; this.yaw = this.bestYaw(); }   // nouveau niveau, nouvelle partie
     if (sc.mapKey !== this.levelKey) {
       this.levelKey = sc.mapKey;
-      view.setLevel(sc.grid!, sc.biome, s.seed ?? 1, sc.torchGlows.map((g) => ({ x: g.x, y: g.y })));
+      view.setLevel(sc.grid!, sc.biome, s.seed ?? 1, sc.torchGlows.map((g) => ({ x: g.x, y: g.y })), sc.fpsSpecial);
       view.setExit(this.exitTile());
       this.gridRef = sc.grid;
     } else if (sc.grid !== this.gridRef) { view.setGrid(sc.grid!); this.gridRef = sc.grid; }
