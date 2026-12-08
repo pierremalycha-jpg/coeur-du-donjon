@@ -241,6 +241,13 @@ interface Smp { f: string[]; v?: number; r?: number; rate?: number }
 const SAMPLES: Record<string, Smp> = {
   swing: { f: ["swing", "swing2", "swing3"], v: 0.55, r: 0.1 },
   heavySwing: { f: ["heavySwing"], v: 0.8, r: 0.06 },
+  // vue FPS (08/12 soir) : lame qui fend l'air façon film de kung-fu, poids et craquement de l'impact, souffle de l'esquive
+  // (sons synthétisés pour le jeu, pas d'enregistrement tiers)
+  blade: { f: ["whoosh1", "whoosh2", "whoosh3"], v: 0.75, r: 0.09 },
+  bladeHeavy: { f: ["whooshHeavy"], v: 0.85, r: 0.05 },
+  thud: { f: ["thud"], v: 0.9, r: 0.07 },
+  crunch: { f: ["crunch"], v: 0.8, r: 0.06 },
+  dashAir: { f: ["dashAir"], v: 0.7, r: 0.08 },
   dash: { f: ["dash"], v: 0.5, r: 0.1 },
   arrow: { f: ["arrow"], v: 0.6, r: 0.08 },
   volley: { f: ["arrow"], v: 0.8, r: 0.12 },
@@ -385,6 +392,13 @@ export function play(name: string, pos?: { x: number; y: number }, vol = 1) {
     }
   }
   if (!playSample(name, v, pan)) f?.(v, pan);
+}
+
+/** Son du héros local, placé en stéréo à la main (pan -1 = gauche), sans atténuation ; delay en ms. */
+export function playPan(name: string, vol = 1, pan = 0, delay = 0) {
+  if (!ctx || muted || ctx.state !== "running") return;
+  if (delay > 0) { setTimeout(() => playPan(name, vol, pan), delay); return; }
+  if (!playSample(name, vol, pan)) SOUNDS[name]?.(vol, pan);
 }
 
 /** Un pas du héros local, selon le sol du lieu. */

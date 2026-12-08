@@ -14,7 +14,7 @@ import { KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASIO
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, EYE_H, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
-import { FP_ART, artAttack, artDir, seedOf, artFp, artDeath, artHurt, artKick, artDown, KICK_ANIM_T } from "./art";
+import { FP_ART, artAttack, artDir, seedOf, artFp, artDeath, artHurt, artHurtSide, artKick, artDown, KICK_ANIM_T } from "./art";
 import { fxZ } from "./vfx";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
 import { PIXEL_FONT } from "./fonts";
@@ -64,6 +64,8 @@ export class FpsMode {
   private kickP = 0; private kickY = 0; private kickVP = 0; private kickVY = 0;
   private hurtFlash = 0;
   private shards: Shard[] = [];
+  /** Éclats d'impact dessinés à l'écran au point touché (étoile blanche, traits dans le sens du coup). */
+  private impacts: { x: number; y: number; t: number; crit: boolean; side: number }[] = [];
   private fovSet = -1;
   private levelKey = "";
   private gridRef: unknown = null;
@@ -73,6 +75,10 @@ export class FpsMode {
   private idleT = 0; private lastYaw = 0; private lastPitch = 0;
   private swayX = 0; private swayY = 0; private lean = 0;
   private swingT = 0; private swingDur = 0.25; private fin = false;
+  /** Sens du coup de mêlée en cours : -1 = de droite à gauche, +1 = revers de gauche à droite, 0 = coup d'en haut. */
+  private swingSide = -1; private swingAt = 0; private swingMelee = false;
+  /** Esquive : lignes de vitesse au bord de l'écran et léger élargissement du champ (1 → 0). */
+  private dashFx = 0;
   /** Archère : arc bandé (0..1) pendant que le clic est maintenu (tir chargé). */
   charge = 0;
   private skillT = 0; private skillCls = "";
@@ -270,10 +276,13 @@ export class FpsMode {
   }
 
   // ── Évènements de la scène ───────────────────────────────────
-  onSwing(fin: boolean, cls: string) {
-    this.swingDur = classOf(cls).attack === "melee" ? (fin ? 0.34 : 0.24) : 0.2;
-    this.swingT = this.swingDur; this.fin = fin;
+  onSwing(fin: boolean, cls: string, side = -1) {
+    this.swingDur = classOf(cls).attack === "melee" ? (fin ? 0.36 : 0.24) : 0.2;
+    this.swingT = this.swingDur; this.fin = fin; this.swingSide = side;
+    this.swingAt = performance.now(); this.swingMelee = classOf(cls).attack === "melee";
   }
+  /** Départ d'esquive : la vue s'élance (lignes de vitesse, champ qui s'ouvre, petit à-coup vers l'avant). */
+  onDash() { if (!this.active) return; this.dashFx = 1; this.kick(-0.006, 0); }
   /** Demi-tour rapide (touche X). */
   turnAround() { if (this.active && this.quickTurn <= 0) this.quickTurn = Math.PI; }
   /** Touche V : regard remis à l'horizontale. */
@@ -286,8 +295,17 @@ export class FpsMode {
     // hitstop de l'arme et de la caméra, au plus un toutes les 100 ms (sinon les coups en zone saccadent)
     if (now - this.lastFreeze >= 100) { this.freezeT = crit ? 0.075 : 0.045; this.lastFreeze = now; }
     this.recoil = 1; this.recoilCrit = crit;
-    this.kick(crit ? 0.022 : 0.01, (Math.random() - 0.5) * (crit ? 0.014 : 0.006));
+    // la caméra suit le sens du coup (à-coup latéral du côté où part la lame), plus fort sur le coup final
+    // (le serveur confirme le coup un peu après le geste : on regarde le dernier coup de mêlée récent)
+    const melee = this.swingMelee && performance.now() - this.swingAt < 600;
+    const lat = melee ? this.swingSide * (this.fin ? 0 : 0.012) : (Math.random() - 0.5) * 0.006;
+    this.kick(crit || (melee && this.fin) ? 0.026 : 0.012, lat + (Math.random() - 0.5) * (crit ? 0.01 : 0.004));
     if (x === undefined || y === undefined) return;
+    // le monstre touché réagit du côté du coup (image de côté PixelLab, recul latéral, éclair blanc)
+    let best = "", bd = 1.6 * TILE;
+    this.sc.monsters.forEach((v: any, id: string) => { const d = Math.hypot(v.img.x - x, v.img.y - y); if (d < bd) { bd = d; best = id; } });
+    if (best) { const v: any = this.sc.monsters.get(best); v.hitSide = melee ? this.swingSide : 0; v.hitAt = this.sc.time.now; v.hitCrit = crit; }
+    this.impacts.push({ x, y, t: 0, crit, side: melee ? this.swingSide : 0 });
     // étincelles projetées dans le sens du coup (vers l'arrière de la cible)
     const sc = this.sc;
     let ux = dx, uy = dy;
@@ -441,7 +459,10 @@ export class FpsMode {
     this.stepShards(sprites, dt, cx, cy);
 
     // champ de vision réglable dans les Options
-    if (settings.fov !== this.fovSet) { view.setFov(settings.fov); this.fovSet = settings.fov; }
+    // esquive : le champ s'ouvre d'un coup puis revient (sensation de vitesse), au plus 8°
+    this.dashFx = Math.max(0, this.dashFx - dt * 3.2);
+    const fovNow = Math.round((settings.fov + 8 * Math.sin(Math.min(1, this.dashFx) * Math.PI * 0.5) * Math.min(1, settings.shake + 0.3)) * 4) / 4;
+    if (fovNow !== this.fovSet) { view.setFov(fovNow); this.fovSet = fovNow; }
     // à-coups de caméra : ressort amorti (coups portés et reçus)
     const kd = Math.min(dt, 0.05);
     this.kickVP += (-this.kickP * 260 - this.kickVP * 26) * kd; this.kickP += this.kickVP * kd;
@@ -603,8 +624,28 @@ export class FpsMode {
         const ma = (v.atkP ?? -1) >= 0 ? artAttack(m.kind, mrel, v.atkP!) : null;
         const hp = !ma && v.hurtAt !== undefined ? (sc.time.now - v.hurtAt) / 320 : 2;
         const mh = hp < 1 && !isChamp(m.kind) ? artHurt(m.kind, mrel, hp) : null;
-        const hd = ma?.tex ?? mh?.tex ?? artDir(m.kind, mrel, this.walkTime("m" + id, m.x, m.y), seedOf(id));
-        if (hd) { sp.tex = hd; sp.flip = false; this.monSize.set(id, sp.size ?? hd.h * SPRITE_K); const k = ma?.k ?? mh?.k; if (k) sp.size = (sp.size ?? hd.h * SPRITE_K) * k; }
+        // coup reçu de côté (notre lame) : le corps part du côté où va la lame, puis se reprend
+        const vv: any = v, hsP = !ma && vv.hitAt !== undefined && vv.hitSide ? (sc.time.now - vv.hitAt) / 380 : 2;
+        const hs = hsP < 1 && !isChamp(m.kind) ? artHurtSide(m.kind, mrel, hsP) : null;
+        const hd = ma?.tex ?? hs?.tex ?? mh?.tex ?? artDir(m.kind, mrel, this.walkTime("m" + id, m.x, m.y), seedOf(id));
+        if (hd) {
+          sp.tex = hd; sp.flip = false; this.monSize.set(id, sp.size ?? hd.h * SPRITE_K);
+          const k = ma?.k ?? hs?.k ?? mh?.k; if (k) sp.size = (sp.size ?? hd.h * SPRITE_K) * k;
+          if (hs) {
+            // l'animation part vers la droite de l'image : miroir pour un coup qui pousse vers la gauche de l'écran
+            sp.flip = vv.hitSide < 0;
+            const w = (sp.size ?? 1) * hd.w / hd.h * TILE * hs.dx * (sp.flip ? -1 : 1);
+            sp.x += -Math.sin(this.yaw) * w; sp.y += Math.cos(this.yaw) * w;
+          }
+        }
+        // recul et éclair blanc au contact (tous les coups, toutes les vues)
+        const hp2 = vv.hitAt !== undefined ? (sc.time.now - vv.hitAt) / 1000 : 9;
+        if (hp2 < 0.25 && m.hp > 0) {
+          if (hp2 < 0.07) sp.flash = vv.hitCrit ? 1 : 0.8;
+          const push = (vv.hitSide || 0) * 0.16 * TILE * Math.pow(1 - hp2 / 0.25, 2);
+          sp.x += -Math.sin(this.yaw) * push; sp.y += Math.cos(this.yaw) * push;
+          if (!vv.hitSide) { const back = 0.1 * TILE * Math.pow(1 - hp2 / 0.25, 2); sp.x += Math.cos(this.yaw) * back; sp.y += Math.sin(this.yaw) * back; }
+        }
         // renversé par un coup de pied : il tombe (images de chute), reste à terre, puis se relève
         if (m.down > 0 && !isBoss(m.kind) && !isChamp(m.kind)) {
           const full = m.kind === "brute" ? KICK.downBrute : m.kind === "scout" ? KICK.downScout : KICK.down;
@@ -1109,8 +1150,22 @@ export class FpsMode {
     if (melee) {
       // coup : l'arme part de l'épaule et balaie vers la gauche
       if (sw > 0) {
-        const e = sw < 0.25 ? -sw / 0.25 * 0.4 : -0.4 + (sw - 0.25) / 0.75 * (this.fin ? 2.3 : 1.7);
-        rot = -e; px -= Math.sin(Math.min(1, sw * 1.4) * Math.PI) * (this.fin ? 120 : 80); py -= Math.sin(sw * Math.PI) * 18;
+        const ease = (u: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, u)), 3);
+        if (this.swingSide === 0) {
+          // coup final : l'arme monte au-dessus de la tête, puis s'abat au centre
+          const up = sw < 0.35 ? ease(sw / 0.35) : 1 - ease((sw - 0.35) / 0.3);
+          const down = ease((sw - 0.35) / 0.3);
+          rot = -0.9 * up + 1.1 * down * (1 - Math.max(0, sw - 0.75) * 2);
+          px -= 70 * up + 40 * down; py -= 70 * up - 30 * down;
+        } else if (this.swingSide > 0) {
+          // revers : l'arme part en travers vers la gauche (armé), puis balaie vers la droite
+          const wind = ease(sw / 0.22), cut = ease((sw - 0.22) / 0.45), back = ease((sw - 0.7) / 0.3);
+          rot = -1.3 * wind + 2.2 * cut - 0.9 * back;
+          px += -150 * wind + 190 * cut - 40 * back; py += -26 * wind + 10 * cut + 16 * back;
+        } else {
+          const e = sw < 0.25 ? -sw / 0.25 * 0.4 : -0.4 + (sw - 0.25) / 0.75 * 1.7;
+          rot = -e; px -= Math.sin(Math.min(1, sw * 1.4) * Math.PI) * 80; py -= Math.sin(sw * Math.PI) * 18;
+        }
       }
       if (this.skillT > 0 && cls === "warrior") { const k = 1 - this.skillT / 0.6; rot = -k * Math.PI * 2.2; px -= Math.sin(k * Math.PI) * 120; }
       if (this.skillT > 0 && cls === "priest") { py += Math.sin((1 - this.skillT / 0.6) * Math.PI) * 30; }
@@ -1150,6 +1205,8 @@ export class FpsMode {
         this.glow(g, lx, ly, 6 + 3 * k, "rgba(255,240,245,0.95)");
       }
     }
+    // traînée de la lame : un arc de lumière qui balaie l'écran dans le sens du coup
+    if (melee && sw > 0.18 && sw < 0.8) this.drawTrail(g, W, H, (sw - 0.18) / 0.62);
     // coup de pied : l'arme s'abaisse pendant que la botte part
     const kickE = this.kickT > 0 ? Math.sin((1 - this.kickT / FpsMode.KICK_DUR) * Math.PI) : 0;
     py += kickE * 46; px += kickE * 16;
@@ -1175,6 +1232,35 @@ export class FpsMode {
     }
     g.restore();
     if (this.kickT > 0) this.drawKick(dt);
+  }
+  /** Arc de la lame (u = 0 → 1) : ruban clair, effilé, qui suit le sens du coup et s'efface. */
+  private drawTrail(g: CanvasRenderingContext2D, W: number, H: number, u: number) {
+    const side = this.swingSide, fin = side === 0;
+    const head = Math.min(1, u * 1.6), tail = Math.max(0, u * 1.6 - 0.55);
+    if (head <= tail) return;
+    const cx = W / 2, cy = H * (fin ? 0.5 : 0.56), R = W * (fin ? 0.34 : 0.42);
+    // angles : de droite à gauche (dessus de l'arc), revers de gauche à droite, coup final de haut en bas
+    const a0 = fin ? -Math.PI * 0.62 : side > 0 ? -Math.PI * 0.92 : -Math.PI * 0.08;
+    const a1 = fin ? -Math.PI * 0.38 + Math.PI * 0.9 : side > 0 ? -Math.PI * 0.08 : -Math.PI * 0.92;
+    const N = 14, alpha = Math.min(1, (1 - u) * 2.2) * 0.85;
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    for (let i = 0; i < N; i++) {
+      const t0 = tail + (head - tail) * (i / N), t1 = tail + (head - tail) * ((i + 1) / N);
+      const w = 3 + 14 * (i / N) * (fin ? 1.4 : 1);
+      const p = (t: number) => {
+        const a = a0 + (a1 - a0) * t;
+        return fin ? [cx + Math.cos(a) * R * 0.25, cy - R * 0.9 + t * R * 1.7] : [cx + Math.cos(a) * R, cy + Math.sin(a) * R * 0.55];
+      };
+      const [x0, y0] = p(t0), [x1, y1] = p(t1);
+      g.lineCap = "round";
+      // halo rose large puis cœur blanc fin
+      g.strokeStyle = `rgba(255,120,200,${alpha * 0.45 * (0.2 + 0.8 * i / N)})`; g.lineWidth = w * 1.8;
+      g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+      g.strokeStyle = `rgba(255,${215 + Math.round(40 * i / N)},245,${alpha * (0.3 + 0.7 * i / N)})`; g.lineWidth = w * 0.55;
+      g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    }
+    g.restore();
   }
   /** La botte du héros, du bas de l'écran vers l'avant (rapide à l'aller, plus lente au retour). */
   private drawKick(dt: number) {
@@ -1557,6 +1643,44 @@ export class FpsMode {
         g.lineWidth = 6; g.strokeStyle = "#000"; g.strokeText(txt, W / 2, H * 0.42);
         g.fillStyle = "#f0e2c0"; g.fillText(txt, W / 2, H * 0.42);
       }
+    }
+    // éclats d'impact au point touché : cœur blanc et traits projetés dans le sens de la lame
+    for (const im of this.impacts) {
+      im.t += dt;
+      const life = im.crit ? 0.2 : 0.14, u = im.t / life;
+      if (u >= 1) continue;
+      const p = view.project(im.x, im.y, 0.5);
+      if (!p) continue;
+      const sx = p.sx * kx, sy = p.sy * ky, R = Math.min(140, (im.crit ? 70 : 46) * Math.min(2.2, p.scale * 1.4 + 0.4)) * (0.6 + 0.6 * u);
+      g.save(); g.globalCompositeOperation = "lighter";
+      const core = g.createRadialGradient(sx, sy, 0, sx, sy, R * 0.55);
+      core.addColorStop(0, `rgba(255,255,255,${0.9 * (1 - u)})`); core.addColorStop(1, "rgba(255,190,230,0)");
+      g.fillStyle = core; g.beginPath(); g.arc(sx, sy, R * 0.55, 0, Math.PI * 2); g.fill();
+      const n = im.crit ? 10 : 7, base = im.side ? (im.side < 0 ? Math.PI : 0) : -Math.PI / 2;
+      g.strokeStyle = `rgba(255,${im.crit ? 210 : 240},${im.crit ? 140 : 250},${1 - u})`; g.lineCap = "round";
+      for (let i = 0; i < n; i++) {
+        const a = (im.side || i % 2 ? base : base + Math.PI) + ((i * 2.399) % 1.6 - 0.8) * (im.side ? 1 : 1.9);
+        const r0 = R * (0.25 + 0.3 * u), r1 = R * (0.75 + 0.5 * ((i * 0.618) % 1));
+        g.lineWidth = (im.crit ? 4 : 3) * (1 - u) + 1;
+        g.beginPath(); g.moveTo(sx + Math.cos(a) * r0, sy + Math.sin(a) * r0); g.lineTo(sx + Math.cos(a) * r1, sy + Math.sin(a) * r1); g.stroke();
+      }
+      g.restore();
+    }
+    this.impacts = this.impacts.filter((im) => im.t < 0.25);
+    // esquive : lignes de vitesse qui filent vers les bords (renouvelées à chaque image)
+    if (this.dashFx > 0.05) {
+      const k = Math.min(1, this.dashFx * 1.3);
+      g.save(); g.globalCompositeOperation = "lighter"; g.lineCap = "round";
+      for (let i = 0; i < 40; i++) {
+        const a = Math.random() * Math.PI * 2, r0 = Math.max(W, H) * (0.2 + Math.random() * 0.14), len = Math.max(W, H) * (0.14 + Math.random() * 0.26) * k;
+        const ex = Math.cos(a), ey = Math.sin(a) * 0.75;
+        g.strokeStyle = `rgba(240,230,255,${(0.35 + Math.random() * 0.4) * k})`; g.lineWidth = 2 + Math.random() * 4;
+        g.beginPath(); g.moveTo(W / 2 + ex * r0, H / 2 + ey * r0); g.lineTo(W / 2 + ex * (r0 + len), H / 2 + ey * (r0 + len)); g.stroke();
+      }
+      const vg = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.7);
+      vg.addColorStop(0, "rgba(20,10,40,0)"); vg.addColorStop(1, `rgba(30,15,55,${0.35 * k})`);
+      g.globalCompositeOperation = "source-over"; g.fillStyle = vg; g.fillRect(0, 0, W, H);
+      g.restore();
     }
     // coup reçu : bords de l'écran rouges (la vue de dessus a son aberration chromatique, invisible ici)
     if (this.hurtFlash > 0 && settings.flash) {

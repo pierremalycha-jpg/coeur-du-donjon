@@ -27,6 +27,8 @@ interface Sheet {
   /** Chute mortelle (ligne 0 de face, ligne 1 de profil vers l'est) et coup encaissé (de face). */
   death: { rows: Tex[][]; k: number } | null;
   hurt: { row: Tex[]; k: number } | null;
+  /** Coup encaissé de côté, vu de face : le corps part vers la droite de l'image (miroir pour la gauche). */
+  hurtSide: { row: Tex[]; k: number; dx: number } | null;
   /** Coup de pied (héros, 8 orientations) et relevé après une chute (monstres, de face / de profil est). */
   kick: { rows: Tex[][]; k: number } | null;
   getup: { rows: Tex[][]; k: number } | null;
@@ -115,11 +117,23 @@ async function loadSprite(k: string) {
     const n = Math.floor(xi.width / cell);
     return { rows: Array.from({ length: rows }, (_, r) => Array.from({ length: n }, (_, f) => cut(xg, f * cell, r * cell, xb))), k: (xb[3] - xb[1] + 1) / (box[3] - box[1] + 1) };
   };
+  // coup encaissé de côté (PixelLab, toile plus grande que la cellule, personnage centré) : boîte élargie,
+  // pieds alignés ; dx = décalage horizontal (en part de la largeur) pour garder le corps au même endroit
+  let hurtSide: Sheet["hurtSide"] = null;
+  const hsIm = await loadImage(`art/${k}-hurtside.png`).catch(() => null);
+  if (hsIm && hsIm.height >= cell) {
+    const ca = hsIm.height, off = (ca - cell) / 2, hg = pixels(hsIm);
+    const A = growBox([ca, ca, -1, -1], hg, hsIm.width, hsIm.height, ca);
+    const hb: Box = [A[0], Math.min(A[1], box[1] + off), A[2], box[3] + off];
+    const n = Math.floor(hsIm.width / ca);
+    const cx0 = (box[0] + box[2]) / 2 + off, w = hb[2] - hb[0] + 1;
+    hurtSide = { row: Array.from({ length: n }, (_, f) => cut(hg, f * ca, 0, hb)), k: (hb[3] - hb[1] + 1) / (box[3] - box[1] + 1), dx: ((hb[0] + hb[2]) / 2 - cx0) / w };
+  }
   const death = await extra("death", 2);
   const h = await extra("hurt", 1);
   const kick = await extra("kick", 8);
   const getup = await extra("getup", 2);
-  sheets.set(k, { still, walk, idle, attack, k: ka, death, hurt: h ? { row: h.rows[0], k: h.k } : null, kick, getup });
+  sheets.set(k, { still, walk, idle, attack, k: ka, death, hurt: h ? { row: h.rows[0], k: h.k } : null, hurtSide, kick, getup });
 }
 
 /** Lance le chargement (sans bloquer le jeu). */
@@ -229,6 +243,15 @@ export function artHurt(key: string, rel: number, prog: number): { tex: Tex; k: 
   if (i !== 0 && i !== 1 && i !== 7) return null;
   const row = s.hurt.row;
   return { tex: row[Math.min(row.length - 1, Math.max(0, Math.floor(prog * row.length)))], k: s.hurt.k };
+}
+/** Coup encaissé de côté (prog = 0 → 1), vu de face ou de trois quarts face ; dx : décalage du centre (part de la largeur). */
+export function artHurtSide(key: string, rel: number, prog: number): { tex: Tex; k: number; dx: number } | null {
+  const s = sheets.get(key);
+  if (!s?.hurtSide) return null;
+  const i = ((Math.round(-rel / (Math.PI / 4)) % 8) + 8) % 8;
+  if (i !== 0 && i !== 1 && i !== 7) return null;
+  const row = s.hurtSide.row;
+  return { tex: row[Math.min(row.length - 1, Math.max(0, Math.floor(prog * row.length)))], k: s.hurtSide.k, dx: s.hurtSide.dx };
 }
 /** Coup de pied d'un héros (prog = 0 → 1), dans ses 8 orientations. */
 export function artKick(key: string, rel: number, prog: number): { tex: Tex; k: number } | null {
