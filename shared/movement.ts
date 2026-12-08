@@ -25,6 +25,7 @@ export interface HeroInput {
   a: number;   // 1 = attaque demandée sur ce pas
   k: number;   // 1 = compétence spéciale demandée sur ce pas
   q?: number;  // 1 = sort de grimoire demandé sur ce pas
+  c?: number;  // archère : tir chargé relâché sur ce pas (charge 0..1)
   r: number;   // angle de visée (radians)
 }
 

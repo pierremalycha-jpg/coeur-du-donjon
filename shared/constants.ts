@@ -230,6 +230,19 @@ export const CLASSES: Record<HeroClass, ClassDef> = {
   },
 };
 
+/**
+ * Tir chargé de l'archère (retour de test du 08/12) : un clic tire tout de suite ; garder le clic enfoncé
+ * bande l'arc, relâcher tire une flèche lourde qui transperce tout. Même dégâts par seconde qu'en cadence
+ * (≈ 3 flèches par seconde chargée), mais en une fois et à travers la file : on gagne en portée tactique, pas en puissance brute.
+ */
+export const CHARGE = {
+  min: 0.35,        // s de maintien avant que le tir chargé compte
+  full: 1.1,        // s pour une charge complète
+  mult: 2.2,        // dégâts : × (1 + mult × charge) → ×3,2 à pleine charge
+  knock: 2,         // recul × à pleine charge
+  pierce: 99,       // à pleine charge : traverse tout ; sinon +3
+};
+
 /** Paramètres des compétences et projectiles des héros. */
 export const SKILLS = {
   whirlwindRadius: 80, whirlwindMult: 1.6, whirlwindKnock: 480,
@@ -241,6 +254,7 @@ export const SKILLS = {
 
 export const HERO_PROJ = {
   h_arrow: { speed: 560, radius: 5, life: 0.85 },
+  h_power: { speed: 780, radius: 7, life: 0.8 },     // tir chargé de l'archère
   fire: { speed: 380, radius: 8, life: 1.1, splash: 42 },
 };
 
@@ -819,6 +833,19 @@ export const CHAMP = {
 export const champMax = (dmLevel: number) => CHAMP.max[lairTier(dmLevel)];
 
 // ── Caisses et tonneaux : la main du Maître les saisit et les lance ─────
+/**
+ * Objets cassables (retour de test du 08/12) : caisses, tonneaux, urnes et chandeliers se brisent sous les coups des héros.
+ * Le butin reste modeste (un orbe de vie de temps en temps) pour ne pas déplacer l'équilibre ; le tonneau de poudre
+ * brisé explose et blesse les monstres autour : une petite ruse pour les héros, et autant de projectiles en moins pour le Maître.
+ */
+export const BREAK = {
+  hp: { crate: 2, barrel: 1, urn: 1, candle: 1 } as Record<string, number>,
+  orb: { crate: 0.15, barrel: 0, urn: 0.3, candle: 0 } as Record<string, number>,
+  radius: { crate: 13, barrel: 12, urn: 10, candle: 9 } as Record<string, number>,
+  barrelMult: 1,          // explosion du tonneau brisé par un héros : dégâts aux monstres (× CRATE.barrel.dmg)
+  perRoom: [1, 2],        // urnes et chandeliers en plus des caisses, par salle ordinaire
+  candleChance: 0.4,      // part de chandeliers parmi eux
+};
 export const CRATE = {
   perRoom: [1, 3],            // caisses par salle ordinaire (au hasard dans cet intervalle)
   barrelChance: 0.3,          // part de tonneaux de poudre (explosion plus large, qui brûle)

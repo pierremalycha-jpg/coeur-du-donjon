@@ -131,7 +131,8 @@ export type Pickup = SchemaType<typeof Pickup>;
 
 /** Caisse ou tonneau du décor : la main du Maître peut le saisir et le lancer sur les héros. */
 export const Prop = schema({
-  kind: t.string().default("crate"),      // crate | barrel
+  kind: t.string().default("crate"),      // crate | barrel | urn | candle (ces deux-là ne se lancent pas)
+  hp: t.uint8().default(1),               // coups avant de se briser
   x: t.number().default(0),
   y: t.number().default(0),
   z: t.float32().default(0),              // hauteur (px) : soulevée par la main ou en vol

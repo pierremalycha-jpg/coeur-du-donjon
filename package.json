@@ -28,7 +28,8 @@
     "test:vision": "tsx tools/test-vision.ts",
     "test:vision2": "tsx tools/test-vision2.ts",
     "test:vision3": "tsx tools/test-vision3.ts",
-    "test:build": "tsx tools/test-build.ts"
+    "test:build": "tsx tools/test-build.ts",
+    "test:retours": "tsx tools/test-retours.ts"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",

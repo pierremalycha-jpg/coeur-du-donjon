@@ -17,7 +17,7 @@ import {
   HAND, MIMIC, TERRAIN, INVASION, ASSAULT, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, lairCap, isLairKind, packSize, invasionMax, isBiome, DM_PROG, dmXpForLevel, TALENTS, TALENT_IDS, DM_T, ELITE, POSSESS, dmRankOf, dmStartValid, renownFor,
   DEFAULT_MINUTES, isDuration, paceOf, hourglassCut, invasionCd, invasionFirst, heartPace,
   ALLY, TOME, TOME_IDS, TOMES, WEAPON, RELIC, LOOT, COMMON_ITEMS, WEAPON_ITEMS, RELIC_ITEMS, BOSS_ORDERS, BOSS_ORDER_RANGE, effMult,
-  CHAMP, CHAMP_INFO, CRATE, FALL, champMax, isChamp,
+  CHAMP, CHAMP_INFO, CRATE, BREAK, CHARGE, FALL, champMax, isChamp,
   type ItemKind, type MonsterKind, type Role, type TomeKind,
 } from "../../../shared/constants";
 import { ringField, WATER } from "../../../shared/dungeon";
@@ -693,7 +693,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     h.gear[i] = encodeGear(g);
     this.gearStats(h, g, 1);
     if (old) this.dropGear(x + 14, y + 6, old);
-    this.broadcast("fx", { t: "equip", id, r: g.r, n: gearName(g), s: g.s, k: g.leg ?? (g.s === "weapon" ? "blade" : g.s === "armor" ? "aegis" : "lantern") });
+    this.broadcast("fx", { t: "equip", id, r: g.r, n: gearName(g), o: old ? gearName(old) : "", s: g.s, k: g.leg ?? (g.s === "weapon" ? "blade" : g.s === "armor" ? "aegis" : "lantern") });
   }
 
   gearStats(h: Player, g: Gear, sign: 1 | -1) {
@@ -734,6 +734,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       s: m.s >>> 0,
       mx: clamp(m.mx, -1, 1), my: clamp(m.my, -1, 1),
       d: m.d ? 1 : 0, a: m.a ? 1 : 0, k: m.k ? 1 : 0, q: m.q ? 1 : 0, r: m.r,
+      c: isNum(m.c) ? clamp(m.c, 0, 1) : 0,
     });
     if (h.queue.length > 30) h.queue.splice(0, h.queue.length - 30);
   }
@@ -1348,6 +1349,19 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         taken.add(at);
         const pr = new Prop();
         pr.kind = Math.random() < CRATE.barrelChance ? "barrel" : "crate";
+        pr.hp = BREAK.hp[pr.kind] ?? 1;
+        pr.x = (at % d.w + 0.5) * TILE + (Math.random() - 0.5) * 8;
+        pr.y = (Math.floor(at / d.w) + 0.5) * TILE + (Math.random() - 0.5) * 8;
+        s.props.set(this.newId("o"), pr);
+      }
+      // urnes et chandeliers : du décor qui se brise (ils ne se lancent pas)
+      const nb = BREAK.perRoom[0] + Math.floor(Math.random() * (BREAK.perRoom[1] - BREAK.perRoom[0] + 1));
+      for (let k = 0; k < nb && spots.length; k++) {
+        const j = Math.floor(Math.random() * spots.length), at = spots.splice(j, 1)[0];
+        taken.add(at);
+        const pr = new Prop();
+        pr.kind = Math.random() < BREAK.candleChance ? "candle" : "urn";
+        pr.hp = BREAK.hp[pr.kind] ?? 1;
         pr.x = (at % d.w + 0.5) * TILE + (Math.random() - 0.5) * 8;
         pr.y = (Math.floor(at / d.w) + 0.5) * TILE + (Math.random() - 0.5) * 8;
         s.props.set(this.newId("o"), pr);
@@ -1355,11 +1369,35 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     });
   }
 
+  /** Un héros frappe un objet du décor : il se brise au bout de ses PV (orbe de vie parfois, explosion pour le tonneau). */
+  hitProp(id: string, pr: Prop, owner: string) {
+    const s = this.state;
+    if (pr.st !== 0 || s.phase !== "run") return;
+    pr.hp = Math.max(0, pr.hp - 1);
+    if (pr.hp > 0) { this.broadcast("fx", { t: "propHit", x: Math.round(pr.x), y: Math.round(pr.y), k: pr.kind }); return; }
+    s.props.delete(id);
+    this.propHold.delete(id);
+    this.broadcast("fx", { t: "break", x: Math.round(pr.x), y: Math.round(pr.y), k: pr.kind });
+    if (pr.kind === "barrel") {
+      const B = CRATE.barrel;
+      this.broadcast("fx", { t: "boom", x: pr.x, y: pr.y, r: B.radius });
+      for (const [mid, m] of [...s.monsters.entries()]) {
+        if (m.kind === "lair" || Math.hypot(m.x - pr.x, m.y - pr.y) > B.radius + MONSTERS[m.kind as MonsterKind].radius) continue;
+        const a = Math.atan2(m.y - pr.y, m.x - pr.x);
+        this.damageMonster(mid, m, B.dmg * BREAK.barrelMult, Math.cos(a), Math.sin(a), B.knock, owner, false);
+      }
+    }
+    if (Math.random() < (BREAK.orb[pr.kind] ?? 0)) {
+      const pk = new Pickup(); pk.kind = "orb"; pk.x = pr.x; pk.y = pr.y;
+      s.pickups.set(this.newId("p"), pk);
+    }
+  }
+
   handProp(a: string, id: unknown, x: number, y: number, err: (m: string) => void) {
     const s = this.state;
     if (s.phase !== "run") return err("Les caisses attendront l'ouverture des portes.");
     const pr = typeof id === "string" ? s.props.get(id) : undefined;
-    if (!pr || pr.st === 2) return;
+    if (!pr || pr.st === 2 || pr.kind === "urn" || pr.kind === "candle") return;
     if (a === "lift") {
       if (pr.st === 1) return;
       s.props.forEach((o, oid) => { if (o.st === 1) { o.st = 0; o.z = 0; this.propHold.delete(oid); } });   // une seule à la fois
@@ -1566,6 +1604,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         if (ice) continue;   // gelé : ni attaque, ni compétence, ni grimoire
         if (inp.k && p.skillCd <= 0) this.useSkill(id, p, inp.r);
         if (inp.a && h.atkCd <= 0) this.heroAttack(id, p, h, inp.r);
+        if (inp.c && p.cls === "ranger" && h.atkCd <= 0.1) this.chargedShot(id, p, h, inp.r, inp.c);
       }
     });
     if (active) this.priestAura(dt);
@@ -1671,6 +1710,17 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.damageMonster(mid, m, dmg, Math.cos(a), Math.sin(a), knock, id, finisher);
     }
     if (inArc(s.heart.x, s.heart.y, GAME.heartRadius)) this.damageHeart(dmg, finisher, id);
+    for (const [oid, o] of [...s.props.entries()]) if (o.st === 0 && inArc(o.x, o.y, BREAK.radius[o.kind] ?? 12)) this.hitProp(oid, o, id);
+  }
+
+  /** Tir chargé de l'archère : flèche lourde, rapide, qui transperce (voir CHARGE). */
+  chargedShot(id: string, p: Player, h: HeroScratch, aim: number, c: number) {
+    h.atkCd = atkCdFor(p.cls, p.perks);
+    const cls = classOf(p.cls);
+    this.broadcast("fx", { t: "swing", id, r: aim, f: 2 });
+    const pid = this.spawnHeroProj(id, p, "h_power", aim, this.power(p) * (1 + CHARGE.mult * c), cls.knock * (1 + (CHARGE.knock - 1) * c));
+    const last = this.ps.get(pid);
+    if (last) last.pierce = c >= 1 ? CHARGE.pierce : 3 + 2 * perkCount(p.perks, "pierce");
   }
 
   damageHeart(dmg: number, crit: boolean, by = "") {
@@ -2004,7 +2054,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     return heroDamage(p.cls, p.level, p.dmgBonus + weapon) * p.dmgMult;
   }
 
-  spawnHeroProj(owner: string, p: Player, kind: "h_arrow" | "fire", aim: number, dmg: number, knock: number) {
+  spawnHeroProj(owner: string, p: Player, kind: "h_arrow" | "h_power" | "fire", aim: number, dmg: number, knock: number) {
     const def = HERO_PROJ[kind];
     const x = p.x, y = p.y;
     const id = this.newId("h");
@@ -2015,6 +2065,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.state.projectiles.set(id, pr);
     const pierce = kind === "h_arrow" ? 2 * perkCount(p.perks, "pierce") : 0;
     this.ps.set(id, { life: def.life, dmg, team: "h", owner, knock, pierce, hits: new Set() });
+    return id;
   }
 
   /** Compétence spéciale de la classe (clic droit / E). */
@@ -2614,21 +2665,28 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           }
         });
       } else {
-        const r = pr.kind === "fire" ? HERO_PROJ.fire.radius : HERO_PROJ.h_arrow.radius;
+        const r = (HERO_PROJ as Record<string, { radius: number }>)[pr.kind]?.radius ?? HERO_PROJ.h_arrow.radius;
         let impact = hitWall || dead;
         if (!impact) {
           for (const [mid, m] of [...s.monsters.entries()]) {
             if (sc.hits.has(mid) || Math.hypot(m.x - pr.x, m.y - pr.y) >= MONSTERS[m.kind as MonsterKind].radius + r) continue;
             sc.hits.add(mid);
-            if (pr.kind === "h_arrow") this.damageMonster(mid, m, sc.dmg, ux, uy, sc.knock, sc.owner, false);
+            if (pr.kind !== "fire") this.damageMonster(mid, m, sc.dmg, ux, uy, sc.knock, sc.owner, false);
             if (sc.pierce > 0) { sc.pierce--; continue; }   // flèche perçante : continue sa course
             impact = true;
             break;
           }
         }
         if (!impact && Math.hypot(s.heart.x - pr.x, s.heart.y - pr.y) < GAME.heartRadius + r) {
-          if (pr.kind === "h_arrow") this.damageHeart(sc.dmg, false, sc.owner);
+          if (pr.kind !== "fire") this.damageHeart(sc.dmg, false, sc.owner);
           impact = true;
+        }
+        // objets du décor : la flèche (ou la boule de feu) les brise
+        if (!impact) for (const [oid, o] of [...s.props.entries()]) {
+          if (o.st !== 0 || Math.hypot(o.x - pr.x, o.y - pr.y) >= (BREAK.radius[o.kind] ?? 12) + r) continue;
+          if (pr.kind !== "fire") this.hitProp(oid, o, sc.owner);
+          impact = sc.pierce <= 0;
+          break;
         }
         if (impact && pr.kind === "fire") this.explodeFire(pr.x - ux * 6, pr.y - uy * 6, sc.dmg, sc.knock, sc.owner);
         dead = impact;
@@ -2769,6 +2827,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (chill && s.monsters.has(mid)) m.frozen = Math.max(m.frozen, 1.5);
     }
     if (Math.hypot(s.heart.x - x, s.heart.y - y) < R + GAME.heartRadius) this.damageHeart(dmg, false, owner);
+    for (const [oid, o] of [...s.props.entries()]) if (o.st === 0 && Math.hypot(o.x - x, o.y - y) < R + (BREAK.radius[o.kind] ?? 12)) this.hitProp(oid, o, owner);
   }
 
   updateTraps(dt: number) {

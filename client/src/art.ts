@@ -337,6 +337,9 @@ export function preloadObjArt() {
   for (const k of ["heart-anim", "torch-anim", "lever-anim", "lair", "pillar"]) loadImage(`art/obj/${k}.png`).then((im) => objImages.set(k, im)).catch(() => {});
 }
 export function objArt(k: string) { return objImages.get(k) ?? null; }
+/** Objets PixelLab sans ancien dessin : hauteur affichée (px du monde) — urne et chandelier cassables, flèches vues de face. */
+const EXTRA_ART: Record<string, number> = { urn: 24, candle: 40, arrow_back: 12, arrow_head: 12 };
+for (const k of Object.keys(EXTRA_ART)) loadImage(`art/obj/${k}.png`).then((im) => objImages.set(k, im)).catch(() => {});
 
 /** Remplace une texture Phaser par une image fine affichée à la taille logique lw × lh. */
 export function hiResTex(scene: Phaser.Scene, key: string, src: HTMLImageElement | HTMLCanvasElement, lw: number, lh: number) {
@@ -409,6 +412,10 @@ export function applyObjArt(scene: Phaser.Scene) {
       c.getContext("2d")!.drawImage(im, i * fw, 0, fw, im.height, 0, 0, fw, im.height);
       hiResTex(scene, `${k}_a${i}`, c, lw, lh);
     }
+  }
+  for (const [k, h] of Object.entries(EXTRA_ART)) {
+    const im = objImages.get(k);
+    if (im) hiResTex(scene, k, im, Math.round(h * im.width / im.height), h);
   }
   // décors debout : une texture par décor, à sa hauteur affichée
   for (const list of Object.values(DECOS)) for (const d of list) {
