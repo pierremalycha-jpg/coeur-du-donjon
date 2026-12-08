@@ -520,7 +520,7 @@ body[data-screen="start"] #start { display: flex; }
 #intro { position: fixed; inset: 0; z-index: 50; background: #07060a; display: none; cursor: pointer; opacity: 1; transition: opacity .45s; }
 #intro.on { display: block; }
 #intro.out { opacity: 0; }
-#intro canvas { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); width: min(100vw, 160vh); aspect-ratio: 16 / 9; image-rendering: pixelated; }
+#intro canvas { position: absolute; inset: 0; width: 100vw; height: 100vh; object-fit: cover; image-rendering: pixelated; }
 #intro .studio { position: absolute; left: 0; right: 0; bottom: 9vh; text-align: center; opacity: 0; }
 #intro.text .studio { animation: stamp .5s cubic-bezier(.2, 1.4, .4, 1) both; }
 #intro .studio-name { font: 700 clamp(40px, 8vw, 110px)/1 var(--font-title); letter-spacing: .03em;

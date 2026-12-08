@@ -389,3 +389,43 @@ export function objAnimKey(scene: Phaser.Scene, k: "heart" | "torch" | "lever", 
 }
 /** Petit nombre stable tiré d'un identifiant (décalage de l'animation d'attente). */
 export function seedOf(id: string) { let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return (h >>> 0) % 97; }
+
+// ── Portraits animés pour les menus (salon) ───────────────────
+const portraitIms = new Map<string, HTMLImageElement>();
+function portraitIm(src: string) {
+  let im = portraitIms.get(src);
+  if (!im) { im = new Image(); im.src = src; portraitIms.set(src, im); }
+  return im;
+}
+const portraits = new Set<{ cv: HTMLCanvasElement; key: string; walk: () => boolean; seed: number }>();
+let portraitRaf = 0;
+function drawPortraits(now: number) {
+  portraitRaf = requestAnimationFrame(drawPortraits);
+  for (const p of portraits) {
+    if (!p.cv.isConnected) { if (!document.body.contains(p.cv)) continue; }
+    if (!p.cv.offsetParent) continue;   // caché : on ne dessine pas
+    const walking = p.walk();
+    const im = portraitIm(`/art/${p.key}-${walking ? "walk" : "idle"}.png`);
+    const still = portraitIm(`/art/${p.key}.png`);
+    const g = p.cv.getContext("2d")!;
+    g.imageSmoothingEnabled = false;
+    g.clearRect(0, 0, p.cv.width, p.cv.height);
+    let src = im, cell = im.naturalHeight / 8, n = cell ? Math.floor(im.naturalWidth / cell) : 0;
+    if (!im.complete || !n) { src = still; cell = still.naturalHeight; n = 1; }
+    if (!src.complete || !cell) continue;
+    const f = n > 1 ? Math.floor(now / (walking ? 110 : 220) + p.seed) % n : 0;
+    // ligne 0 = de face ; le personnage remplit la vignette, pieds en bas
+    const k = Math.min(p.cv.width / cell, p.cv.height / cell);
+    const dw = cell * k, dh = cell * k;
+    g.drawImage(src, f * cell, 0, cell, cell, (p.cv.width - dw) / 2, p.cv.height - dh, dw, dh);
+  }
+}
+/** Vignette animée d'un personnage (attente, ou marche si walk() est vrai), pour les menus. */
+export function artPortrait(key: string, size: number, walk: () => boolean = () => false): HTMLCanvasElement {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = size;
+  cv.className = "portrait";
+  portraits.add({ cv, key, walk, seed: Math.floor(Math.random() * 8) });
+  if (!portraitRaf) portraitRaf = requestAnimationFrame(drawPortraits);
+  return cv;
+}

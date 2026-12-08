@@ -25,7 +25,7 @@ import { classIcon, paletteIcon } from "./textures";
 import { Hand, type HandPose } from "./hand";
 import { startMenuFx } from "./menufx";
 import { closeAll, initNav, openOverlay, overlayOpen } from "./nav";
-import { preloadArt } from "./art";
+import { preloadArt, artPortrait } from "./art";
 import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Settings } from "./settings";
 import { addRenown, profile, toggleStart, heroProfile, addHeroRenown } from "./profile";
 import { renderEndStats, type EndStats } from "./endstats";
@@ -375,18 +375,14 @@ const classCards = CLASS_IDS.map((cls) => {
   el.className = "cls";
   const name = document.createElement("span"); name.textContent = CLASSES[cls].name;
   const role = document.createElement("small"); role.textContent = CLASSES[cls].role;
-  el.append(classIcon(cls, HERO_COLORS[0]), name, role);
-  el.onclick = () => room?.send("cls", { cls });
+  // portrait animé (PixelLab) : il respire, et marche quand la classe est choisie ou survolée
+  el.append(artPortrait(cls, 96, () => el.classList.contains("sel") || el.matches(":hover")), name, role);
+  el.onclick = () => { room?.send("cls", { cls }); play("click"); };
   $("class-pick").append(el);
   return { cls, el };
 });
-let shownColor = -1;
 function renderClassPick(me: any) {
   if (!me) return;
-  if (me.color !== shownColor) {      // icônes à la couleur du joueur
-    shownColor = me.color;
-    classCards.forEach((c) => c.el.querySelector("canvas")!.replaceWith(classIcon(c.cls as HeroClass, HERO_COLORS[me.color % 4])));
-  }
   classCards.forEach((c) => c.el.classList.toggle("sel", c.cls === me.cls));
   const d = classOf(me.cls);
   $("class-desc").innerHTML = `<b>${d.skill.name}</b> : ${d.skill.desc}`;
@@ -458,7 +454,7 @@ function bossCards(box: HTMLElement, mini: boolean) {
     el.className = "bcard";
     el.title = `${MONSTERS[k].name} — ${BOSS_INFO[k].desc}`;
     const name = document.createElement("span"); name.textContent = mini ? BOSS_INFO[k].short : MONSTERS[k].name;
-    el.append(paletteIcon(k), name);
+    el.append(mini ? paletteIcon(k) : artPortrait(k, 72, () => el.classList.contains("sel") || el.matches(":hover")), name);
     el.onclick = () => { room?.send("boss", { k }); play("click"); };
     box.append(el);
     return { k, el };
@@ -471,7 +467,9 @@ const BIOME_DOT: Record<string, string> = { random: "#8a7a9a", crypt: "#7c6a60",
 const biomePick = ["random", ...BIOME_IDS].map((k) => {
   const el = document.createElement("button");
   el.className = "bcard biome";
-  el.innerHTML = `<i style="background:${BIOME_DOT[k]}"></i><span>${k === "random" ? "Au hasard" : BIOMES[k as Biome].name}</span>`;
+  // vignette : un coin de mur et de sol du lieu (jeu de tuiles PixelLab) ; « au hasard » : un point d'interrogation
+  el.innerHTML = k === "random" ? `<i class="thumb rnd">?</i><span>Au hasard</span>`
+    : `<i class="thumb" style="background-image:url(/art/${k}-walls.png)"></i><span>${BIOMES[k as Biome].name}</span>`;
   el.onclick = () => { room?.send("biome", { k }); play("click"); };
   $("biome-pick").append(el);
   return { k, el };
