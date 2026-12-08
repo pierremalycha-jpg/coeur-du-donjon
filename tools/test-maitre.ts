@@ -49,14 +49,15 @@ for (let ty = 2; ty < s.mapH - 2 && !far2.x; ty++) for (let tx = 2; tx < s.mapW 
 check(`niveau de départ 1 (${s.dmXpNext} XP pour le niveau 2)`, s.dmLevel === 1 && s.dmXpNext === dmXpForLevel(1));
 dm.send("test", { dmxp: dmXpForLevel(1) + 5 });
 await sleep(250);
-check(`niveau 2 atteint, 3 talents proposés (${[...s.dmChoices].join(", ")})`, s.dmLevel === 2 && s.dmPicks === 1 && s.dmChoices.length === 3 && (fx.dmlvl ?? 0) === 1);
-const c0 = s.dmChoices[0];
-hero.send("dmpick", { id: c0 });
+// 08/12 : un niveau donne de l'or au marchand des ombres (plus de tirage de 3 talents)
+check(`niveau 2 atteint, +100 or au marchand (${s.gold})`, s.dmLevel === 2 && s.gold >= 100 && (fx.dmlvl ?? 0) === 1);
+const c0 = "flux";
+hero.send("shop", { k: "talent", id: c0 });
 await sleep(150);
-check("un héros ne peut pas choisir un talent du Maître", s.dmPicks === 1);
-dm.send("dmpick", { id: c0 });
+check("un héros ne peut pas acheter au marchand", (s.dmTalents.get(c0) ?? 0) === 0);
+dm.send("shop", { k: "talent", id: c0 });
 await sleep(250);
-check(`talent choisi : ${c0}`, (s.dmTalents.get(c0) ?? 0) === 1 && s.dmPicks === 0 && s.dmChoices.length === 0 && (fx.talent ?? 0) === 1);
+check(`talent acheté : ${c0}`, (s.dmTalents.get(c0) ?? 0) === 1 && (fx.talent ?? 0) === 1);
 
 // ── Talents ──
 const mm0 = s.manaMax;

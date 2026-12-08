@@ -243,6 +243,15 @@ export function paletteIcon(kind: string): HTMLCanvasElement {
       c.fillStyle = "#c8c8d8"; c.beginPath(); c.moveTo(x - 1, 38); c.lineTo(x + 4, 38); c.lineTo(x + 1.5, 44); c.fill();
     }
     c.fillStyle = "#6a6a78"; c.fillRect(6, 18, 36, 3); c.fillRect(6, 28, 36, 3);
+  } else if (kind === "sabotage") {
+    // levier forcé : socle, manette tordue, éclats rouges
+    c.fillStyle = "#3a3440"; c.fillRect(12, 34, 24, 8);
+    c.fillStyle = "#5a5260"; c.fillRect(14, 32, 20, 3);
+    c.strokeStyle = "#b8b0c0"; c.lineWidth = 3; c.lineCap = "round";
+    c.beginPath(); c.moveTo(24, 33); c.lineTo(20, 22); c.lineTo(30, 12); c.stroke();
+    circle(c, 30, 11, 4, "#ff4030");
+    c.strokeStyle = "#ff6040"; c.lineWidth = 2;
+    for (const [x, y, dx, dy] of [[8, 14, 5, 3], [38, 24, -5, 2], [10, 26, 5, -1]]) { c.beginPath(); c.moveTo(x, y); c.lineTo(x + dx, y + dy); c.stroke(); }
   } else if (kind === "raise") {
     // main squelettique qui sort de terre
     c.fillStyle = "#3a2c20"; c.fillRect(4, 36, 40, 8);

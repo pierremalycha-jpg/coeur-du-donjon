@@ -79,6 +79,10 @@ export const ROOMS = {
   // Leviers : la chambre du cœur reste fermée par des grilles tant que les héros ne les ont pas tous actionnés
   lever: { radius: 1.3 * TILE, activate: 1.5, count: 3 },
 };
+/** Chaînes (08/12) : rester 6 s près d'un levier actionné l'enchaîne ; le Maître ne peut plus le saboter. */
+export const CHAINS = { time: 6, radius: 1.6 * TILE, decay: 0.15 };
+/** Points de compétence des héros (08/12) : dépensés au camp (salle d'entrée, levier actionné) ou pendant la réapparition. */
+export const CAMP = { leverRadius: 3 * TILE };
 /**
  * Formes de salles du générateur (chacune sert une mécanique, cf. shared/dungeon.ts).
  * bridge : salles coupées par un gouffre, choisies parmi des salles dont halls grandes salles (hallW × hallH)
@@ -172,7 +176,7 @@ export const HERO = {
   respawn: 4,               // s (6 avant le 1er test réel)
   xpBase: 60,               // 170 avant la vision du 07/12 : un niveau toutes les 60-75 s (pilier « plus fort chaque minute »)
   xpPerLevel: 35,           // 100 avant
-  leverPerk: 1,             // chaque levier actionné offre un choix d'amélioration à tous les héros
+  leverPerk: 1,             // chaque levier actionné donne un point de compétence à tous les héros
   shareXp: 0.5,             // part d'XP donnée aux autres héros
 };
 
@@ -517,7 +521,51 @@ export const SPELLS = {
   // pouvoirs exclusifs des doctrines (vision C4)
   raise: { name: "Relever les morts", cost: 35, cd: 18, radius: 4 * TILE, n: 5, desc: "Nécromant : relève jusqu'à 5 squelettes tombés autour du point visé" },
   warcry: { name: "Cri de guerre", cost: 30, cd: 20, radius: 5 * TILE, dur: 8, desc: "Seigneur de guerre : tes monstres autour du point visé gagnent +40 % de vitesse et +30 % de dégâts pendant 8 s" },
+  // Sabotage (08/12) : la main force un levier déjà actionné pendant 4 s, annoncé à tous les héros.
+  // Contre-jeu : un héros qui revient au levier interrompt le sabotage ; un levier enchaîné est intouchable.
+  sabotage: {
+    name: "Sabotage", cost: 50, cd: 45, time: 4, guard: 3 * TILE,
+    desc: "Vise un levier actionné : après 4 s annoncées, il retombe et les héros doivent le relancer. Un héros près du levier l'interrompt ; un levier enchaîné est intouchable",
+  },
 } as const;
+
+// ── Grimoire du Maître (08/12) : 3 emplacements choisis au salon, améliorés en partie au marchand ──
+// Le grimoire remplace les touches de sorts fixes : le Maître n'a toujours que 3 pouvoirs en main (pas de verbe en plus),
+// mais il choisit lesquels. Le pouvoir de sa doctrine fait partie de la réserve (et seulement celui-là).
+export type PowerKind = "freeze" | "gust" | "curse" | "sabotage" | "raise" | "warcry";
+export const POWER_IDS: PowerKind[] = ["freeze", "gust", "curse", "sabotage", "raise", "warcry"];
+export const isPower = (k: unknown): k is PowerKind => typeof k === "string" && (POWER_IDS as string[]).includes(k);
+export const POWER_KEYS: Record<PowerKind, string> = { freeze: "g", gust: "f", curse: "k", sabotage: "l", raise: "j", warcry: "j" };
+export const GRIMOIRE = {
+  slots: 3,              // emplacements au départ
+  maxSlots: 4,           // le 4e s'achète au marchand
+  maxRank: 3,            // rangs I à III
+  rankCd: 0.2,           // −20 % de recharge par rang au-delà du premier
+  rankCost: 0.15,        // −15 % de mana par rang au-delà du premier
+};
+/** Pouvoirs que cette doctrine peut mettre dans son grimoire. */
+export const powerPool = (doctrine: string): PowerKind[] =>
+  POWER_IDS.filter((k) => (k !== "raise" && k !== "warcry") || (isDoctrine(doctrine) && DOCTRINES[doctrine].spells.includes(k)));
+/** Grimoire par défaut : Gel, Bourrasque et le pouvoir de la doctrine (la partie se joue comme avant sans rien toucher). */
+export const defaultBuild = (doctrine: string): PowerKind[] => ["freeze", "gust", isDoctrine(doctrine) ? (DOCTRINES[doctrine].spells[0] as PowerKind) : "raise"];
+/** Grimoire valide : connu, dans la réserve de la doctrine, sans doublon, au plus n emplacements. */
+export function buildValid(doctrine: string, list: unknown, n: number = GRIMOIRE.slots): PowerKind[] {
+  const pool = powerPool(doctrine), out: PowerKind[] = [];
+  if (Array.isArray(list)) for (const k of list) if (isPower(k) && pool.includes(k) && !out.includes(k) && out.length < n) out.push(k);
+  return out;
+}
+export const powerCdMult = (rank: number) => 1 - GRIMOIRE.rankCd * Math.max(0, rank - 1);
+export const powerCostMult = (rank: number) => 1 - GRIMOIRE.rankCost * Math.max(0, rank - 1);
+
+// ── Marchand des ombres (08/12) : l'or gagné en partie achète talents, rangs de pouvoir et 4e emplacement ──
+// Remplace le tirage de 3 talents au hasard à chaque niveau : même budget de puissance (≈ un achat par niveau), mais choisi.
+export const MERCHANT = {
+  goldPerLevel: 100,     // or à chaque niveau du Maître
+  goldPerKo: 15,         // or à chaque héros mis K.O.
+  talent: 100,           // prix d'un rang de talent
+  rank: [0, 0, 110, 170],   // prix du rang II, puis III, d'un pouvoir
+  slot: 150,             // 4e emplacement du grimoire
+};
 
 /** Rayon de vision des héros selon les Ténèbres (dark = temps restant) et la Lanterne. */
 export const visionNow = (dark: number, lantern = false) =>
@@ -810,6 +858,8 @@ export const SIEGE = {
 // Les repaires ne produisent plus en continu : une marée toutes les 40 s, annoncée aux héros par un grondement.
 // Le Maître peut retenir jusqu'à 2 marées (les repaires gonflent à vue) pour les lâcher au moment choisi (touche X).
 export const TIDE = { every: 40, warn: 2, first: 6 };
+/** Salon (08/12) : tout le monde se déclare prêt, puis compte à rebours avant le lancement. */
+export const LOBBY = { countdown: 3 };
 
 // ── C6 · Territoire : salles annexées, purifiables par les héros ─
 // Simplification du 07/12 : une seule sorte de salle annexée (le Nid), plus de choix à faire défiler.

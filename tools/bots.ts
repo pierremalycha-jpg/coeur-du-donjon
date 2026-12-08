@@ -165,12 +165,13 @@ const waveLoop = every(() => {
 }, 1000);
 const openGridNow = () => !s.tiles.includes("4");
 
-// Talents du Maître : le MJ-bot en choisit un au hasard à chaque niveau
+// Marchand des ombres : le MJ-bot achète un talent au hasard dès qu'il a l'or (08/12 : remplace le tirage à chaque niveau)
 const talents: string[] = [];
+const TAL_IDS = ["reserves", "flux", "horde", "fangs", "thrift", "traps", "arcane", "souls", "colossus", "elite", "dread"];
 const talentLoop = every(() => {
-  if (s.phase === "run" && s.dmPicks > 0 && s.dmChoices.length) {
-    const id = s.dmChoices[Math.floor(Math.random() * s.dmChoices.length)];
-    if (!talents.includes(`${id}@${s.dmLevel}`)) { talents.push(`${id}@${s.dmLevel}`); dm.send("dmpick", { id }); }
+  if (s.phase === "run" && s.gold >= 100) {
+    const id = TAL_IDS[Math.floor(Math.random() * TAL_IDS.length)];
+    talents.push(`${id}@${s.dmLevel}`); dm.send("shop", { k: "talent", id });
   }
 }, 700);
 // Incarnation : le MJ-bot fonce sur le héros le plus proche et frappe à portée
@@ -299,8 +300,9 @@ while (s.phase === "run" && (Date.now() - t0) * SPEED < (s.runTime + 20) * 1000)
   }
   if (!solo) heroes.forEach((room, i) => {
     const me = s.players.get(room.sessionId);
-    // amélioration : les bots prennent la 1re proposée (souvent celle de leur classe)
-    if (me?.picks > 0 && me.choices.length && tick % 20 === i) { room.send("pick", { id: me.choices[0] }); }
+    // point de compétence : le serveur refuse hors du camp, on retente simplement plus tard
+    const PK = ["vigor", "might", "swift", "haste", "focus", "vampire"];
+    if (me?.picks > 0 && tick % 20 === i) { room.send("pick", { id: PK[Math.floor(Math.random() * PK.length)] }); }
     if (!me?.alive) { for (let n = 0; n < SPEED; n++) room.send("in", { s: ++seqs[i], mx: 0, my: 0, d: 0, a: 0, k: 0, r: 0 }); return; }
     const ranged = me.cls === "ranger" || me.cls === "mage";
     const guard = guards.has(room.sessionId);
