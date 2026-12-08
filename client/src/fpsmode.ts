@@ -204,7 +204,7 @@ export class FpsMode {
       const c = Math.cos(this.yaw), sn = Math.sin(this.yaw);
       if (Math.abs(sn) > Math.abs(c)) v.dir = sn < 0 ? "up" : "down"; else { v.dir = "side"; v.faceX = c < 0 ? -1 : 1; }
     }
-    this.view?.destroy(); this.view = undefined;
+    this.view?.destroy(); this.view = undefined; this.rollSet = 0;
     this.hud?.remove(); this.hud = undefined;
     this.levelKey = "";
     this.sc.cameras.main.setVisible(true);
@@ -454,7 +454,7 @@ export class FpsMode {
     const pitchPx = Math.tan(Math.max(-PITCH_MAX - 0.1, Math.min(PITCH_MAX + 0.1, this.pitch + this.kickP))) * view.focal;
     // L'œil est au centre du corps (comme Doom et Barony) : plus de caméra écartée des murs, qui décalait la vue
     // de côté le long des parois (impression de marcher de biais et de « garder ses distances »). Le corps,
-    // lui, est un peu plus large contre les murs (HERO.wallRadius) : on ne s'y colle plus à moins de 0,44 tuile.
+    // lui, est plus large contre les murs (HERO.bodyRadius, 22 px) : l'œil reste à 0,7 tuile d'une paroi.
     // inclinaison légère au pas chassé (Quake : cl_rollangle), purement visuelle
     const roll = alive ? -this.lean * 0.9 * Math.min(1, settings.shake) : 0;
     if (Math.abs(roll - this.rollSet) > 0.01) {
@@ -1356,6 +1356,12 @@ export class FpsMode {
     const W = hud.width, H = hud.height;
     const kx = W / view.W, ky = H / view.H;
     g.clearRect(0, 0, W, H);
+    // les repères posés sur le monde suivent l'inclinaison de la vue au pas chassé (même transformation CSS)
+    g.save();
+    if (this.rollSet !== 0) {
+      g.translate(W / 2, H / 2); g.rotate(this.rollSet * Math.PI / 180);
+      const k = 1 + Math.abs(this.rollSet) * 0.032; g.scale(k, k); g.translate(-W / 2, -H / 2);
+    }
     // noms et vie des alliés, vie des monstres blessés
     g.textAlign = "center";
     for (const s of sprites) {
@@ -1417,6 +1423,7 @@ export class FpsMode {
       g.fillStyle = w.done ? "#a0e8a0" : "#f0e2c0"; g.fillText(w.name, x, y - R - 8);
     }
     this.drawGuide(g, W, H, kx, ky, dead);
+    g.restore();
     // alerte : onde du cœur, chute de rochers
     if (this.warn && !dead) {
       const pulse = 0.65 + 0.35 * Math.sin(performance.now() / 90);
