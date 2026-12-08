@@ -823,7 +823,7 @@ function onFx(m: any) {
   if (m.t === "lairdown" && meRole !== "dm") toast("Repaire détruit !");
   if (m.t === "talent" && meRole !== "dm") toast(`Le Maître a acquis : ${m.n}.`);
   if (m.t === "talent" && m.k === "hourglass") toast(`Le Sablier noir dévore ${m.s ?? 15} secondes !`);
-  if (m.t === "handdrop" && meRole !== "dm") banner("La Main du Maître descend !<small>Elle gifle, saisit et emporte les héros. Frappez-la, ou d'un coup de pied (R), faites-lui lâcher prise.</small>", 2600, "talents/possess");
+  if (m.t === "handdrop" && meRole !== "dm") banner("La Main du Maître descend !<small>Elle gifle, saisit et emporte les héros. Frappez-la, ou d'un coup de pied (clic droit), faites-lui lâcher prise.</small>", 2600, "talents/possess");
   if (m.t === "possess" && meRole !== "dm" && m.k === "hand") return;
   if (m.t === "possess" && meRole !== "dm") {
     const boss = isBoss(m.k), name = (MONSTERS[m.k as keyof typeof MONSTERS]?.name ?? "monstre").toLowerCase();
@@ -1350,7 +1350,7 @@ function recapHtml(me: any, cached: boolean): string | null {
     <h3>${esc(me.name)} <small>${esc(C.name)} · niveau ${me.level}</small></h3>
     <div class="recap-stats"><span><b>${Math.ceil(me.hp)}</b>/${me.maxHp} PV</span><span><b>${dmg}</b> dégâts</span><span><b>${Math.round(me.speed)}</b> vitesse</span></div>
     <h4>Compétence</h4>
-    <ul>${row("", C.skill.name, `${C.skill.desc} · clic droit ou E · ${C.skill.cd} s de recharge`)}</ul>
+    <ul>${row("", C.skill.name, `${C.skill.desc} · E · ${C.skill.cd} s de recharge`)}</ul>
     <h4>Équipement</h4>
     <ul>${gear.join("") || `<li class="none">Rien pour l'instant : ouvre des coffres, maintiens F sur un objet pour l'équiper.</li>`}</ul>
     <h4>Améliorations</h4>

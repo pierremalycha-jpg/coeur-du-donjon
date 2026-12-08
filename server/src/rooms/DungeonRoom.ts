@@ -266,6 +266,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (Array.isArray(m?.build)) { const b = buildValid(this.state.doctrine, m.build, GRIMOIRE.maxSlots); if (b.length) { this.state.rg.build.clear(); this.state.rg.build.push(...b); } }
       if (typeof m?.cdSab === "number") this.state.rg.cdSab = m.cdSab;
       if (typeof m?.cdHand === "number") this.state.rg.cdHand = m.cdHand;
+      if (m?.kickReady) this.hs.forEach((h) => { h.kickCd = 0; });
       if (typeof m?.handGrabCd === "number") this.state.monsters.forEach((mo, mid) => { const c = this.ms.get(mid); if (mo.kind === "hand" && c) c.grabCd = m.handGrabCd; });
       if (m?.wave && isNum(m.wave.x) && isNum(m.wave.y)) {
         const n = Number(m.wave.n) || 1;

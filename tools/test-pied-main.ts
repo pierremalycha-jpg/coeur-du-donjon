@@ -52,7 +52,7 @@ const pump = setInterval(() => {
   ally.send("in", { s: seq, ...(allyOn ? inp : { mx: 0, my: 0, d: 0, a: 0, b: 0, r: 0 }), k: 0 });
   seq++; inp.b = 0;
 }, 1000 / 60 / speed);
-const kick = async (r = 0) => { inp.r = r; inp.b = 1; await sleep(120); };
+const kick = async (r = 0) => { inp.r = r; inp.b = 1; await sleep(120); inp.b = 0; };
 
 dm.send("ready"); await sleep(400);
 check(`partie lancée (${s.phase})`, s.phase === "run");
@@ -69,16 +69,16 @@ check(`… repoussé de ${Math.round((g?.x ?? 0) - gx0)} px, ${ghp - (g?.hp ?? 0
 const kicks0 = fx.kick?.length ?? 0;
 await kick(0); await sleep(150);
 check(`recharge : pas de 2e coup de pied tout de suite (${(fx.kick?.length ?? 0) - kicks0})`, (fx.kick?.length ?? 0) === kicks0);
-await sleep(KICK.cd * 1000);
+await sleep(2000); dm.send("test", { kickReady: true });
 check("le squelette s'est relevé", (g?.down ?? 1) === 0);
 
 // ── Ogre : renversé moins longtemps ──
 dm.send("test", { clear: true, tp: P });
 dm.send("test", { spawn: { k: "brute", x: P.x + 1.4 * TILE, y: P.y } }); await sleep(300);
-[, g] = mons("brute")[0] ?? [];
+await kick(0); await sleep(100); [, g] = mons("brute")[0] ?? [];
 await kick(0); await sleep(100);
 check(`ogre renversé plus brièvement (${g?.down?.toFixed(2)} s)`, (g?.down ?? 0) > 0 && g.down <= KICK.downBrute);
-await sleep(KICK.cd * 1000);
+dm.send("test", { kickReady: true }); await sleep(100);
 
 // ── Gouffre : le squelette poussé au bord y tombe ──
 let edge: { hx: number; hy: number; mx: number; my: number; r: number } | null = null;
@@ -100,7 +100,7 @@ if (edge) {
   const n0 = fx.mchasm?.length ?? 0;
   await kick(edge.r); await sleep(700);
   check(`squelette jeté dans le gouffre (${mons("grunt").length} restant)`, (fx.mchasm?.length ?? 0) > n0 && mons("grunt").length === 0);
-  await sleep(KICK.cd * 1000);
+  dm.send("test", { kickReady: true }); await sleep(100);
 } else console.log(`(pas de bord de gouffre utilisable sur cette carte, ${grid.tiles.filter((t) => t === CHASM).length} tuiles de gouffre : chute non testée)`);
 
 // ── Main du Maître ──
