@@ -206,7 +206,9 @@ export class GameScene extends Phaser.Scene {
   localAimHold = 0;
   monsters = new Map<string, MonView>();
   /** Monstres en train de tomber (la vue FPS joue leur chute). */
-  dying: { id: string; kind: string; x: number; y: number; dir: number; t0: number }[] = [];
+  /** Monstres qui meurent (vue FPS) ; hx/hy : sens du dernier coup reçu (projette le corps), crit : coup fort. */
+  recentHits: { x: number; y: number; dx: number; dy: number; crit: boolean; mine: boolean; at: number }[] = [];
+  dying: { id: string; kind: string; x: number; y: number; dir: number; t0: number; hx?: number; hy?: number; crit?: boolean; mine?: boolean }[] = [];
   traps = new Map<string, Phaser.GameObjects.Image>();
   projs = new Map<string, Phaser.GameObjects.Image>();
   pickups = new Map<string, Phaser.GameObjects.Image>();
@@ -1879,7 +1881,12 @@ export class GameScene extends Phaser.Scene {
         });
         this.tweens.add({ targets: img, alpha: 0, delay: big ? 900 : 380, duration: big ? 1200 : 500, onComplete: () => img.destroy() });
       } else v.img.destroy();
-      if (!isChamp(v.kind) && v.kind !== "lair") this.dying.push({ id, kind: v.kind, x: v.rx, y: v.ry, dir: v.dir ?? 0, t0: this.time.now });
+      if (!isChamp(v.kind) && v.kind !== "lair") {
+        // dernier coup reçu près du monstre (le message du coup et la disparition peuvent arriver dans les deux ordres)
+        let lh: GameScene["recentHits"][number] | null = null;
+        for (const h of this.recentHits) if (this.time.now - h.at < 700 && Math.hypot(h.x - v.rx, h.y - v.ry) < 56 && (!lh || h.at >= lh.at)) lh = h;
+        this.dying.push({ id, kind: v.kind, x: v.rx, y: v.ry, dir: v.dir ?? 0, t0: this.time.now, hx: lh?.dx, hy: lh?.dy, crit: lh?.crit, mine: lh?.mine });
+      }
       v.bar.destroy(); v.tele.destroy(); this.monsters.delete(id);
       this.champLabels.get(id)?.destroy(); this.champLabels.delete(id);
     }
@@ -3290,6 +3297,11 @@ export class GameScene extends Phaser.Scene {
           this.burst(m.x, m.y + 8, 0xff4060, crit ? 12 : 6, crit ? 200 : 120);
           play("heartHit", m, mine ? 1 : 0.6);
         } else {
+          // retient le sens du coup (à sa mort, le corps du monstre part dans ce sens)
+          this.recentHits.push({ x: m.x, y: m.y, dx: m.dx ?? 0, dy: m.dy ?? 0, crit, mine, at: this.time.now });
+          if (this.recentHits.length > 24) this.recentHits.shift();
+          // coup arrivé après la disparition du monstre : son corps, encore tout frais, est relancé dans ce sens
+          for (const d of this.dying as any[]) if (d.hx === undefined && this.time.now - d.t0 < 300 && Math.hypot(d.x - m.x, d.y - m.y) < 56) { d.hx = m.dx ?? 0; d.hy = m.dy ?? 0; d.crit = crit; d.mine = mine; d.vx = undefined; }
           // étincelles projetées dans le sens du coup, et l'éclat de l'impact
           this.sparks(m.x, m.y + 6, m.dx ?? 0, m.dy ?? 0, crit ? 0xffc060 : 0xfff2c0, crit ? 12 : 6, crit ? 260 : 170);
           if (this.heroCanSee(m.x, m.y)) playFx(this, "impact", m.x, m.y + 6, { size: crit ? 40 : 26, rot: Math.random() * 6.28, start: 1, alpha: 0.9 });

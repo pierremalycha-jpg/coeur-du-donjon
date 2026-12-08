@@ -319,6 +319,58 @@ export class FpsMode {
         0.22 + Math.random() * 0.2, i % 3 === 0 ? 0xffffff : crit ? 0xffb040 : 0xfff0b0, crit ? 0.06 : 0.045, true);
     }
   }
+  /** Mort d'un monstre : vitesse de départ du corps, selon le dernier coup reçu, le poids et la force du coup. */
+  private launchBody(d: any, cx: number, cy: number) {
+    const mass: Record<string, number> = { brute: 0.5, scout: 0.9, goblin: 1.25, spiderling: 1.3, spider: 0.8 };
+    const k = isBoss(d.kind) ? 0.2 : mass[d.kind] ?? 1;
+    let ux = d.hx ?? 0, uy = d.hy ?? 0;
+    const hit = Math.hypot(ux, uy) > 0.05;
+    if (!hit) { ux = d.x - cx; uy = d.y - cy; }
+    const l = Math.hypot(ux, uy) || 1; ux /= l; uy /= l;
+    // un peu de hasard dans la trajectoire, comme un vrai corps qui part de travers
+    const jit = (Math.random() - 0.5) * 0.35, c = Math.cos(jit), s = Math.sin(jit);
+    [ux, uy] = [ux * c - uy * s, ux * s + uy * c];
+    const sp = (hit ? (d.crit ? 8.5 : 6) : 1.8) * TILE * k;
+    d.vx = d.vx0 = ux * sp; d.vy = d.vy0 = uy * sp;
+    d.z = 0; d.vz = hit ? (d.crit ? 3.4 : 2.5) * Math.sqrt(k) : 0.6;
+    d.air = d.vz > 1; d.squash = 0; d.bounces = 0;
+  }
+  /** Un pas de la fausse physique du corps (gravité, rebond, frottement au sol, murs). */
+  private stepBody(d: any, dt: number) {
+    const g = this.sc.grid;
+    if (dt <= 0) return;
+    d.squash = Math.max(0, d.squash - dt * 6);
+    // vol : gravité ; au sol : frottement fort (le corps glisse puis s'arrête)
+    if (d.z > 0 || d.vz > 0) {
+      d.vz -= 14 * dt; d.z += d.vz * dt;
+      if (d.z <= 0) {
+        d.z = 0;
+        if (d.vz < -1.6 && d.bounces < 2) {
+          // impact au sol : rebond amorti, poussière, bruit sourd
+          d.bounces++; d.vz = -d.vz * 0.32; d.squash = 0.35;
+          d.vx *= 0.7; d.vy *= 0.7;
+          this.dust(d.x, d.y, 6);
+          if (this.active) play("thud", { x: d.x, y: d.y }, d.bounces === 1 ? 0.55 : 0.3);
+        } else { d.vz = 0; if (d.air && d.bounces === 0) { d.squash = 0.25; this.dust(d.x, d.y, 4); } d.air = false; }
+      }
+    } else { const f = Math.exp(-7 * dt); d.vx *= f; d.vy *= f; }
+    if (Math.hypot(d.vx, d.vy) < 4) { d.vx = 0; d.vy = 0; return; }
+    // murs : le corps s'y écrase et rebondit un peu
+    const nx = d.x + d.vx * dt, ny = d.y + d.vy * dt, r = 8;
+    const free = (x: number, y: number) => !g || (g.isClearAt(x + r, y) && g.isClearAt(x - r, y) && g.isClearAt(x, y + r) && g.isClearAt(x, y - r));
+    let hitWall = false;
+    if (free(nx, d.y)) d.x = nx; else { hitWall = Math.abs(d.vx) > 2 * TILE; d.vx = -d.vx * 0.3; }
+    if (free(d.x, ny)) d.y = ny; else { hitWall = hitWall || Math.abs(d.vy) > 2 * TILE; d.vy = -d.vy * 0.3; }
+    if (hitWall) { d.squash = 0.3; this.dust(d.x, d.y, 5, d.z + 0.3); if (this.active) play("thud", { x: d.x, y: d.y }, 0.5); }
+  }
+  /** Petit nuage de poussière et d'éclats (atterrissage, choc contre un mur). */
+  private dust(x: number, y: number, n: number, z = 0.05) {
+    if (!this.active) return;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 0.6 + Math.random() * 0.9;
+      this.shard(x, y, z, Math.cos(a) * sp, Math.sin(a) * sp, 0.6 + Math.random() * 0.8, 0.5 + Math.random() * 0.4, i % 2 ? 0x6a5a70 : 0x8a7a80, 0.04 + Math.random() * 0.03, false);
+    }
+  }
   /** Monstre abattu : éclats d'os ou de chair qui retombent et restent un instant au sol. */
   onKill(x: number, y: number, color: number, big = false, blood = true) {
     if (!this.active || Math.hypot(x - this.sc.pred.x, y - this.sc.pred.y) > 12 * TILE) return;
@@ -709,14 +761,24 @@ export class FpsMode {
 
     // Monstres qui tombent : leur chute PixelLab, puis le corps s'efface
     sc.dying = sc.dying.filter((d) => sc.time.now - d.t0 < 2700);
-    for (const d of sc.dying) {
+    const rx = -Math.sin(this.yaw), ry = Math.cos(this.yaw);   // droite de l'écran, au sol
+    for (const d of sc.dying as any[]) {
+      // fausse physique : le corps est emporté dans le sens du coup, décolle, retombe, rebondit, glisse et heurte les murs
+      if (d.vx === undefined) this.launchBody(d, cx, cy);
+      this.stepBody(d, Math.min(dt, 0.05));
       if (!near(d.x, d.y)) continue;
       const t = (sc.time.now - d.t0) / 1000, big = isBoss(d.kind);
-      const a = artDeath(d.kind, wrap(d.dir - Math.atan2(cy - d.y, cx - d.x)), Math.min(0.999, t / (big ? 0.9 : 0.65)));
+      // de profil s'il file sur le côté de l'écran, sinon de face (il tombe à la renverse)
+      const sp2 = Math.hypot(d.vx0, d.vy0), lat = (d.vx0 * rx + d.vy0 * ry) / (sp2 || 1);
+      const side = sp2 > 1.5 * TILE && Math.abs(lat) > 0.55;
+      const prog = Math.min(0.999, t / (big ? 0.9 : d.air ? 0.75 : 0.6));
+      const a = side ? artDeath(d.kind, -Math.PI / 2, prog) : artDeath(d.kind, wrap(d.dir - Math.atan2(cy - d.y, cx - d.x)), prog);
       if (!a) continue;
       const fade = Math.min(1, Math.max(0, (big ? 2.7 : 2.1) - t) / 0.7);
       const base = Math.max(d.kind === "brute" ? 1.25 : 0, this.monSize.get(d.id) ?? 0.9);
-      out.push({ tex: a.tex, x: d.x, y: d.y, size: base * a.k, flip: a.flip, alpha: fade, tint: 0xb8a8b0 });
+      // écrasement à l'atterrissage, étirement en vol
+      const wk = d.squash > 0 ? 1 + d.squash * 1.6 : d.z > 0.05 ? 0.92 : 1;
+      out.push({ tex: a.tex, x: d.x, y: d.y, z: d.z, size: base * a.k * (d.squash > 0 ? 1 - d.squash * 0.9 : 1), wk, flip: side ? lat > 0 : a.flip, alpha: fade, tint: 0xb8a8b0, edge: 0x140a1c });
     }
     // Effets PixelLab (impacts, explosions, soins, gel…) : sprites lumineux
     ((sc as any).fxLive as Set<Phaser.GameObjects.Sprite> | undefined)?.forEach((img) => {
