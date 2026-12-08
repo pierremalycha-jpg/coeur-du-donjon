@@ -246,3 +246,49 @@ body #palette .slot > span.champ-badge { display: block; position: absolute; rig
 .es-story .k-siege, .es-story .k-gates { color: #ff90a8; }
 .es-story .k-purify { color: #a0e8ff; }
 .es-story .k-end { color: #fff; font-weight: bold; }
+
+/* ─────────────────────────────────────────────────────────────
+   « Nuit de Velours », interface inspirée de Diablo (déc. 2026) :
+   orbes serties dans des anneaux de fer forgé (PixelLab), barre
+   d'actions dans un cadre fer et velours bordeaux (9 tranches),
+   gargouilles aux deux bouts, mini-carte encadrée de fer.
+   ───────────────────────────────────────────────────────────── */
+.orb { overflow: visible; box-shadow: 0 8px 22px rgba(0, 0, 0, .85), inset 0 0 18px #000; --r: 56px; }
+.orb.xp { --r: 42px; }
+.orb-liquid { clip-path: circle(var(--r) at 50% calc(100% - var(--r))); }
+.orb::after { content: ""; position: absolute; z-index: 3; pointer-events: none;
+  left: -20.8%; top: -22.5%; width: 145%; height: 147.3%;
+  background: url(/ui/velvet/orb-hp.png) center / 100% 100% no-repeat; image-rendering: pixelated;
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .8)); }
+.orb.xp::after, .orb.mana::after { background-image: url(/ui/velvet/orb-mana.png); }
+.orb > span { z-index: 4; }
+.orb.mana .orb-liquid { background: linear-gradient(#7fd8ff, #2a5fb8 70%, #142a6a); }
+body.low-hp[data-role="hero"] .orb.hp { animation: orb-low-v .9s ease-in-out infinite; }
+@keyframes orb-low-v { 50% { box-shadow: 0 0 26px 8px rgba(255, 40, 70, .75), inset 0 0 18px #000; } }
+body.cursed[data-role="hero"] .orb.hp { box-shadow: 0 0 20px 4px rgba(176, 96, 255, .7), inset 0 0 18px #000; }
+#hero-hud, #dm-hud { gap: 34px; bottom: 18px; }
+
+.actionbar, .dm-bars { position: relative; border: 26px solid transparent; border-radius: 0; padding: 0 4px; background: none;
+  border-image: url(/ui/velvet/panel.png) 52 fill / 26px / 8px stretch; image-rendering: pixelated; box-shadow: none;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .8)); }
+.act, #palette .slot, #dm-orders .slot { background: radial-gradient(#2a1a26, #0c080e);
+  box-shadow: inset 0 0 0 2px #000, inset 0 0 0 3px #5a2238, inset 0 0 0 4px #1a1018, 0 1px 0 rgba(255, 255, 255, .05); }
+#palette .slot.sel, #dm-orders .slot.sel { box-shadow: inset 0 0 0 2px #000, inset 0 0 0 3px #e0708e, 0 0 12px rgba(224, 112, 142, .75); }
+.act kbd, #palette .slot > b, #dm-orders .slot > b { border-color: #8a3a5e; }
+/* gargouilles de pierre aux deux bouts de la barre */
+.actionbar::before, .actionbar::after { content: ""; position: absolute; bottom: -30px; width: 58px; height: 64px; pointer-events: none;
+  background: url(/ui/velvet/gargoyle.png) bottom / contain no-repeat; image-rendering: pixelated; filter: drop-shadow(0 4px 4px #000); }
+.actionbar::before { left: -66px; }
+.actionbar::after { right: -66px; transform: scaleX(-1); }
+#hero-hud .orb.hp { margin-right: 52px; }
+#hero-hud .orb.xp { margin-left: 52px; }
+
+/* mini-carte : cadre de fer forgé */
+body #minimap { border: 12px solid transparent; border-radius: 0; background: rgba(6, 5, 9, .88) padding-box;
+  border-image: url(/ui/velvet/map-frame.png) 17 / 12px / 4px stretch; image-rendering: pixelated; }
+body #minimap canvas { border-radius: 0; }
+body #minimap.big { border: 18px solid transparent; border-image: url(/ui/velvet/map-frame.png) 17 / 18px / 6px stretch; }
+#dm-hud .orb.mana { margin-left: 26px; }
+/* barre du Maître (beaucoup d'emplacements) : cadre plus fin, emplacements un peu plus petits */
+.dm-bars { border-width: 18px; border-image: url(/ui/velvet/panel.png) 52 fill / 18px / 6px stretch; }
+#palette .slot, #dm-orders .slot { width: 52px; height: 52px; }
