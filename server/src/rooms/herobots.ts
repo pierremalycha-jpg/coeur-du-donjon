@@ -17,6 +17,7 @@ export interface BotHost {
   hs: Map<string, { queue: HeroInput[] }>;
   pickPerk(id: string, perk: unknown): void;
   botPerk(id: string): void;
+  gatesOpen: boolean;
 }
 
 /** Les bots ouvrent les coffres proches pendant les premières secondes, puis ne pensent plus qu'aux leviers et au cœur. */
@@ -101,7 +102,10 @@ export class HeroBots {
     if (!best) return { f: this.heartDist!, lever: null };
     const b = best as { id: string; x: number; y: number; lever: boolean };
     this.wpId = b.id; this.wpLever = b.lever; this.wpDoor = door;
-    this.wpField = bfs(g, [{ tx: Math.floor(b.x / TILE), ty: Math.floor(b.y / TILE) }]);
+    // une porte scellée est une grille (pas du sol) : on vise les cases de sol qui la touchent
+    const bx = Math.floor(b.x / TILE), by = Math.floor(b.y / TILE);
+    const src = door ? [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => ({ tx: bx + dx, ty: by + dy })).filter((q) => g.isFloor(q.tx, q.ty)) : [];
+    this.wpField = bfs(g, src.length ? src : [{ tx: bx, ty: by }]);
     return { f: this.wpField, lever: b.lever ? { x: b.x, y: b.y } : null };
   }
 
@@ -116,7 +120,7 @@ export class HeroBots {
     for (const id of this.ids) { const p = s.players.get(id); if (p && p.role === "hero" && p.alive) team.push([id, p]); }
     for (const id of [...this.guards]) if (!team.some(([i]) => i === id)) this.guards.delete(id);
     // la recharge des meutes se voit à l'écran : quand elle touche à sa fin, les gardes rentrent à la porte
-    const soon = s.cdWave > 0 && s.cdWave < 6 && s.tiles.includes("4");
+    const soon = s.cdWave > 0 && s.cdWave < 6 && !this.host.gatesOpen;
     const want = scouts > 0 || soon ? (team.length >= 3 ? 2 : 1) : s.barricade < 1 ? Math.min(1, this.guards.size) : 0;
     if (this.guards.size > want) [...this.guards].slice(want).forEach((id) => this.guards.delete(id));
     const dist = (p: Player) => { const v = ed[Math.floor(p.y / TILE) * g.w + Math.floor(p.x / TILE)]; return v < 0 ? 1e9 : v; };

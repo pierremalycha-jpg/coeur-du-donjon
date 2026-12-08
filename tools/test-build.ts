@@ -17,7 +17,7 @@ dm.onMessage("fx", () => {}); dm.onMessage("mimics", () => {}); dm.onMessage("er
 hero.onMessage("stats", () => {}); hero.onMessage("err", () => {});
 const s = dm.state;
 const me = () => s.players.get(hero.sessionId);
-dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" });
+dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" });
 await sleep(300);
 
 // ── Grimoire au salon ──

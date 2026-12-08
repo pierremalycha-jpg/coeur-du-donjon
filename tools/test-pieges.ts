@@ -12,7 +12,7 @@ const fx: any[] = [];
 hero.onMessage("fx", (m: any) => { if (["fall", "pitcreak", "cast", "raise", "respawn"].includes(m.t)) fx.push({ ...m, at: Date.now() }); });
 dm.onMessage("fx", () => {}); dm.onMessage("mimics", () => {});
 dm.onMessage("err", (m: any) => console.log("refus MJ :", m.m));
-dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" });
+dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" });
 await sleep(300); dm.send("start"); await sleep(500);
 const s = dm.state;
 const g = Grid.fromString(s.mapW, s.mapH, s.tiles);

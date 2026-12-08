@@ -21,7 +21,7 @@ async function run(kind: string) {
   });
   dm.onMessage("fx", () => {}); dm.onMessage("mimics", () => {});
   dm.onMessage("err", (m: any) => console.log("refus MJ :", m.m));
-  dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" });
+  dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" });
   await sleep(300);
   dm.send("boss", { k: kind });          // choix du boss par le Maître, au salon
   hero.send("boss", { k: "boss" });      // un héros ne peut pas choisir : ignoré

@@ -2,7 +2,7 @@
 // Usage (serveur lancé avec CDD_TEST=1) : npx tsx tools/test-mimique.ts
 import { Client } from "../client/node_modules/@colyseus/sdk/build/index.mjs";
 import { MIMIC, TERRAIN, TILE } from "../shared/constants";
-import { Grid, LAVA, WATER, bfs, tileInRect } from "../shared/dungeon";
+import { FLOOR, Grid, LAVA, WATER, bfs, tileInRect } from "../shared/dungeon";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (f: () => boolean, ms: number) => { const t = Date.now(); while (!f() && Date.now() - t < ms) await sleep(30); return f(); };
@@ -21,8 +21,8 @@ async function game(biome: string) {
   dm.onMessage("fx", () => {});
   dm.onMessage("mimics", (m: any) => mimics.push(m));
   dm.onMessage("err", (m: any) => errs.push(m.m));
-  dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" });
-  dm.send("test", { biome });
+  dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" });
+  dm.send("test", { biome, ...(biome === "furnace" ? { seed: 4242 } : {}) });   // graine fixe : une Fournaise avec de la lave
   await sleep(300); dm.send("start"); await sleep(500);
   const s = dm.state;
   const g = Grid.fromString(s.mapW, s.mapH, s.tiles);
@@ -82,11 +82,13 @@ async function game(biome: string) {
 
   // on la tue : elle rend le butin sous forme de coffre
   clearInterval(loop);
-  const n0 = s.pickups.size;
+  const n0 = s.pickups.size, fx0 = fx.length;
   const t0 = Date.now();
+  let last = { x: 0, y: 0 };
   while (s.monsters.has(mon[0]) && Date.now() - t0 < 30000) {
     const m: any = s.monsters.get(mon[0]), p = me();
     if (!m) break;
+    last = { x: m.x, y: m.y };
     if (p.hp < 80) dm.send("test", { heroHp: 999 });
     const d = Math.hypot(m.x - p.x, m.y - p.y) || 1;
     idle({ mx: d > 30 ? (m.x - p.x) / d : 0, my: d > 30 ? (m.y - p.y) / d : 0, a: 1, r: Math.atan2(m.y - p.y, m.x - p.x) });
@@ -94,15 +96,21 @@ async function game(biome: string) {
   }
   await sleep(250);
   check("la mimique meurt sous les coups", !s.monsters.has(mon[0]));
-  check("elle rend le butin dans un coffre", s.pickups.size === n0 + 1, `${n0} → ${s.pickups.size}`);
+  // (le compte global bouge aussi avec les orbes de vie ramassées : on cherche le coffre là où elle est tombée)
+  // (le héros, collé à elle, peut ouvrir le coffre aussitôt : un « open » à cet endroit compte aussi)
+  const loot = [...s.pickups.values()].some((pk: any) => pk.kind.startsWith("chest") && Math.hypot(pk.x - last.x, pk.y - last.y) < 40)
+    || fx.slice(fx0).some((f) => f.t === "open" && Math.hypot(f.x - last.x, f.y - last.y) < 40);
+  check("elle rend le butin dans un coffre", loot, `${n0} → ${s.pickups.size}`);
 
   // l'esquive évite la morsure
-  dm.send("test", { heroHp: 999, tp: { x: c2.x - 70, y: c2.y } });
+  // élan pris d'un côté dégagé : toutes les cases jusqu'au coffre sont du sol
+  const sides = [[-1, 0], [1, 0], [0, -1], [0, 1]].filter(([dx, dy]) => [16, 32, 48, 64, 70].every((k) =>
+    g.tileAt(Math.floor((c2.x + dx * k) / TILE), Math.floor((c2.y + dy * k) / TILE)) === FLOOR && !g.circleHitsWall(c2.x + dx * k, c2.y + dy * k, 12)));
+  const [sx, sy] = sides[0] ?? [-1, 0];
+  dm.send("test", { heroHp: 999, tp: { x: c2.x + sx * 70, y: c2.y + sy * 70 } });
   await sleep(250);
   const before = fx.length, hp1 = me().hp;
-  const tileFree = g.isFloor(Math.floor((c2.x - 70) / TILE), Math.floor(c2.y / TILE));
-  const dir = tileFree ? { mx: 1, my: 0 } : { mx: 0, my: 1 };
-  if (!tileFree) { dm.send("test", { tp: { x: c2.x, y: c2.y - 70 } }); await sleep(250); }
+  const dir = { mx: -sx, my: -sy };
   idle({ ...dir, d: 1 });
   for (let i = 0; i < 40; i++) { idle(dir); await sleep(1000 / 60); }
   await sleep(200);

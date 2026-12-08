@@ -14,7 +14,7 @@ import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITE
 import { WALL, CHASM, lineOfSight } from "../../shared/dungeon";
 /** Distance minimale (px) entre l'œil de la caméra FPS et un mur. */
 const CAM_WALL = 26;
-import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
+import { FpsView, SPRITE_K, EYE_H, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
 import { FP_ART, artAttack, artDir, seedOf, artFp, artDeath, artHurt } from "./art";
 import { fxZ } from "./vfx";
@@ -446,7 +446,7 @@ export class FpsMode {
     // caméra jamais collée à un mur : on l'écarte un peu de la paroi (sinon la texture remplit l'écran de gros pixels)
     const cam = this.camAwayFromWalls(cx, cy);
     view.render(
-      { x: cam.x, y: cam.y, a: this.yaw + shx * 0.004 + this.kickY, bob: bob - shy, pitch: pitchPx, eye: dead ? Math.max(0.12, 0.6 - this.deadT * 1.6) : 0.6 },
+      { x: cam.x, y: cam.y, a: this.yaw + shx * 0.004 + this.kickY, bob: bob - shy, pitch: pitchPx, eye: dead ? Math.max(0.12, EYE_H - this.deadT * 1.6) : EYE_H },
       sprites,
       { vision: (sc.heroCanSeeR / 0.92) / TILE, t, lights, decals, exitPlanks: Math.ceil((s.barricade ?? 1) * 4 - 0.01), exitAlarm: this.scoutCount() > 0 },
     );

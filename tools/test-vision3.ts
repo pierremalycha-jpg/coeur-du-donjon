@@ -36,7 +36,7 @@ const fx: Record<string, number> = {}; const errs: string[] = [];
 hero.onMessage("fx", (m: any) => { fx[m.t] = (fx[m.t] ?? 0) + 1; });
 for (const r of [dm, hero]) { r.onMessage("stats", () => {}); r.onMessage("renown", () => {}); r.onMessage("mimics", () => {}); }
 dm.onMessage("fx", () => {}); dm.onMessage("err", (m: any) => errs.push(m.m));
-dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" });
+dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" });
 await sleep(300);
 hero.send("hprofile", { rank: 3 }); await sleep(100);
 const s = dm.state;

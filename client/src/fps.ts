@@ -63,7 +63,7 @@ export interface FpsCamera {
   a: number;                   // angle du regard (radians, repère du jeu)
   bob?: number;                // balancement vertical (px écran)
   pitch?: number;              // décalage d'horizon (px écran)
-  eye?: number;                // hauteur des yeux (tuiles), 0.6 par défaut
+  eye?: number;                // hauteur des yeux (tuiles), EYE_H par défaut
 }
 
 /** Marque au sol : image (piège, toile) ou disque/anneau coloré (attaque annoncée, onde de choc). */
@@ -92,6 +92,8 @@ export interface FpsFrame {
 }
 
 const WALL_H = 1.5;       // hauteur des murs (tuiles)
+/** Hauteur des yeux du héros (tuiles) : au niveau de ceux des monstres (~0,9 tuile de haut), plus de contre-plongée. */
+export const EYE_H = 0.74;
 const PLANE = 0.8;        // demi-largeur du plan caméra par défaut (≈ 77° de champ horizontal)
 
 /** Demi-largeur du plan caméra pour un champ de vision horizontal donné (degrés). */
@@ -132,7 +134,7 @@ export class FpsView {
   private dynLight?: Float32Array;
   private exitTile = -1;
   private doors: Tex[] = [];
-  private cam = { px: 0, py: 0, dx: 1, dy: 0, plx: 0, ply: PLANE, hor: 0, eye: 0.6 };
+  private cam = { px: 0, py: 0, dx: 1, dy: 0, plx: 0, ply: PLANE, hor: 0, eye: EYE_H };
 
   constructor(parent: HTMLElement, W = 400, H = 225) {
     this.W = W; this.H = H;
@@ -274,7 +276,7 @@ export class FpsView {
     const dx = Math.cos(cam.a), dy = Math.sin(cam.a);
     const plx = -dy * this.plane, ply = dx * this.plane;
     const hor = Math.round(H / 2 + (cam.pitch ?? 0) + (cam.bob ?? 0));
-    const EYE = cam.eye ?? 0.6;
+    const EYE = cam.eye ?? EYE_H;
     Object.assign(this.cam, { px, py, dx, dy, plx, ply, hor, eye: EYE });
     const vis = Math.max(1, f.vision);
     const gw = g.w, gh = g.h, tiles = g.tiles;

@@ -16,7 +16,7 @@ const errs: string[] = [];
 hero.onMessage("fx", (m: any) => { fx[m.t] = (fx[m.t] ?? 0) + 1; });
 dm.onMessage("fx", () => {}); dm.onMessage("mimics", () => {});
 dm.onMessage("err", (m: any) => errs.push(m.m));
-dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" });
+dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" });
 await sleep(300); dm.send("start"); await sleep(500);
 dm.send("ready"); await sleep(400);
 dm.send("test", { clear: true, time: 200 });

@@ -21,7 +21,7 @@ dm.onMessage("fx", (m: any) => { (fx[m.t] ??= []).push(m); });
 dm.onMessage("stats", (m: any) => { stats = m; });
 dm.onMessage("mimics", () => {}); dm.onMessage("renown", () => {});
 hero.onMessage("fx", () => {}); hero.onMessage("mimics", () => {}); hero.onMessage("err", () => {}); hero.onMessage("stats", () => {});
-dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" }); hero.send("cls", { cls: "warrior" });
+dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" }); hero.send("cls", { cls: "warrior" });
 await sleep(300);
 dm.send("start"); await sleep(500);
 const s = dm.state;

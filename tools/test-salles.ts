@@ -17,7 +17,7 @@ do {
   fx = {};
   hero.onMessage("fx", (m: any) => { const k = m.t === "heal" && m.src ? `heal:${m.src}` : m.t; fx[k] = (fx[k] ?? 0) + 1; });
   dm.onMessage("fx", () => {}); dm.onMessage("mimics", () => {});
-  dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" });
+  dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" });
   await sleep(300); dm.send("start"); await sleep(500);
   feats = [...dm.state.features.values()];
 } while (feats.length < 3 + ROOMS.lever.count && ++tries < 6);

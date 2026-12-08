@@ -693,7 +693,7 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
 
   const planTiles = tiles.slice();
   // 5) Terrain du lieu (tirages à part : le plan reste le même d'un lieu à l'autre)
-  applyBiome(biome, mulberry32(seed ^ 0x5bd1e995), { w, h, tiles, rooms, corr, plain: (i) => i !== entrance && i !== heartRoom && !isSpecial(i) && !isShaped(i) });
+  applyBiome(biome, mulberry32(seed ^ 0x5bd1e995), { w, h, tiles, rooms, corr, plain: (i) => i !== entrance && i !== heartRoom && !isSpecial(i) && !isShaped(i), loose: (i) => i !== entrance && i !== heartRoom && !isSpecial(i) });
   // filet de sécurité : si le terrain du lieu (érosion, lave) a coupé un passage, on rend au plan
   // les tuiles bouchées qui touchent la partie isolée, jusqu'à ce que tout soit relié sans toucher la lave
   for (let pass = 0; pass < 8; pass++) {
@@ -835,13 +835,14 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
   return { w, h, tiles, rooms, entrance, heartRoom, chests, special, gates, shapes: [...shaped].map(([room, kind]) => ({ room, kind })), biome, shortcuts, secrets, sluices, chokes };
 }
 
-interface BiomeCtx { w: number; h: number; tiles: Uint8Array; rooms: Rect[]; corr: Uint8Array; plain: (room: number) => boolean }
+interface BiomeCtx { w: number; h: number; tiles: Uint8Array; rooms: Rect[]; corr: Uint8Array; plain: (room: number) => boolean; loose?: (room: number) => boolean }
 
 /**
  * Terrain propre au lieu. Les couloirs ne sont jamais bouchés ni couverts de
  * lave : toutes les salles restent reliées par un chemin sans danger.
  */
-function applyBiome(biome: Biome, rnd: () => number, { w, h, tiles, rooms, corr, plain }: BiomeCtx) {
+function applyBiome(biome: Biome, rnd: () => number, ctx: BiomeCtx) {
+  const { w, h, tiles, rooms, corr, plain } = ctx;
   const ri = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
   const at = (x: number, y: number) => y * w + x;
   const inRoom = (x: number, y: number) => rooms.findIndex((r) => tileInRect(x, y, r));
@@ -901,6 +902,13 @@ function applyBiome(biome: Biome, rnd: () => number, { w, h, tiles, rooms, corr,
       const n = rnd() < 0.5 ? 1 : 2;
       for (let k = 0; k < n; k++)
         blob(ri(r.x + 1, r.x + r.w - 2), ri(r.y + 1, r.y + r.h - 2), ri(4, 8), LAVA, (x, y) => tileInRect(x, y, r, -1) && !corr[at(x, y)]);
+    });
+    // petites cartes (1 héros) : peu de salles ordinaires ; la Fournaise garde quand même ses bassins
+    let lava = 0;
+    for (const t of tiles) if (t === LAVA) lava++;
+    if (lava < 24 && ctx.loose) rooms.forEach((r, i) => {
+      if (plain(i) || !ctx.loose!(i) || r.w < 5 || r.h < 5) return;
+      blob(ri(r.x + 1, r.x + r.w - 2), ri(r.y + 1, r.y + r.h - 2), ri(4, 7), LAVA, (x, y) => tileInRect(x, y, r, -1) && !corr[at(x, y)]);
     });
   }
 }

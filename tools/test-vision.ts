@@ -16,7 +16,7 @@ const fx: Record<string, number> = {}; const errs: string[] = [];
 hero.onMessage("fx", (m: any) => { fx[m.t] = (fx[m.t] ?? 0) + 1; });
 dm.onMessage("fx", () => {}); dm.onMessage("mimics", () => {}); dm.onMessage("err", (m: any) => errs.push(m.m));
 hero.onMessage("stats", () => {});
-dm.send("role", { role: "dm" }); hero.send("role", { role: "hero" });
+dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" });
 await sleep(300); dm.send("start"); await sleep(500);
 const s = dm.state;
 const me = () => s.players.get(hero.sessionId);
