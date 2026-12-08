@@ -15,6 +15,8 @@ let master: GainNode;
 let sfxBus: GainNode;
 let musicBus: GainNode;
 let noiseBuf: AudioBuffer;
+/** Les bruitages enregistrés sont plus présents que les anciens sons synthétisés : on les garde sous la musique. */
+const SFX_TRIM = 0.5;
 let muted = localStorage.getItem("cdd-muted") === "1";
 const listeners: ((m: boolean) => void)[] = [];
 
@@ -30,7 +32,7 @@ export function unlockAudio() {
   master = ctx.createGain();
   master.gain.value = muted ? 0 : settings.volume;
   master.connect(comp);
-  sfxBus = ctx.createGain(); sfxBus.gain.value = settings.sfx; sfxBus.connect(master);
+  sfxBus = ctx.createGain(); sfxBus.gain.value = settings.sfx * SFX_TRIM; sfxBus.connect(master);
   musicBus = ctx.createGain(); musicBus.gain.value = settings.music; musicBus.connect(master);
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
@@ -44,7 +46,7 @@ window.addEventListener("keydown", unlockAudio);
 onSettings(() => {
   if (!ctx) return;
   master.gain.setTargetAtTime(muted ? 0 : settings.volume, ctx.currentTime, 0.05);
-  sfxBus.gain.setTargetAtTime(settings.sfx, ctx.currentTime, 0.05);
+  sfxBus.gain.setTargetAtTime(settings.sfx * SFX_TRIM, ctx.currentTime, 0.05);
   musicBus.gain.setTargetAtTime(settings.music, ctx.currentTime, 0.05);
 });
 
@@ -243,8 +245,8 @@ const SAMPLES: Record<string, Smp> = {
   arrow: { f: ["arrow"], v: 0.6, r: 0.08 },
   volley: { f: ["arrow"], v: 0.8, r: 0.12 },
   fire: { f: ["fire"], v: 0.6, r: 0.06 },
-  hit: { f: ["hit", "hit2", "hit3", "hit4"], v: 0.7, r: 0.1 },
-  crit: { f: ["crit", "crit2"], v: 1, r: 0.05 },
+  hit: { f: ["punch1", "punch2", "thwack", "bodyhit", "melee", "hit4"], v: 0.9, r: 0.1 },
+  crit: { f: ["meaty", "crit"], v: 1, r: 0.05 },
   block: { f: ["block"], v: 0.8, r: 0.06 },
   shield: { f: ["block"], v: 0.6, r: 0.04, rate: 1.15 },
   heartHit: { f: ["heartHit"], v: 0.9, r: 0.05 },

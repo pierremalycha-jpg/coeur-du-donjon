@@ -31,7 +31,6 @@ marche ; les ambiances sont bouclées en fondu enchaîné).
 | coin2 | [443334](https://freesound.org/s/443334/) | rolandseer |
 | coin | [17502](https://freesound.org/s/17502/) | Jace |
 | creak | [151271](https://freesound.org/s/151271/) | timgormly |
-| crit2 | [733887](https://freesound.org/s/733887/) | velcronator |
 | crit | [104183](https://freesound.org/s/104183/) | Ekokubza123 |
 | curse | [527636](https://freesound.org/s/527636/) | LilMati |
 | dash | [60013](https://freesound.org/s/60013/) | qubodup |
@@ -51,10 +50,7 @@ marche ; les ambiances sont bouclées en fondu enchaîné).
 | heartbeat | [22440](https://freesound.org/s/22440/) | Lunardrive |
 | heavySwing | [475135](https://freesound.org/s/475135/) | bolkmar |
 | hiss | [540162](https://freesound.org/s/540162/) | schreibsel |
-| hit2 | [411122](https://freesound.org/s/411122/) | vdovitsky |
-| hit3 | [276600](https://freesound.org/s/276600/) | insanity54 |
 | hit4 | [118513](https://freesound.org/s/118513/) | thefsoundman |
-| hit | [547042](https://freesound.org/s/547042/) | CogFireStudios |
 | holy | [351408](https://freesound.org/s/351408/) | newagesoup |
 | hover | [256116](https://freesound.org/s/256116/) | kwahmah_02 |
 | hurt2 | [257709](https://freesound.org/s/257709/) | vmgraw |
@@ -95,3 +91,9 @@ marche ; les ambiances sont bouclées en fondu enchaîné).
 | wallHit | [209772](https://freesound.org/s/209772/) | Johnnyfarmer |
 | windup | [193759](https://freesound.org/s/193759/) | nanity05 |
 | zap | [249817](https://freesound.org/s/249817/) | spookymodem |
+| bodyhit | [868718](https://freesound.org/s/868718/) | BenParamoreAudio |
+| meaty | [779805](https://freesound.org/s/779805/) | modusmogulus |
+| melee | [420673](https://freesound.org/s/420673/) | SypherZent |
+| punch1 | [773737](https://freesound.org/s/773737/) | qubodup |
+| punch2 | [773738](https://freesound.org/s/773738/) | qubodup |
+| thwack | [797822](https://freesound.org/s/797822/) | HECKFRICKER |
