@@ -14,7 +14,7 @@ import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITE
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
-import { artDir } from "./art";
+import { FP_ART, artDir, artFp } from "./art";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
 import { PIXEL_FONT } from "./fonts";
 import { settings } from "./settings";
@@ -944,8 +944,15 @@ export class FpsMode {
     g.save();
     g.imageSmoothingEnabled = false;
 
-    const img = this.pixCanvas(`fp:${cls}:${meP.color}`, wp.main);
-    const off = wp.off ? this.pixCanvas(`fpo:${cls}:${meP.color}`, wp.off) : null;
+    // pixel art « Nuit de Velours » s'il est chargé, à la hauteur de l'ancien dessin
+    const artMain = artFp(cls), artOff = artFp(cls, true);
+    const img: CanvasImageSource = artMain ?? this.pixCanvas(`fp:${cls}:${meP.color}`, wp.main);
+    const off: CanvasImageSource | null = artOff ?? (wp.off ? this.pixCanvas(`fpo:${cls}:${meP.color}`, wp.off) : null);
+    const mainK = artMain ? wp.main.h / artMain.height : 1;
+    const offK = artOff && wp.off ? wp.off.h / artOff.height : 1;
+    const fa = FP_ART[cls];
+    const pivot: [number, number] = artMain ? [fa.pivot[0] * artMain.width * mainK, fa.pivot[1] * artMain.height * mainK] : wp.pivot;
+    const tip: [number, number] = artMain ? [fa.tip[0] * artMain.width * mainK, fa.tip[1] * artMain.height * mainK] : wp.tip;
     const melee = CLASSES[cls].attack === "melee";
     let px = W / 2 + 88 + bx, py = H - 24 + by, rot = 0, sc = 1;
     if (melee) {
@@ -974,24 +981,27 @@ export class FpsMode {
     // main gauche : bouclier du guerrier, lumière du prêtre
     if (off) {
       const ox = W / 2 - 150 - bx * 0.6, oy = H - (cls === "warrior" ? 70 : 64) + by * 0.8;
-      g.drawImage(off, Math.round(ox), Math.round(oy));
+      if (artOff) g.drawImage(off, Math.round(ox), Math.round(oy), Math.round(artOff.width * offK), Math.round(artOff.height * offK));
+      else g.drawImage(off, Math.round(ox), Math.round(oy));
       if (cls === "priest") {
         const k = 0.75 + 0.25 * Math.sin(t * 5) + (this.skillT > 0 ? 1.2 * this.skillT : 0);
-        this.glow(g, ox + 26, oy + 14, 16 + 8 * k, `rgba(255,236,150,${0.55 * Math.min(1, k)})`);
-        this.glow(g, ox + 26, oy + 14, 6 + 3 * k, "rgba(255,255,230,0.95)");
+        const lx = artOff ? ox + 0.66 * artOff.width * offK : ox + 26, ly = artOff ? oy + 0.7 * artOff.height * offK : oy + 14;
+        this.glow(g, lx, ly, 16 + 8 * k, `rgba(255,170,205,${0.55 * Math.min(1, k)})`);
+        this.glow(g, lx, ly, 6 + 3 * k, "rgba(255,240,245,0.95)");
       }
     }
     g.translate(Math.round(px), Math.round(py));
     g.rotate(rot);
     g.scale(sc, sc);
-    g.drawImage(img, -wp.pivot[0], -wp.pivot[1]);
+    if (artMain) g.drawImage(img, -pivot[0], -pivot[1], artMain.width * mainK, artMain.height * mainK);
+    else g.drawImage(img, -pivot[0], -pivot[1]);
     // pointe du bâton : flamme vivante qui s'embrase au lancer
     if (cls === "mage") {
-      const tx = wp.tip[0] - wp.pivot[0], ty = wp.tip[1] - wp.pivot[1];
+      const tx = tip[0] - pivot[0], ty = tip[1] - pivot[1];
       const k = 0.8 + 0.2 * Math.sin(t * 13) + (sw > 0 ? Math.sin(sw * Math.PI) * 1.2 : 0) + (this.skillT > 0 ? this.skillT * 2 : 0);
       const cold = this.skillT > 0;
-      this.glow(g, tx, ty, 12 + 9 * k, cold ? `rgba(160,220,255,${0.5})` : `rgba(255,140,40,${0.45})`);
-      this.glow(g, tx, ty - 2, 5 + 3 * k, cold ? "rgba(240,250,255,0.95)" : "rgba(255,240,170,0.95)");
+      this.glow(g, tx, ty, 12 + 9 * k, cold ? `rgba(160,220,255,${0.5})` : `rgba(140,225,235,${0.45})`);
+      this.glow(g, tx, ty - 2, 5 + 3 * k, cold ? "rgba(240,250,255,0.95)" : "rgba(225,250,255,0.95)");
     }
     g.restore();
   }

@@ -74,6 +74,7 @@ async function loadSprite(k: string) {
 
 /** Lance le chargement (sans bloquer le jeu). */
 export function preloadArt() {
+  preloadFpArt();
   for (const k of SPRITES) loadSprite(k).catch(() => {});
   for (const b of BIOMES) loadImage(`art/${b}-tiles.png`).then((im) => {
     const g = pixels(im), out: Tex[] = [];
@@ -117,3 +118,21 @@ export function artTexKey(scene: Phaser.Scene, key: string, rel: number, walk = 
   }
   return name;
 }
+
+// ── Armes en vue FPS (images fp-<classe>.png et fp-<classe>-off.png) ──
+const fpImages = new Map<string, HTMLImageElement>();
+export function preloadFpArt() {
+  for (const c of ["warrior", "ranger", "mage", "priest"]) for (const n of [`fp-${c}`, `fp-${c}-off`])
+    loadImage(`art/${n}.png`).then((im) => fpImages.set(n, im)).catch(() => {});
+}
+/** Arme au premier plan (main droite) ou objet de la main gauche (« off »), ou null. */
+export function artFp(cls: string, off = false): HTMLImageElement | null {
+  return fpImages.get(off ? `fp-${cls}-off` : `fp-${cls}`) ?? null;
+}
+/** Main (pivot) et pointe de chaque arme, en fraction de l'image. */
+export const FP_ART: Record<string, { pivot: [number, number]; tip: [number, number] }> = {
+  warrior: { pivot: [0.8, 0.86], tip: [0.12, 0.04] },
+  ranger: { pivot: [0.7, 0.82], tip: [0.05, 0.43] },
+  mage: { pivot: [0.66, 0.84], tip: [0.18, 0.08] },
+  priest: { pivot: [0.74, 0.86], tip: [0.25, 0.15] },
+};
