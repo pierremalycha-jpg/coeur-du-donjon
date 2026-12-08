@@ -9,6 +9,7 @@ export const Player = schema({
   connected: t.boolean().default(true),
   hRank: t.uint8().default(0),            // rang de Renommée du héros (vision C11-B), annoncé au salon
   bot: t.boolean().default(false),        // héros-bot du mode solo (piloté par le serveur)
+  ready: t.boolean().default(false),      // salon : le joueur s'est déclaré prêt
   // mouvement (doit correspondre à HeroMotion)
   x: t.number().default(0),
   y: t.number().default(0),
@@ -38,7 +39,7 @@ export const Player = schema({
   dmgMult: t.float32().default(1),
   perks: t.map("uint8"),                  // amélioration → nombre de cumuls
   choices: t.array("string"),             // 3 améliorations proposées
-  picks: t.uint8().default(0),            // niveaux gagnés en attente de choix
+  picks: t.uint8().default(0),            // points de compétence à dépenser (au camp ou pendant la réapparition)
   kills: t.uint16().default(0),
   cursed: t.float32().default(0),       // s restantes de Malédiction
   // objets rares et salles
@@ -115,6 +116,8 @@ export const Feature = schema({
   y: t.number().default(0),
   v: t.float32().default(0),              // fontaine : eau restante ; autel : 1 = utilisé ; prison : progression 0–1, 2 = libéré
   rx: t.uint16().default(0), ry: t.uint16().default(0), rw: t.uint16().default(0), rh: t.uint16().default(0),
+  chain: t.float32().default(0),          // levier : chaînes posées par les héros 0–1 (1 = enchaîné, insabotable)
+  sab: t.float32().default(0),            // levier : sabotage du Maître en cours 0–1
 }, "Feature");
 export type Feature = SchemaType<typeof Feature>;
 
@@ -177,6 +180,10 @@ export const Reign = schema({
   tideT: t.float32().default(0),           // s avant la prochaine marée
   cdRaise: t.float32().default(0),
   cdWarcry: t.float32().default(0),
+  build: t.array("string"),                // grimoire du Maître : pouvoirs équipés (3, puis 4 avec le marchand)
+  ranks: t.map("uint8"),                   // rang de chaque pouvoir (absent = I)
+  cdSab: t.float32().default(0),           // recharge du Sabotage
+  go: t.float32().default(0),              // salon : s avant le lancement (tout le monde est prêt), 0 = pas de compte à rebours
   chokes: t.string().default(""),          // seuils à herse « tx,ty;… » (milieux, en tuiles), désignés par le générateur
 }, "Reign");
 export type Reign = SchemaType<typeof Reign>;

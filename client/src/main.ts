@@ -12,6 +12,7 @@ import {
   CHAMP, CHAMP_INFO, champMax, type ChampKind,
   HERO_RENOWN, heroRankOf, heroRenownFor, legendaryCount, TRIAL, SHAPE,
   ANNEX, ANNEX_IDS, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, TIDE, NEMESIS, type DoctrineKind, type SiegeKind,
+  GRIMOIRE, MERCHANT, POWER_KEYS, powerPool, CAMP, type PowerKind,
 } from "../../shared/constants";
 /** Ce qu'apporte chaque rang de repaires (bannière du Maître). */
 const LAIR_PERKS = ["",
@@ -19,7 +20,7 @@ const LAIR_PERKS = ["",
   `Fournées de 3, chasse plus lointaine, des élites, ${LAIR.max[2]} repaires`,
   `La marée : fournées de 4, les rejetons traquent les héros partout, ${LAIR.max[3]} repaires`];
 import { GEAR_SLOTS, SLOT_NAMES, SLOT_MAIN, RARITY_NAMES, RARITY_CSS, decodeGear, gearName, gearLines, gearScore, affixOf, slotIndex, type Gear } from "../../shared/loot";
-import { GameScene, ORDER_TOOLS, TOOLS, bossOf, champCount, heroCount, lairCount, orderCd, orderCost, spellCd, toolAllowed, toolCost } from "./GameScene";
+import { GameScene, ORDER_TOOLS, TOOLS, bossOf, buildOf, champCount, heroCount, lairCount, orderCd, orderCost, spellCd, spellCost, toolAllowed, toolCost } from "./GameScene";
 import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
 import { Hand, type HandPose } from "./hand";
@@ -360,7 +361,11 @@ function renderRenown() {
 // ── Salon ────────────────────────────────────────────────────
 $("btn-hero").onclick = () => room?.send("role", { role: "hero" });
 $("btn-dm").onclick = () => room?.send("role", { role: "dm" });
-$("btn-start").onclick = () => room?.send("start");
+// Prêt : la partie se lance quand tout le monde l'est (compte à rebours de 3 s, annulé au moindre changement)
+$("btn-start").onclick = () => {
+  const me = room?.state.players.get(room.sessionId);
+  room?.send("rdy", { on: !me?.ready }); play("click");
+};
 $("btn-copy").onclick = () => {
   const url = inviteLink(room?.roomId ?? "");
   navigator.clipboard?.writeText(url).then(() => toast("Lien d'invitation copié !"), () => toast(url));
@@ -407,7 +412,7 @@ function renderLobby(s: any) {
   const heroes = $("list-heroes"), dm = $("list-dm"), none = $("list-none");
   let nh = 0, nd = 0, key = "";
   s.players.forEach((p: any, id: string) => {
-    key += `${id}:${p.role}:${p.cls}:${p.color}:${p.name}:${p.dmRank}:${p.hRank}:${[...p.dmStart].join()}|`;
+    key += `${id}:${p.role}:${p.cls}:${p.color}:${p.name}:${p.dmRank}:${p.hRank}:${[...p.dmStart].join()}:${p.ready}|`;
     if (p.role === "hero") nh++; else if (p.role === "dm") nd++;
   });
   if (key !== lobbyKey) {
@@ -415,6 +420,7 @@ function renderLobby(s: any) {
     heroes.replaceChildren(); dm.replaceChildren(); none.replaceChildren();
     s.players.forEach((p: any, id: string) => {
       const li = playerLi(p, id);
+      if (p.ready || p.bot) { li.classList.add("ready"); li.title = "Prêt"; }
       if (p.role === "hero") {
         li.append(` — ${classOf(p.cls).name}`);
         // titre de Renommée (vision C11-B)
@@ -443,8 +449,16 @@ function renderLobby(s: any) {
   $("btn-hero").textContent = me?.role === "dm" ? "Passer héros" : "Jouer un héros";
   $<HTMLButtonElement>("btn-hero").disabled = nh >= GAME.maxHeroes && me?.role !== "hero";
   const canStart = nh > 0 || [...s.players.values()].some((p: any) => p.role === "none");
-  $<HTMLButtonElement>("btn-start").disabled = !canStart;
-  $("btn-start").textContent = nd === 0 ? "Lancer sans Maître" : "Lancer la partie";
+  renderBuildPick(s, me);
+  // Prêt : chacun se déclare, la partie part 3 s après le dernier
+  const humans = [...s.players.values()].filter((p: any) => !p.bot);
+  const nReady = humans.filter((p: any) => p.ready).length;
+  $<HTMLButtonElement>("btn-start").disabled = !canStart && !me?.ready;
+  $("btn-start").textContent = me?.ready ? "Pas prêt" : humans.length <= 1 ? (nd === 0 ? "Lancer sans Maître" : "Lancer la partie") : "Prêt";
+  $("btn-start").classList.toggle("primary", !me?.ready);
+  const go = s.rg?.go ?? 0;
+  const st = go > 0 ? `Lancement dans ${Math.ceil(go)}…` : humans.length > 1 ? `${nReady}/${humans.length} prêts` + (canStart ? "" : " · il faut au moins un héros") : "";
+  if ($("ready-status").textContent !== st) $("ready-status").textContent = st;
   const bk = (isBoss(s.bossKind) ? s.bossKind : "boss") as BossKind;
   $("dm-choice").textContent = nd === 0 ? "" : `Le Maître a choisi : ${MONSTERS[bk].name} · ${isBiome(s.biomePick) ? BIOMES[s.biomePick as Biome].name : "lieu surprise"} · ${isDuration(s.minutes) ? s.minutes : DEFAULT_MINUTES} min`
     + (isDoctrine(s.doctrine) ? ` · doctrine ${DOCTRINES[s.doctrine as DoctrineKind].name} (faiblesse : ${DOCTRINES[s.doctrine as DoctrineKind].weak.toLowerCase()})` : "");
@@ -498,6 +512,42 @@ function renderDocPick(s: any, me: any) {
   const html = `<b>${D.name}</b> — ${D.passive} Pouvoir (J) : ${D.spells.map((x) => SPELLS[x as SpellKind].name).join(", ")}. <i>Faiblesse : ${D.weak}</i>`;
   if ($("doc-desc").innerHTML !== html) $("doc-desc").innerHTML = html;
 }
+// ── Grimoire du Maître (au salon) : 3 pouvoirs parmi la réserve de sa doctrine ──
+let buildDraft: string[] | null = null;   // choix en cours (moins de 3 pouvoirs) : pas encore envoyé
+let buildKey = "";
+function renderBuildPick(s: any, me: any) {
+  const dm = me?.role === "dm";
+  const pool = powerPool(s.doctrine), build = buildOf(s);
+  const cur = buildDraft ?? build;
+  const key = pool.join() + "|" + cur.join() + "|" + dm;
+  if (key === buildKey) return;
+  buildKey = key;
+  const box = $("build-pick");
+  box.replaceChildren();
+  for (const k of pool) {
+    const el = document.createElement("button");
+    const on = cur.includes(k);
+    el.className = "bcard biome" + (on ? " sel" : "");
+    el.innerHTML = `<i style="background:${on ? "#c9a0ff" : "#4a3d5a"}"></i><span>${SPELLS[k].name} <kbd>${POWER_KEYS[k].toUpperCase()}</kbd></span>`;
+    el.title = SPELLS[k].desc;
+    el.disabled = !dm;
+    el.onclick = () => {
+      let next = [...cur];
+      if (next.includes(k)) next = next.filter((x) => x !== k);
+      else if (next.length < GRIMOIRE.slots) next.push(k);
+      else next = [...next.slice(1), k];   // plein : le plus ancien laisse sa place
+      if (next.length === GRIMOIRE.slots) { buildDraft = null; room?.send("build", { list: next }); }
+      else buildDraft = next;
+      buildKey = ""; renderBuildPick(room!.state, room!.state.players.get(room!.sessionId));
+      play("click");
+    };
+    box.append(el);
+  }
+  const left = GRIMOIRE.slots - cur.length;
+  $("build-desc").innerHTML = `<b>Grimoire</b> — ${GRIMOIRE.slots} pouvoirs en main pendant la partie, choisis ici. `
+    + (left > 0 ? `<i>Encore ${left} à choisir.</i>` : `Le marchand (N) les fait monter de rang et vend un ${GRIMOIRE.maxSlots}e emplacement.`);
+}
+
 // ── Durée de la partie (par le Maître, au salon) ──
 const timePick = DURATIONS.map((m) => {
   const el = document.createElement("button");
@@ -670,7 +720,16 @@ function onFx(m: any) {
   }
   if (m.t === "nemdown") banner(meRole === "dm" ? `${m.n} est tombé…<small>Ta Némésis n'est plus</small>` : `${m.n} est vaincu !<small>Vengeance : triple expérience et butin</small>`, 2400, "ic-boss");
   if (m.t === "savings" && meRole === "dm" && m.v > 0) toast(`Or non dépensé : +${m.v} mana pour commencer.`);
-  if (m.t === "lvl" && m.id === room?.sessionId) banner(`Niveau ${m.l} !<small>Choisis une amélioration (1, 2, 3)</small>`, 1600);
+  if (m.t === "lvl" && m.id === room?.sessionId) banner(`Niveau ${m.l} !<small>Un point de compétence : dépense-le au camp (entrée ou levier actionné)</small>`, 1600);
+  // Sabotage des leviers et chaînes (08/12)
+  if (m.t === "sabwarn") {
+    if (meRole === "hero") { banner(`Le Maître sabote un levier !<small>Revenez-y dans les ${SPELLS.sabotage.time} s pour l'en empêcher</small>`, 2400, "ic-boss"); play("roar", undefined, 0.3); }
+    else if (meRole === "dm") toast(`Sabotage en cours : ${SPELLS.sabotage.time} s si aucun héros ne revient.`);
+  }
+  if (m.t === "sabotage") banner(meRole === "dm" ? `Levier saboté !<small>Les héros devront le relancer (${m.n}/${m.of})</small>` : `Un levier est saboté !<small>Relancez-le (${m.n}/${m.of}) ; enchaînez vos leviers pour les protéger</small>`, 2600);
+  if (m.t === "sabstop") toast(meRole === "dm" ? "Un héros a déjoué ton sabotage." : "Sabotage déjoué !");
+  if (m.t === "chain" && meRole === "dm") toast("Les héros ont enchaîné un levier : tu ne peux plus le saboter.");
+  if (m.t === "dmlvl" && meRole === "dm" && m.g) toast(`Niveau ${m.l} : +${m.g} or au marchand (N).`);
   // Objets rares, salles, ordres
   const mine = m.id === room?.sessionId;
   if (m.t === "item" && mine && m.n && ITEMS[m.k as ItemKind]?.rarity !== "common") {
@@ -732,18 +791,38 @@ function pickPerk(i: number) {
 }
 window.addEventListener("keydown", (e) => {
   if ((e.target as HTMLElement)?.tagName === "INPUT" || body.dataset.role !== "hero") return;
-  const i = ["1", "2", "3"].indexOf(e.key);
+  const i = ["1", "2", "3", "4", "5", "6", "7", "8", "9"].indexOf(e.key);
   if (i >= 0 && perkChoices.length) pickPerk(i);
 });
+/** Camp (à la LoL) : salle d'entrée, abords d'un levier actionné, réapparition en cours, préparation. */
+function inCamp(s: any, me: any) {
+  if (s.phase === "prep" || !me.alive) return true;
+  const er = s.entranceRoom, tx = Math.floor(me.x / 32), ty = Math.floor(me.y / 32);
+  if (er?.length === 4 && tx >= er[0] - 1 && ty >= er[1] - 1 && tx < er[0] + er[2] + 1 && ty < er[1] + er[3] + 1) return true;
+  let ok = false;
+  s.features?.forEach((f: any) => { if (f.kind === "lever" && f.v >= 2 && Math.hypot(me.x - f.x, me.y - f.y) < CAMP.leverRadius) ok = true; });
+  return ok;
+}
+/** Points de compétence : toutes les compétences de la classe, dépensées au camp. */
 function renderPerks(me: any) {
-  const choices: string[] = me && me.picks > 0 && (body.dataset.phase === "run" || body.dataset.phase === "prep")
-    ? [...me.choices] : [];
-  const key = choices.join(",") + "|" + (me?.picks ?? 0);
+  const s = room?.state;
+  const live = !!me && me.picks > 0 && (body.dataset.phase === "run" || body.dataset.phase === "prep");
+  const camp = live && !!s && inCamp(s, me);
+  const choices: string[] = camp ? Object.keys(PERKS).filter((id) => (!PERKS[id].cls || PERKS[id].cls === me.cls) && perkCount(me.perks, id) < PERKS[id].max) : [];
+  const key = choices.join(",") + "|" + (me?.picks ?? 0) + "|" + live + "|" + (choices.map((id) => perkCount(me.perks, id)).join());
   if (key === perkKey) return;
   perkKey = key;
   perkChoices = choices;
+  // classe propre en premier
+  choices.sort((a, b) => (PERKS[b].cls ? 1 : 0) - (PERKS[a].cls ? 1 : 0));
   $("perk-pick").classList.toggle("show", choices.length > 0);
-  $("perk-left").textContent = me?.picks > 1 ? `(${me.picks} à choisir)` : "";
+  $("perk-pick").classList.toggle("camp", choices.length > 0);
+  $("perk-pick").querySelector("h3")!.firstChild!.textContent = "Points de compétence ";
+  $("perk-left").textContent = me?.picks ? `(${me.picks} à dépenser)` : "";
+  $("perk-help").textContent = choices.length ? "Touches 1 à 9 ou clic. Repartez quand vous voulez : les points restent." : "";
+  // hors du camp : un simple rappel au-dessus de la barre d'action
+  const hint = live && !camp ? `${me.picks} point${me.picks > 1 ? "s" : ""} de compétence : dépense-les au camp (entrée, levier actionné) ou pendant ta réapparition` : "";
+  if ($("hh-perks").textContent !== hint) $("hh-perks").textContent = hint;
   const box = $("perk-cards");
   box.replaceChildren();
   choices.forEach((id, i) => {
@@ -751,37 +830,67 @@ function renderPerks(me: any) {
     const n = perkCount(me.perks, id);
     const el = document.createElement("button");
     el.className = "perk" + (d.cls ? " own" : "");
-    el.innerHTML = `<b><kbd>${i + 1}</kbd>${d.name}</b><span>${d.desc}</span>`
-      + `<em>${d.cls ? classOf(d.cls).name + " · " : ""}rang ${n + 1}/${d.max}</em>`;
+    el.innerHTML = `<b><kbd>${i + 1}</kbd>${d.name} <em>${n}/${d.max}</em></b><span>${d.desc}</span>`;
     el.onclick = () => pickPerk(i);
     box.append(el);
   });
 }
 
-// ── Talents du Maître (à chaque niveau) ─────────────────────
+// ── Marchand des ombres (Maître, en partie) : l'or des niveaux et des héros abattus ──
 let talKey = "";
+let shopOpen = false;
+function toggleShop(on = !shopOpen) { shopOpen = on; talKey = ""; play("click"); }
+$("btn-shop").onclick = () => { toggleShop(); $("btn-shop").blur(); };
+window.addEventListener("keydown", (e) => {
+  if ((e.target as HTMLElement)?.tagName === "INPUT" || body.dataset.role !== "dm" || body.dataset.phase !== "run") return;
+  if (e.key === "n" || e.key === "N") toggleShop();
+});
 function renderTalents(s: any, me: any) {
-  const choices: string[] = me?.role === "dm" && s.dmPicks > 0 && s.phase === "run" ? [...s.dmChoices] : [];
-  const key = choices.join(",") + "|" + s.dmPicks;
+  const run = me?.role === "dm" && s.phase === "run";
+  if (!run) shopOpen = false;
+  const gold = Math.floor(s.gold ?? 0);
+  $("btn-shop").hidden = !run;
+  const gt = `${gold} or`;
+  if ($("shop-gold").textContent !== gt) $("shop-gold").textContent = gt;
+  $("btn-shop").classList.toggle("ready", run && gold >= Math.min(MERCHANT.talent, MERCHANT.rank[2], MERCHANT.slot));
+  const build = buildOf(s);
+  const key = `${shopOpen}|${gold}|${build.join()}|${[...(s.rg?.ranks?.entries?.() ?? [])].join()}|${[...s.dmTalents.entries()].join()}`;
   if (key === talKey) return;
   talKey = key;
   const pp = $("perk-pick");
   pp.classList.add("dm");
-  pp.classList.toggle("show", choices.length > 0);
-  pp.querySelector("h3")!.firstChild!.textContent = "Talent du Maître ! ";
-  $("perk-left").textContent = s.dmPicks > 1 ? `(${s.dmPicks} à choisir)` : "";
-  $("perk-help").textContent = "";
+  pp.classList.remove("camp");
+  pp.classList.toggle("show", run && shopOpen);
+  pp.querySelector("h3")!.firstChild!.textContent = "Marchand des ombres ";
+  $("perk-left").textContent = `(${gold} or)`;
+  $("perk-help").textContent = `+${MERCHANT.goldPerLevel} or par niveau, +${MERCHANT.goldPerKo} par héros abattu · N pour fermer`;
   const box = $("perk-cards");
   box.replaceChildren();
-  choices.forEach((id) => {
-    const d = TALENTS[id];
-    const n = s.dmTalents.get(id) ?? 0;
+  const card = (img: string, name: string, desc: string, price: number, extra: string, onBuy: () => void) => {
     const el = document.createElement("button");
-    el.className = "perk tal";
-    el.innerHTML = `<img src="/ui/talents/${id}.png" alt=""><div><b>${d.name}</b><span>${d.desc}</span><em>rang ${n + 1}/${d.max}</em></div>`;
-    el.onclick = () => { room?.send("dmpick", { id }); play("click"); };
+    el.className = "perk tal" + (gold < price ? " poor" : "");
+    el.innerHTML = `<img src="${img}" alt=""><div><b>${name} <em>${price} or</em></b><span>${desc}</span>${extra ? `<em>${extra}</em>` : ""}</div>`;
+    el.onclick = () => { onBuy(); play("click"); };
     box.append(el);
-  });
+  };
+  // pouvoirs du grimoire : rang suivant
+  for (const k of build) {
+    const r = s.rg?.ranks?.get(k) ?? 1;
+    if (r >= GRIMOIRE.maxRank) continue;
+    card(`/ui/talents/arcane.png`, `${SPELLS[k as PowerKind].name} → rang ${["", "I", "II", "III"][r + 1]}`, `Recharge −${Math.round(GRIMOIRE.rankCd * 100)} %, coût −${Math.round(GRIMOIRE.rankCost * 100)} %`, MERCHANT.rank[r + 1], "",
+      () => room?.send("shop", { k: "rank", id: k }));
+  }
+  // 4e emplacement
+  if (build.length < GRIMOIRE.maxSlots) for (const k of powerPool(s.doctrine)) {
+    if (build.includes(k)) continue;
+    card(`/ui/talents/reserves.png`, `${GRIMOIRE.maxSlots}e pouvoir : ${SPELLS[k].name} (${POWER_KEYS[k].toUpperCase()})`, SPELLS[k].desc, MERCHANT.slot, "",
+      () => room?.send("shop", { k: "slot", id: k }));
+  }
+  for (const id of Object.keys(TALENTS)) {
+    const d = TALENTS[id], n = s.dmTalents.get(id) ?? 0;
+    if (n >= d.max) continue;
+    card(`/ui/talents/${id}.png`, d.name, d.desc, MERCHANT.talent, `rang ${n + 1}/${d.max}`, () => room?.send("shop", { k: "talent", id }));
+  }
 }
 // ── C9 · Siège du cœur : le Maître choisit une défense à chaque palier ──
 const siegeEl = $("siege-pick");
@@ -826,7 +935,7 @@ function renderDmProg(s: any) {
   $("dm-lvl").textContent = `Niv. ${s.dmLevel}`;
   const max = s.dmLevel >= DM_PROG.maxLevel;
   $("dm-xp").style.width = `${max ? 100 : (100 * s.dmXp) / s.dmXpNext}%`;
-  $("dm-prog").classList.toggle("ready", s.dmPicks > 0);
+  $("dm-prog").classList.toggle("ready", false);
   const ids: [string, number][] = [];
   s.dmTalents.forEach((n: number, id: string) => ids.push([id, n]));
   const key = ids.map(([i, n]) => i + n).join(",");
@@ -980,7 +1089,7 @@ function updateHud() {
   for (const [id, r] of teamRows) if (!seen.has(id)) { r.li.remove(); teamRows.delete(id); }
 
   if (me?.role === "dm") renderTalents(s, me);
-  else { if (talKey) { talKey = ""; $("perk-pick").classList.remove("dm", "show"); $("perk-pick").querySelector("h3")!.firstChild!.textContent = "Amélioration ! "; perkKey = ""; } renderPerks(me?.role === "hero" ? me : null); }
+  else { if (talKey) { talKey = ""; $("perk-pick").classList.remove("dm", "show"); perkKey = ""; } renderPerks(me?.role === "hero" ? me : null); }
   if (me?.role !== "hero") $("loot-card").hidden = true;
   if (me?.role === "hero") {
     $("hh-name").textContent = me.name;
@@ -1026,7 +1135,7 @@ function updateHud() {
     const lb = `Repaires ${lairCount(s)}/${LAIR.max[lt]} · rang ${LAIR_ROMAN[lt]}`;
     if (lairBadge.textContent !== lb) lairBadge.textContent = lb;
     for (const sl of slots) {
-      const okDoc = toolAllowed(sl.t, s.doctrine);
+      const okDoc = toolAllowed(sl.t, s);
       if ((sl.el.style.display === "none") === okDoc) sl.el.style.display = okDoc ? "" : "none";
       if (!okDoc) continue;
       if (sl.t.a === "herse") {
@@ -1059,10 +1168,12 @@ function updateHud() {
       if (sl.t.a === "spell") {
         // Sorts : uniquement pendant l'exploration, avec recharge
         const cd = spellCd(s, sl.t.k);
-        const c = toolCost(sl.t, false);
+        const c = spellCost(s, sl.t.k);
         sl.cost.textContent = prep ? "" : cd > 0 ? `${Math.ceil(cd)} s` : `${c}`;
         sl.el.classList.toggle("poor", prep || cd > 0 || s.mana < c);
-        sl.el.style.setProperty("--cd", prep ? "1" : String(cd / SPELLS[sl.t.k as SpellKind].cd));
+        sl.el.style.setProperty("--cd", prep ? "1" : String(Math.min(1, cd / SPELLS[sl.t.k as SpellKind].cd)));
+        const rk = s.rg?.ranks?.get(sl.t.k) ?? 1, nm = rk > 1 ? `${sl.t.label} ${["", "I", "II", "III"][rk]}` : sl.t.label;
+        if (sl.name.textContent !== nm) sl.name.textContent = nm;
         continue;
       }
       const c = toolCost(sl.t, prep, s.bossKind, s.dmTalents);

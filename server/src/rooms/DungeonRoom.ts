@@ -2,7 +2,7 @@
 //  DungeonRoom — une partie : salon → préparation → run → fin.
 //  Le serveur fait autorité sur toute la simulation.
 // ─────────────────────────────────────────────────────────────
-import { SHAPE, TRIAL, legendaryCount } from "../../../shared/constants";
+import { SHAPE, TRIAL, legendaryCount, CHAINS, CAMP, LOBBY, GRIMOIRE, MERCHANT, buildValid, defaultBuild, isPower, powerPool, powerCdMult, powerCostMult, type PowerKind } from "../../../shared/constants";
 import { SIEGE, SIEGE_IDS, type SiegeKind, TIDE, ANNEX, type AnnexKind, isAnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, NECRO_RISE, WARCRY, NEMESIS, nemesisName } from "../../../shared/constants";
 import { type Gear, type AffixKind, AFFIXES, rollGear, rollRarity, DROP_WEIGHTS, encodeGear, decodeGear, affixOf, slotIndex, gearName, AFFIX_CAP } from "../../../shared/loot";
 import { Room, type Client } from "colyseus";
@@ -78,6 +78,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   dmStreak = 0;            // victoires consécutives du Maître dans ce salon (handicap à partir de 2)
   lastLever: { x: number; y: number } | null = null;  // point de réapparition des héros (dernier levier actionné)
   gatesOpen = false;       // grilles de la chambre du cœur levées (tous les leviers actionnés)
+  leverPaid = new Set<string>();   // leviers qui ont déjà donné leurs récompenses (un levier saboté puis relancé ne les redonne pas)
   flow = new Int32Array(MAP_W * MAP_H);
   flowTimer = 0;
   elapsed = 0;
@@ -131,24 +132,52 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (n > 0) this.soloBots = Math.min(GAME.maxHeroes, n);
     this.state = new GameState();
     this.state.rg = new Reign();
+    this.state.rg.build.push(...defaultBuild(this.state.doctrine));
     this.setPatchRate(PATCH_RATE_MS);
     // CDD_SPEED (tests seulement) : la simulation tourne k fois plus vite, pour mesurer l'équilibre sans attendre
     const k = process.env.CDD_TEST === "1" ? Math.max(1, Math.min(8, Math.floor(Number(process.env.CDD_SPEED) || 1))) : 1;
     this.setTimestep((dtMs) => { for (let i = 0; i < k; i++) this.tick(Math.min(dtMs, 100) / 1000); }, SERVER_TICK_MS);
 
     this.onMessage("role", (c, m: any) => this.setRole(c, m?.role));
-    this.onMessage("start", () => this.tryStart());
+    // Lancement : tout le monde se déclare prêt (« rdy »), puis compte à rebours. « start » reste pour un joueur seul et les tests.
+    this.onMessage("start", (c) => {
+      if (process.env.CDD_TEST === "1" || this.humans().length <= 1) return this.tryStart();
+      c.send("err", { m: "Chacun doit se déclarer prêt." });
+    });
+    this.onMessage("rdy", (c, m: any) => {
+      const p = this.state.players.get(c.sessionId);
+      if (!p || this.state.phase !== "lobby") return;
+      p.ready = !!m?.on;
+      this.checkReady();
+    });
+    // Grimoire du Maître (salon) et marchand (partie)
+    this.onMessage("build", (c, m: any) => {
+      const p = this.state.players.get(c.sessionId);
+      if (p?.role !== "dm" || this.state.phase !== "lobby") return;
+      const b = buildValid(this.state.doctrine, m?.list);
+      if (b.length !== GRIMOIRE.slots) return;
+      this.state.rg.build.clear(); this.state.rg.build.push(...b);
+      this.unreadyAll();
+    });
+    this.onMessage("shop", (c, m: any) => this.shop(c, m));
     this.onMessage("pick", (c, m: any) => this.pickPerk(c.sessionId, m?.id));
     this.onMessage("cls", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
-      if (p && this.state.phase === "lobby" && typeof m?.cls === "string" && m.cls in CLASSES) p.cls = m.cls;
+      if (p && this.state.phase === "lobby" && typeof m?.cls === "string" && m.cls in CLASSES && p.cls !== m.cls) { p.cls = m.cls; p.ready = false; this.checkReady(); }
     });
     this.onMessage("in", (c, m: any) => this.onInput(c, m));
     this.onMessage("equip", (c, m: any) => this.onEquip(c, m));
     this.onMessage("siege", (c, m: any) => this.pickSiege(c, m?.k));
     this.onMessage("doctrine", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
-      if (p?.role === "dm" && this.state.phase === "lobby" && isDoctrine(m?.k)) this.state.doctrine = m.k;
+      if (p?.role === "dm" && this.state.phase === "lobby" && isDoctrine(m?.k) && this.state.doctrine !== m.k) {
+        this.state.doctrine = m.k;
+        // le pouvoir de l'ancienne doctrine laisse sa place à celui de la nouvelle
+        const own = DOCTRINES[m.k as keyof typeof DOCTRINES].spells[0];
+        const b = [...this.state.rg.build].map((k) => (k === "raise" || k === "warcry") ? own : k);
+        this.state.rg.build.clear(); this.state.rg.build.push(...b);
+        this.unreadyAll();
+      }
     });
     this.onMessage("dm", (c, m: any) => this.onDmAction(c, m));
     // Renommée du héros (vision C11-B) : annoncée au salon ; elle ne donne que des titres et des légendaires de plus
@@ -175,12 +204,14 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.onMessage("boss", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
       if (p?.role !== "dm" || !isBoss(m?.k) || (this.state.phase !== "lobby" && this.state.phase !== "prep")) return;
+      if (this.state.phase === "lobby" && this.state.bossKind !== m.k) this.unreadyAll();
       this.state.bossKind = m.k;
     });
     // Choix du lieu par le Maître (salon)
     this.onMessage("biome", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
       if (p?.role !== "dm" || this.state.phase !== "lobby" || (m?.k !== "random" && !isBiome(m?.k))) return;
+      if (this.state.biomePick !== m.k) this.unreadyAll();
       this.state.biomePick = m.k;
     });
     // Durée de la partie (par le Maître, au salon ; sans Maître, n'importe quel joueur)
@@ -188,6 +219,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const p = this.state.players.get(c.sessionId);
       if (!p || this.state.phase !== "lobby" || !isDuration(m?.m)) return;
       if (p.role !== "dm" && this.countRole("dm") > 0) return;
+      if (this.state.minutes !== m.m) this.unreadyAll();
       this.state.minutes = m.m;
     });
     // Raccourci réservé aux tests automatiques (jamais actif en partie normale)
@@ -210,7 +242,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (m?.wake && !this.bossWoken && this.state.phase === "run") this.wakeBoss();
       if (m?.clear) { this.state.monsters.clear(); this.ms.clear(); }
       if (typeof m?.dmxp === "number") this.dmXp(m.dmxp * this.pace);
-      if (typeof m?.talent === "string" && m.talent in TALENTS) { this.state.dmPicks++; this.state.dmChoices.clear(); this.state.dmChoices.push(m.talent); this.pickTalent([...this.state.players.entries()].find(([, p]) => p.role === "dm")?.[0] ?? "", m.talent); }
+      if (typeof m?.talent === "string" && m.talent in TALENTS) this.applyTalent(m.talent);
+      if (typeof m?.gold === "number") this.state.gold = m.gold;
+      if (Array.isArray(m?.build)) { const b = buildValid(this.state.doctrine, m.build, GRIMOIRE.maxSlots); if (b.length) { this.state.rg.build.clear(); this.state.rg.build.push(...b); } }
+      if (typeof m?.cdSab === "number") this.state.rg.cdSab = m.cdSab;
       if (m?.wave && isNum(m.wave.x) && isNum(m.wave.y)) {
         const n = Number(m.wave.n) || 1;
         for (let i = 0; i < n; i++) this.burrows.push({ x: m.wave.x, y: m.wave.y, t: i * INVASION.stagger });
@@ -244,6 +279,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.role = "none";
     this.state.players.set(client.sessionId, p);
     this.hs.set(client.sessionId, { queue: [], atkCd: 0, combo: 0, comboT: 0, hitN: 0 });
+    this.checkReady();   // un nouveau venu n'est pas prêt : le compte à rebours s'arrête
     if (this.soloBots) { const n = this.soloBots; this.soloBots = 0; this.setBots(client, n); }
   }
 
@@ -296,6 +332,27 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // il ne reste que des bots : plus personne pour jouer
     if (!this.clients.some((c) => c.sessionId !== client.sessionId)) { for (const id of this.bots.ids) this.state.players.delete(id); this.bots.clear(); }
     if (this.state.phase !== "lobby" && this.countRole("hero") === 0) this.toLobby();
+    else this.checkReady();
+  }
+
+  /** Joueurs humains (les héros-bots sont toujours prêts). */
+  humans() { return [...this.state.players.values()].filter((p) => !p.bot && p.role !== "ally"); }
+
+  /** Salon : quand tous les humains sont prêts, compte à rebours ; sinon on l'arrête. */
+  checkReady() {
+    const s = this.state;
+    if (s.phase !== "lobby") { s.rg.go = 0; return; }
+    const hs = this.humans();
+    const all = hs.length > 0 && hs.every((p) => p.ready);
+    const heroes = [...s.players.values()].some((p) => p.role === "hero" || p.role === "none");
+    if (!all || !heroes) { s.rg.go = 0; return; }
+    if (s.rg.go <= 0) s.rg.go = hs.length <= 1 ? 0.01 : LOBBY.countdown;
+  }
+
+  /** Un réglage de la partie a changé : chacun doit le revoir et se redéclarer prêt. */
+  unreadyAll() {
+    this.state.players.forEach((p) => { if (!p.bot) p.ready = false; });
+    this.state.rg.go = 0;
   }
 
   countRole(role: Role) {
@@ -312,6 +369,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (role === "dm" && this.countRole("dm") > 0) return c.send("err", { m: "Il y a déjà un Maître du Donjon." });
     if (role === "hero" && this.countRole("hero") >= GAME.maxHeroes) return c.send("err", { m: "L'équipe de héros est complète." });
     p.role = role;
+    p.ready = false;
+    this.checkReady();
   }
 
   /** Profil du Maître (renommée + talents de départ) : annoncé par le client au salon, revalidé ici. */
@@ -332,6 +391,15 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (p.role === "none" && this.countRole("hero") < GAME.maxHeroes) p.role = "hero";
     });
     if (this.countRole("hero") === 0) return;
+    this.state.players.forEach((p) => { p.ready = false; });
+    this.state.rg.go = 0;
+    {
+      // grimoire : 3 pouvoirs valides pour la doctrine, sinon celui par défaut
+      const rg = this.state.rg, b = buildValid(this.state.doctrine, [...rg.build]);
+      rg.build.clear(); rg.build.push(...(b.length === GRIMOIRE.slots ? b : defaultBuild(this.state.doctrine)));
+      rg.ranks.clear(); rg.cdSab = 0;
+    }
+    this.leverPaid.clear();
 
     const seed = this.testSeed ?? (Math.random() * 0xffffffff) >>> 0;
     this.bots.reset();
@@ -561,6 +629,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.phase = "lobby";
     s.winner = "";
     s.tiles = "";
+    s.players.forEach((p) => { p.ready = false; });
+    s.rg.go = 0;
+    // le grimoire revient à 3 emplacements (le 4e acheté au marchand ne dure qu'une partie)
+    if (s.rg.build.length > GRIMOIRE.slots) { const b = [...s.rg.build].slice(0, GRIMOIRE.slots); s.rg.build.clear(); s.rg.build.push(...b); }
     s.timer = 0;
     s.features.clear();
     this.clearEntities();
@@ -900,11 +972,31 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const s = this.state;
     if (s.phase !== "run") return err("Les sorts ne servent qu'une fois les portes ouvertes.");
     if (typeof kind === "string" && !this.doctrineHas(kind)) return err("Ce pouvoir appartient à l'autre doctrine.");
+    if (!isPower(kind) || !s.rg.build.includes(kind)) return err("Ce pouvoir n'est pas dans ton grimoire.");
+    const rank = s.rg.ranks.get(kind) ?? 1;
+    const cost = (c: number) => Math.round(c * powerCostMult(rank)), cdOf = (c: number) => c * DM_T.spellCd(s.dmTalents) * powerCdMult(rank);
+    if (kind === "curse") {
+      if (s.cdCurse > 0) return err("Marquer une proie : pas encore prêt.");
+      let best: Player | null = null, bestId = "", bd: number = SPELLS.curse.pick;
+      s.players.forEach((h, id) => {
+        const d = Math.hypot(h.x - x, h.y - y);
+        if (h.role === "hero" && h.alive && d < bd) { bd = d; best = h; bestId = id; }
+      });
+      const target = best as Player | null;
+      if (!target) return err("Vise un héros.");
+      if (!this.pay(cost(SPELLS.curse.cost), false)) return err("Pas assez de mana.");
+      target.cursed = SPELLS.curse.dur; s.cdCurse = cdOf(SPELLS.curse.cd);
+      this.journal.dmUsed.add("curse");
+      this.broadcast("fx", { t: "curse", id: bestId, x: target.x, y: target.y });
+      this.handFx(target.x, target.y, "cast");
+      return;
+    }
+    if (kind === "sabotage") return this.castSabotage(x, y, cost(SPELLS.sabotage.cost), cdOf(SPELLS.sabotage.cd), err);
     if (kind === "raise" || kind === "warcry") {
       const S = SPELLS[kind], key = kind === "raise" ? "cdRaise" : "cdWarcry";
       if (s.rg[key] > 0) return err(`${S.name} : pas encore prêt.`);
-      if (!this.pay(S.cost, false)) return err("Pas assez de mana.");
-      s.rg[key] = S.cd * DM_T.spellCd(s.dmTalents);
+      if (!this.pay(cost(S.cost), false)) return err("Pas assez de mana.");
+      s.rg[key] = cdOf(S.cd);
       if (kind === "raise") {
         let n = 0;
         this.corpses.sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
@@ -937,12 +1029,110 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
       if (!this.grid?.isFloor(tx, ty)) return err("Il faut viser le sol du donjon.");
       if (this.dungeon && tileInRect(tx, ty, this.dungeon.rooms[this.dungeon.entrance], 1)) return err("Interdit dans la salle d'entrée.");
-      if (!this.pay(S.cost, false)) return err("Pas assez de mana.");
-      s[key] = S.cd * DM_T.spellCd(s.dmTalents);
+      if (!this.pay(cost(S.cost), false)) return err("Pas assez de mana.");
+      s[key] = cdOf(S.cd);
       this.blasts.push({ k: kind, x, y, t: S.delay });
       this.broadcast("fx", { t: kind === "freeze" ? "freezewarn" : "gustwarn", x: Math.round(x), y: Math.round(y), r: S.radius, d: S.delay });
       this.handFx(x, y, "cast");
     }
+  }
+
+  /** Sabotage : la main force un levier actionné ; il retombe au bout de 4 s si aucun héros ne revient. */
+  castSabotage(x: number, y: number, cost: number, cd: number, err: (m: string) => void) {
+    const s = this.state, S = SPELLS.sabotage;
+    if (this.gatesOpen) return err("Les grilles sont levées : trop tard pour saboter.");
+    if (s.rg.cdSab > 0) return err("Sabotage : pas encore prêt.");
+    let lv: Feature | null = null, bd = 2.5 * TILE;
+    s.features.forEach((f) => { const d = Math.hypot(f.x - x, f.y - y); if (f.kind === "lever" && d < bd) { bd = d; lv = f; } });
+    const f = lv as Feature | null;
+    if (!f) return err("Vise un levier.");
+    if (f.v < 2) return err("Ce levier n'est pas actionné.");
+    if (f.chain >= 1) return err("Ce levier est enchaîné : intouchable.");
+    if (f.sab > 0) return err("Ce levier est déjà en train de céder.");
+    if (this.leverGuarded(f)) return err("Un héros garde ce levier.");
+    if (!this.pay(cost, false)) return err("Pas assez de mana.");
+    s.rg.cdSab = cd;
+    f.sab = 0.001;
+    this.journal.dmUsed.add("sabotage");
+    this.broadcast("fx", { t: "sabwarn", x: f.x, y: f.y, d: S.time });
+    this.tell("Le Maître sabote un levier : revenez-y vite !", "sabotage");
+    this.handFx(f.x, f.y, "cast");
+  }
+
+  leverGuarded(f: Feature) {
+    let g = false;
+    this.state.players.forEach((p) => { if (p.role === "hero" && p.alive && Math.hypot(p.x - f.x, p.y - f.y) < SPELLS.sabotage.guard) g = true; });
+    return g;
+  }
+
+  /** Levier actionné : les héros qui restent l'enchaînent ; un sabotage en cours progresse ou est interrompu. */
+  leverAfter(f: Feature, fid: string, dt: number) {
+    const s = this.state;
+    if (f.chain < 1) {
+      let n = 0;
+      s.players.forEach((p) => { if (p.role === "hero" && p.alive && Math.hypot(p.x - f.x, p.y - f.y) < CHAINS.radius) n++; });
+      if (n) {
+        f.chain = Math.min(1, f.chain + (dt / CHAINS.time) * (1 + 0.5 * (n - 1)));
+        if (f.chain >= 1) {
+          f.sab = 0;
+          this.broadcast("fx", { t: "chain", x: f.x, y: f.y });
+          this.tell("Les héros enchaînent un levier : le Maître ne peut plus y toucher.", "chain");
+        }
+      } else f.chain = Math.max(0, f.chain - CHAINS.decay * dt);
+    }
+    if (f.sab <= 0) return;
+    if (this.leverGuarded(f) || f.chain >= 1) {
+      f.sab = 0;
+      this.broadcast("fx", { t: "sabstop", x: f.x, y: f.y });
+      return;
+    }
+    f.sab += dt / SPELLS.sabotage.time;
+    if (f.sab < 1) return;
+    f.sab = 0; f.v = 0; f.chain = 0;
+    let done = 0, total = 0;
+    s.features.forEach((o) => { if (o.kind === "lever") { total++; if (o.v >= 2) done++; } });
+    // la réapparition recule jusqu'à un autre levier encore debout (sinon l'entrée)
+    if (this.lastLever && this.lastLever.x === f.x && this.lastLever.y === f.y) {
+      let other: { x: number; y: number } | null = null;
+      s.features.forEach((o) => { if (o.kind === "lever" && o.v >= 2) other = { x: o.x, y: o.y }; });
+      this.lastLever = other;
+    }
+    this.stats.dm.sabotaged++;
+    this.broadcast("fx", { t: "sabotage", x: f.x, y: f.y, n: done, of: total });
+    this.tell(`Le Maître sabote un levier : ${done}/${total}.`, "sabotage");
+    this.dmXp(30);
+    void fid;
+  }
+
+  // ── Marchand des ombres : l'or gagné en partie ─────────────
+  shop(c: Client, m: any) {
+    const s = this.state, rg = s.rg;
+    const err = (t: string) => c.send("err", { m: t });
+    if (s.players.get(c.sessionId)?.role !== "dm" || s.phase !== "run") return;
+    const buy = (price: number) => { if (s.gold < price) { err("Pas assez d'or."); return false; } s.gold -= price; return true; };
+    if (m?.k === "talent") {
+      const id = m.id;
+      if (typeof id !== "string" || !TALENTS[id]) return;
+      if (perkCount(s.dmTalents, id) >= TALENTS[id].max) return err("Talent au maximum.");
+      if (!buy(MERCHANT.talent)) return;
+      this.applyTalent(id);
+    } else if (m?.k === "rank") {
+      const id = m.id;
+      if (!isPower(id) || !rg.build.includes(id)) return;
+      const r = rg.ranks.get(id) ?? 1;
+      if (r >= GRIMOIRE.maxRank) return err("Pouvoir au rang maximum.");
+      if (!buy(MERCHANT.rank[r + 1])) return;
+      rg.ranks.set(id, r + 1);
+      this.broadcast("fx", { t: "talent", k: id, n: `${SPELLS[id].name} rang ${["I", "II", "III"][r]}` });
+    } else if (m?.k === "slot") {
+      const id = m.id;
+      if (rg.build.length >= GRIMOIRE.maxSlots) return err("Ton grimoire est complet.");
+      if (!isPower(id) || rg.build.includes(id) || !powerPool(s.doctrine).includes(id)) return;
+      if (!buy(MERCHANT.slot)) return;
+      rg.build.push(id);
+      this.broadcast("fx", { t: "talent", k: id, n: `Grimoire : ${SPELLS[id].name}` });
+    } else return;
+    this.journal.dmUsed.add("shop");
   }
 
   /** Gel et Bourrasque : l'effet tombe à la fin de l'avertissement, sur les héros restés dans le cercle. */
@@ -1241,6 +1431,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.cdGust = Math.max(0, s.cdGust - dt);
     s.cdChamp = Math.max(0, s.cdChamp - dt);
     s.rg.cdRaise = Math.max(0, s.rg.cdRaise - dt);
+    s.rg.cdSab = Math.max(0, s.rg.cdSab - dt);
     s.rg.cdWarcry = Math.max(0, s.rg.cdWarcry - dt);
     s.monsters.forEach((m) => { if (m.cry > 0) m.cry = Math.max(0, m.cry - dt); });
     this.updateBlasts(dt);
@@ -1277,6 +1468,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const s = this.state;
     this.bots.tick(dt);
     switch (s.phase) {
+      case "lobby":
+        if (s.rg.go > 0) { s.rg.go -= dt; if (s.rg.go <= 0) { s.rg.go = 0; this.tryStart(); } }
+        break;
       case "prep":
         s.timer -= dt;
         this.updateHeroes(dt, false);
@@ -2049,8 +2243,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       p.xpNext = xpForLevel(p.level);
       p.maxHp = heroMaxHp(p.cls, p.level, p.hpBonus);
       if (p.alive && p.cursed <= 0) p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.3);
-      p.picks++;
-      if (p.choices.length === 0) this.rollChoices(p);
+      p.picks++;   // un point de compétence, dépensé au camp (salle d'entrée, levier actionné) ou pendant la réapparition
       this.broadcast("fx", { t: "lvl", id, l: p.level });
     }
   }
@@ -2073,7 +2266,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const p = this.state.players.get(sessionId);
     if (!p || p.role !== "hero" || p.picks <= 0 || typeof id !== "string") return;
     if (this.state.phase !== "run" && this.state.phase !== "prep") return;
-    if (!p.choices.includes(id)) return;
+    const d = PERKS[id];
+    if (!d || (d.cls && d.cls !== p.cls) || perkCount(p.perks, id) >= d.max) return;
+    if (!this.inCamp(p)) return;
     p.perks.set(id, perkCount(p.perks, id) + 1);
     switch (id) {
       case "vigor": p.hpBonus += 20; p.maxHp = heroMaxHp(p.cls, p.level, p.hpBonus); if (p.alive) p.hp += 20; break;
@@ -2081,9 +2276,26 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       case "swift": p.speed += Math.round(classOf(p.cls).speed * 0.08); break;
     }
     p.picks--;
-    p.choices.clear();
-    if (p.picks > 0) this.rollChoices(p);
     this.broadcast("fx", { t: "perk", id: sessionId, n: PERKS[id].name });
+  }
+
+  /** Camp (à la LoL) : salle d'entrée, abords d'un levier actionné, réapparition en cours, ou préparation. */
+  inCamp(p: Player) {
+    const s = this.state;
+    if (s.phase === "prep" || !p.alive) return true;
+    const er = s.entranceRoom;
+    if (er.length === 4 && tileInRect(Math.floor(p.x / TILE), Math.floor(p.y / TILE), { x: er[0], y: er[1], w: er[2], h: er[3] } as any, 1)) return true;
+    let ok = false;
+    s.features.forEach((f) => { if (f.kind === "lever" && f.v >= 2 && Math.hypot(p.x - f.x, p.y - f.y) < CAMP.leverRadius) ok = true; });
+    return ok;
+  }
+
+  /** Héros-bot : dépense un point au hasard parmi les compétences permises (au camp seulement). */
+  botPerk(id: string) {
+    const p = this.state.players.get(id);
+    if (!p || p.picks <= 0 || !this.inCamp(p)) return;
+    const avail = Object.entries(PERKS).filter(([k, d]) => (!d.cls || d.cls === p.cls) && perkCount(p.perks, k) < d.max).map(([k]) => k);
+    if (avail.length) this.pickPerk(id, pick(avail));
   }
 
   /** Inflige des dégâts à un héros. L'esquive (dash) et l'invulnérabilité les annulent. */
@@ -2121,6 +2333,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (p.role === "hero") {
         const s = this.state, v = DM_T.soul(s.dmTalents);
         s.mana = Math.min(s.manaMax, s.mana + v);
+        s.gold += MERCHANT.goldPerKo;   // le marchand des ombres paie chaque héros abattu
         this.dmXp(DM_PROG.xpKo);
         s.dmKos++;
         heroStat(this.stats, id).downs++; this.journal.downs.push(Math.round(this.elapsed));
@@ -2474,14 +2687,25 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   updateFeatures(dt: number) {
     const s = this.state;
     s.features.forEach((f, fid) => {
-      if (f.kind === "lever" && f.v < 2) {
+      if (f.kind === "lever" && f.v >= 2) this.leverAfter(f, fid, dt);
+      else if (f.kind === "lever" && f.v < 2) {
         // Levier : un héros (ou plusieurs, plus vite) reste à côté ; la progression retombe s'il s'en va
         const L = ROOMS.lever;
         let n = 0;
         s.players.forEach((p) => { if (p.role === "hero" && p.alive && Math.hypot(p.x - f.x, p.y - f.y) < L.radius) n++; });
         f.v = n ? Math.min(1, f.v + (dt / L.activate) * (1 + 0.5 * (n - 1))) : Math.max(0, f.v - dt * 0.3);
-        if (f.v >= 1) {
+        if (f.v >= 1 && this.leverPaid.has(fid)) {
+          // levier saboté puis relancé : pas de nouvelle récompense, mais la réapparition y revient
+          f.v = 2; f.chain = 0;
+          let done = 0, total = 0;
+          s.features.forEach((o) => { if (o.kind === "lever") { total++; if (o.v >= 2) done++; } });
+          this.broadcast("fx", { t: "lever", x: f.x, y: f.y, n: done, of: total });
+          this.lastLever = { x: f.x, y: f.y };
+          this.tell(`Les héros relancent le levier saboté : ${done}/${total}.`, "lever");
+          if (done === total) this.openGates();
+        } else if (f.v >= 1) {
           f.v = 2;
+          this.leverPaid.add(fid);
           s.players.forEach((p, id) => { if (p.role === "hero" && p.alive && Math.hypot(p.x - f.x, p.y - f.y) < L.radius) heroStat(this.stats, id).levers++; });
           let done = 0, total = 0;
           s.features.forEach((o) => { if (o.kind === "lever") { total++; if (o.v >= 2) done++; } });
@@ -2492,12 +2716,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
             this.tell(`${names.join(" et ") || "Les héros"} actionne${names.length > 1 ? "nt" : ""} le levier ${done}/${total}.`, "lever"); }
           // Reconstruction : le Maître touche de quoi riposter
           s.mana = Math.min(s.manaMax, s.mana + GAME.leverRefund * GAME.goldToMana);
-          // Chaque levier est un palier : tous les héros choisissent une amélioration
-          s.players.forEach((p) => {
-            if (p.role !== "hero") return;
-            p.picks += HERO.leverPerk;
-            if (p.choices.length === 0) this.rollChoices(p);
-          });
+          // Chaque levier est un palier : un point de compétence pour tous les héros (le levier est un camp où le dépenser)
+          s.players.forEach((p) => { if (p.role === "hero") p.picks += HERO.leverPerk; });
           // vision C3-B : le levier ouvre son raccourci (un mur qui s'effondre vers l'entrée ou le cœur)
           const sc = this.shortcuts.find((x) => this.dungeon!.rooms[x.room].x === f.rx && this.dungeon!.rooms[x.room].y === f.ry);
           if (sc) {
@@ -3275,9 +3495,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       s.dmXp -= s.dmXpNext;
       s.dmLevel++;
       s.dmXpNext = dmXpForLevel(s.dmLevel);
-      s.dmPicks++;
-      if (s.dmChoices.length === 0) this.rollTalents();
-      this.broadcast("fx", { t: "dmlvl", l: s.dmLevel });
+      s.gold += MERCHANT.goldPerLevel;   // 08/12 : l'or du niveau se dépense au marchand (remplace le tirage de talents)
+      this.broadcast("fx", { t: "dmlvl", l: s.dmLevel, g: MERCHANT.goldPerLevel });
       if (lairTier(s.dmLevel) !== lairTier(s.dmLevel - 1)) this.upgradeLairs(lairTier(s.dmLevel));
     }
     if (s.dmLevel >= DM_PROG.maxLevel) s.dmXp = s.dmXpNext;
@@ -3296,6 +3515,15 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const p = s.players.get(sessionId);
     if (!p || p.role !== "dm" || s.dmPicks <= 0 || typeof id !== "string" || !s.dmChoices.includes(id)) return;
     if (s.phase !== "run") return;
+    s.dmPicks--;
+    s.dmChoices.clear();
+    if (s.dmPicks > 0) this.rollTalents();
+    this.applyTalent(id);
+  }
+
+  /** Effet d'un rang de talent (acheté au marchand). */
+  applyTalent(id: string) {
+    const s = this.state;
     const n = perkCount(s.dmTalents, id);
     s.dmTalents.set(id, n + 1);
     if (id === "reserves") { s.manaMax = DM_T.manaMax(s.dmTalents); s.mana = Math.min(s.manaMax, s.mana + 30); }
@@ -3305,9 +3533,6 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       b.maxHp += add; b.hp += add;
     }
     if (id === "hourglass") s.timer = Math.max(10, s.timer - hourglassCut(s.runTime));
-    s.dmPicks--;
-    s.dmChoices.clear();
-    if (s.dmPicks > 0) this.rollTalents();
     this.broadcast("fx", { t: "talent", k: id, n: TALENTS[id].name, s: id === "hourglass" ? hourglassCut(s.runTime) : undefined });
   }
 
@@ -3461,7 +3686,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 // ── Statistiques de fin de partie ────────────────────────────
 type HeroStat = { dmg: number; heart: number; downs: number; heal: number; lairs: number; levers: number; chests: number; champs: number };
 function newStats() {
-  return { heroes: new Map<string, HeroStat>(), dm: { dmg: 0, born: 0, lairs: 0, traps: 0, gold: 0, mana: 0, lost: 0, champs: 0, frozen: 0, thrown: 0, crateHits: 0, herses: 0 } };
+  return { heroes: new Map<string, HeroStat>(), dm: { dmg: 0, born: 0, lairs: 0, traps: 0, gold: 0, mana: 0, lost: 0, champs: 0, frozen: 0, thrown: 0, crateHits: 0, herses: 0, sabotaged: 0 } };
 }
 function heroStat(st: ReturnType<typeof newStats>, id: string): HeroStat {
   let h = st.heroes.get(id);

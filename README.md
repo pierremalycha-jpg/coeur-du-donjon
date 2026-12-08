@@ -102,7 +102,7 @@ seul et retrouve sa place (le serveur la garde 20 s). Ses coéquipiers le voient
 | Clic droit / E | compétence spéciale (Mac : clic à deux doigts ou E) |
 | F | sort de grimoire (après un passage à la bibliothèque) |
 | Espace / Maj | esquive (invulnérable pendant l'élan) |
-| 1, 2, 3 | choisir une amélioration au passage de niveau |
+| 1 à 9 | dépenser un point de compétence (au camp) |
 | M | couper / remettre le son (aussi : bouton en haut à droite) |
 | Bouton « Réglages » | volumes, secousses, éclairs, curseur (voir plus bas) |
 
@@ -134,10 +134,15 @@ Toutes les valeurs sont dans `shared/constants.ts` (`CLASSES`, `SKILLS`, `HERO_P
 
 ## Améliorations (à chaque niveau)
 
-À chaque passage de niveau, un panneau propose **3 améliorations** (au moins une
-propre à ta classe quand c'est possible). Choisis-en une par clic ou avec les
-touches **1, 2, 3** ; le jeu continue pendant que tu choisis. Les améliorations
-acquises s'affichent sous tes statistiques.
+Chaque niveau (et chaque levier actionné) donne un **point de compétence**. Comme
+dans un MOBA, on le dépense **au camp** : la salle d'entrée, les abords d'un levier
+actionné (là où l'on réapparaît), ou pendant les secondes de réapparition. Au camp,
+un panneau liste toutes les compétences de ta classe : clic ou touches **1 à 9**.
+Les points non dépensés restent.
+
+**Leviers enchaînés.** Rester 6 s près d'un levier actionné l'enchaîne : le Maître ne
+peut plus le saboter (pouvoir Sabotage, annoncé 4 s ; un héros qui revient au levier
+l'interrompt). Un levier saboté puis relancé ne redonne pas de point.
 
 | Pour tous | Guerrier | Archère | Mage | Prêtre |
 |---|---|---|---|---|
@@ -275,8 +280,12 @@ Le Maître gagne de l'**expérience** pendant l'exploration :
 | Temps qui passe | 0,5 par seconde |
 
 Niveau suivant : 120 XP, puis +120 à chaque niveau (niveau 10 au maximum).
-À chaque niveau, un panneau propose **3 talents** au hasard (on clique, la
-partie continue). Les talents acquis s'affichent sous la barre de mana ; les
+Chaque niveau donne **100 or** (et chaque héros abattu 15 or) à dépenser chez le
+**marchand des ombres** (touche N) : un talent (100 or le rang), un rang de pouvoir
+(II : 110 or, III : 170 or ; recharge −20 % et mana −15 % par rang) ou un 4e
+emplacement de grimoire (150 or). Au salon, le Maître choisit les **3 pouvoirs de
+son grimoire** parmi Gel, Bourrasque, Marquer une proie, Sabotage et le pouvoir de
+sa doctrine. Les talents acquis s'affichent sous la barre de mana ; les
 héros voient le niveau du Maître dans leur liste d'équipe.
 
 | Talent | Effet (par rang) | Rangs |

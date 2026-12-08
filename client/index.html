@@ -92,8 +92,10 @@
         <div class="pick-row"><h3>Lieu</h3><div id="biome-pick" class="biome-pick"></div></div>
         <div class="pick-row"><h3>Durée</h3><div id="time-pick" class="time-pick"></div></div>
         <div class="pick-row"><h3>Doctrine</h3><div id="doc-pick" class="biome-pick"></div></div>
+        <div class="pick-row"><h3>Grimoire</h3><div id="build-pick" class="biome-pick"></div></div>
         <p id="boss-desc" class="boss-desc"></p>
         <p id="doc-desc" class="boss-desc"></p>
+        <p id="build-desc" class="boss-desc"></p>
         <p id="biome-desc" class="boss-desc"></p>
         <details id="dm-meta">
           <summary><span>Renommée</span> <span id="meta-title"></span></summary>
@@ -106,7 +108,8 @@
       <p class="role-panel for-none pick-side">Choisis ton camp : héros ou Maître du Donjon.</p>
       <footer class="lobby-foot">
         <button id="btn-lobby-howto">Comment jouer</button>
-        <button id="btn-start" class="primary">Lancer la partie</button>
+        <span id="ready-status" class="ready-status"></span>
+        <button id="btn-start" class="primary">Prêt</button>
       </footer>
     </div>
   </section>
@@ -156,13 +159,14 @@
       <div class="orb mana" title="Mana (or pendant la préparation)"><div class="orb-liquid" id="dm-fill"></div><div class="orb-glass"></div><span id="dm-txt"></span></div>
       <div class="dm-mid">
         <div class="dm-top">
-          <div id="dm-prog" title="Niveau du Maître : chaque niveau donne un talent">
+          <div id="dm-prog" title="Niveau du Maître : chaque niveau donne de l'or au marchand (N)">
             <span id="dm-lvl">1</span>
             <div class="bar xp"><div id="dm-xp"></div></div>
             <div id="dm-tal"></div>
           </div>
           <div id="tide" title="Marées : toutes les 40 s, tes repaires lâchent leurs monstres d'un coup (un grondement les annonce aux héros)."><i></i><span></span></div>
           <span id="dm-hint"></span>
+          <button id="btn-shop" class="small" title="Marchand des ombres (N) : dépense l'or de tes niveaux et des héros abattus">Marchand <b id="shop-gold"></b></button>
           <button id="btn-ready" class="primary small">Ouvrir le donjon</button>
         </div>
         <div id="dm-boss" class="boss-pick mini"></div>
@@ -245,9 +249,9 @@
       <div class="howto-page" id="howto-hero">
         <p class="goal">Brisez le <b>Cœur du donjon</b> avant la fin du temps.</p>
         <ol class="steps">
-          <li><b>Battez-vous et ramassez</b> : chaque monstre vous fait monter de niveau, chaque objet tombé vous rend plus fort (<kbd>F</kbd> maintenu pour l'équiper).</li>
+          <li><b>Battez-vous et ramassez</b> : chaque monstre vous fait monter de niveau (un <b>point de compétence</b> à dépenser au camp : entrée ou levier actionné), chaque objet tombé vous rend plus fort (<kbd>F</kbd> maintenu pour l'équiper).</li>
           <li><b>Cassez les repaires</b> (tertres lumineux) : ils lâchent une marée de monstres toutes les 40 s. Un grondement l'annonce.</li>
-          <li>Actionnez les <b>3 leviers</b> (lueurs dorées, suivez la boussole) : ils ouvrent la chambre du cœur. Mort, on revient au dernier levier.</li>
+          <li>Actionnez les <b>3 leviers</b> (lueurs dorées, suivez la boussole) : ils ouvrent la chambre du cœur. Mort, on revient au dernier levier. Restez-y 6 s pour l'<b>enchaîner</b> : sinon le Maître peut le saboter.</li>
           <li><b>Brisez le cœur</b>, et arrêtez les <b>pillards</b> (orange sur la carte) avant qu'ils sortent du donjon.</li>
         </ol>
         <p class="later">Le reste se découvre en jouant : chaque nouveauté s'annonce à l'écran la première fois.</p>
@@ -255,7 +259,7 @@
           <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> <kbd>Souris</kbd></dt><dd>Se déplacer, regarder et viser</dd>
           <dt><kbd>Clic gauche</kbd></dt><dd>Attaquer (maintenir)</dd>
           <dt><kbd>Clic droit</kbd> <kbd>Espace</kbd></dt><dd>Compétence · esquive</dd>
-          <dt><kbd>F</kbd> <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>Équiper l'objet au sol · choisir une amélioration</dd>
+          <dt><kbd>F</kbd> <kbd>1</kbd>–<kbd>9</kbd></dt><dd>Équiper l'objet au sol · dépenser un point de compétence (au camp : entrée, levier actionné, ou pendant la réapparition)</dd>
           <dt><kbd>Tab</kbd> <kbd>C</kbd></dt><dd>Grande carte · vue de dessus ou à la première personne</dd>
         </dl>
       </div>
@@ -263,7 +267,7 @@
         <p class="goal">Protège le <b>Cœur</b> jusqu'à la fin du temps, ou <b>envahis le monde extérieur</b>.</p>
         <ol class="steps">
           <li><b>Prépare</b> (90 s) : pose des <b>repaires</b> (ils lâchent leurs monstres par marées, toutes les 40 s) et des <b>pièges</b>. L'or non dépensé devient de la mana.</li>
-          <li><b>Frappe</b> en partie avec ta mana : nouveaux repaires hors de vue, <b>Gel</b>, <b>Bourrasque</b>, et le pouvoir de ta <b>doctrine</b> (<kbd>J</kbd>).</li>
+          <li><b>Frappe</b> en partie avec ta mana : nouveaux repaires hors de vue et les <b>3 pouvoirs de ton grimoire</b> (choisis au salon), renforcés au <b>marchand</b> (<kbd>N</kbd>).</li>
           <li><b>Envahis</b> (<kbd>V</kbd>) : lâche des pillards vers la sortie. Jauge pleine : tu gagnes.</li>
           <li><b>Défends le cœur</b> : quand les grilles s'ouvrent, puis à 66 % et 33 %, choisis une défense ; <kbd>E</kbd> pour incarner ton boss (<kbd>R</kbd> <kbd>T</kbd> <kbd>Y</kbd> : ses attaques).</li>
         </ol>
@@ -271,7 +275,8 @@
         <dl class="keys">
           <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Repaires : squelettes, archers, ogres, nécromanciens</dd>
           <dt><kbd>5</kbd>–<kbd>8</kbd></dt><dd>Pièges : pointes, flammes, trappe, mimique (sur un coffre)</dd>
-          <dt><kbd>G</kbd> <kbd>F</kbd> <kbd>J</kbd></dt><dd>Gel · Bourrasque · pouvoir de la doctrine</dd>
+          <dt><kbd>G</kbd> <kbd>F</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd></dt><dd>Pouvoirs de ton grimoire (3 choisis au salon) : Gel · Bourrasque · doctrine · Marquer · Sabotage</dd>
+          <dt><kbd>N</kbd></dt><dd>Marchand des ombres : l'or de tes niveaux et des héros abattus achète talents, rangs de pouvoir et un 4e emplacement</dd>
           <dt><kbd>V</kbd> <kbd>E</kbd></dt><dd>Pillards (horde pendant l'assaut) · incarner le boss</dd>
           <dt><kbd>Clic</kbd> <kbd>Clic droit</kbd></dt><dd>Poser (main vide : saisir une caisse, déplacer un piège) · annuler</dd>
           <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> <kbd>Tab</kbd></dt><dd>Caméra · grande carte</dd>

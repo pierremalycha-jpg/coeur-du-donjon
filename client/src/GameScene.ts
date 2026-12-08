@@ -12,6 +12,7 @@ import {
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
   ANNEX, ANNEX_IDS, type AnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, type SiegeKind, TRIAL,
+  CHAINS, CAMP, defaultBuild, powerCostMult,
 } from "../../shared/constants";
 import { FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, flameDir, nearChasm, ringField, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
@@ -42,6 +43,9 @@ export const TOOLS: Tool[] = [
   // simplification du 07/12 : trois sorts (Gel, Bourrasque, pouvoir de la doctrine sur J)
   { a: "spell", k: "freeze", label: SPELLS.freeze.name, key: "g" },
   { a: "spell", k: "gust", label: SPELLS.gust.name, key: "f" },
+  // grimoire du 08/12 : seuls les pouvoirs choisis au salon (3, puis 4 avec le marchand) apparaissent
+  { a: "spell", k: "curse", label: SPELLS.curse.name, key: "k" },
+  { a: "spell", k: "sabotage", label: SPELLS.sabotage.name, key: "l" },
   { a: "wave", k: "scout", label: "Meute de pillards", key: "v" },
   // territoire (une seule sorte de salle annexée), herses (préparation), pouvoir de doctrine
   { a: "annex", k: "nest", label: "Nid", key: "c" },
@@ -49,13 +53,17 @@ export const TOOLS: Tool[] = [
   { a: "spell", k: "raise", label: SPELLS.raise.name, key: "j" },
   { a: "spell", k: "warcry", label: SPELLS.warcry.name, key: "j" },
 ];
-/** Pouvoirs propres à une doctrine (les autres sont cachés). */
-export const toolAllowed = (t: Tool, doctrine: string) => {
+/** Pouvoirs du grimoire du Maître (les autres sont cachés). */
+export const buildOf = (s: any): string[] => s?.rg?.build?.length ? [...s.rg.build] : defaultBuild(s?.doctrine ?? "necro");
+export const toolAllowed = (t: Tool, s: any) => {
   if (t.a !== "spell") return true;
-  const d = isDoctrine(doctrine) ? DOCTRINES[doctrine] : null;
+  const d = isDoctrine(s?.doctrine) ? DOCTRINES[s.doctrine as keyof typeof DOCTRINES] : null;
   const excl = DOCTRINE_IDS.flatMap((k) => DOCTRINES[k].spells);
-  return !excl.includes(t.k) || !!d?.spells.includes(t.k);
+  if (excl.includes(t.k) && !d?.spells.includes(t.k)) return false;
+  return buildOf(s).includes(t.k);
 };
+/** Coût d'un pouvoir en mana, rang compris (marchand). */
+export const spellCost = (s: any, k: string) => Math.round(SPELLS[k as SpellKind].cost * powerCostMult(s?.rg?.ranks?.get(k) ?? 1));
 /** Couleur de lueur des repaires (même teinte que leur pixel art). */
 export const LAIR_TINT: Record<string, number> = { grunt: 0xf4ecd0, archer: 0xb8f070, brute: 0xffb040, necro: 0xd090ff };
 /** Repaires du Maître en jeu. */
@@ -88,7 +96,7 @@ const isTeam = (p: any) => p.role === "hero" || p.role === "ally";
 
 /** Recharge restante d'un sort (lue dans l'état synchronisé). */
 export function spellCd(s: any, k: string): number {
-  return k === "dark" ? s.cdDark : k === "curse" ? s.cdCurse : k === "freeze" ? s.cdFreeze : k === "gust" ? s.cdGust : k === "raise" ? s.rg?.cdRaise : k === "warcry" ? s.rg?.cdWarcry : 0;
+  return k === "dark" ? s.cdDark : k === "curse" ? s.cdCurse : k === "freeze" ? s.cdFreeze : k === "gust" ? s.cdGust : k === "raise" ? s.rg?.cdRaise : k === "warcry" ? s.rg?.cdWarcry : k === "sabotage" ? s.rg?.cdSab : 0;
 }
 export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any, nHeroes = 4, doctrine = "") {
   if (t.a === "spell") return SPELLS[t.k as SpellKind].cost;
@@ -295,7 +303,7 @@ export class GameScene extends Phaser.Scene {
           if (e.key === "Escape") this.togglePossess();
           return;
         }
-        const t = TOOLS.find((t) => t.key === key && toolAllowed(t, this.state.doctrine));
+        const t = TOOLS.find((t) => t.key === key && toolAllowed(t, this.state));
         if (t) this.pickTool(t);
         if (e.key === "Escape") { if (this.tool) this.onHand("cancel"); this.setTool(null); }
       }
@@ -1892,6 +1900,29 @@ export class GameScene extends Phaser.Scene {
         v.g.fillStyle(pulled ? 0x60e080 : 0xe04040, 1).fillCircle(hx + Math.sin(a) * 26, hy - Math.cos(a) * 26, 5);
         v.glow.setDepth(pulled ? 11 : 51).setTint(pulled ? 0x60e080 : 0xffd040)
           .setAlpha(pulled ? 0.25 : 0.35 + 0.25 * Math.sin(t * 3)).setScale(pulled ? 1.6 : 2.6 + 0.3 * Math.sin(t * 3));
+        if (pulled) {
+          // chaînes des héros (6 s près du levier) et sabotage du Maître (4 s, annoncé)
+          const ch = f.chain ?? 0, sb = f.sab ?? 0;
+          if (ch >= 1) {
+            v.g.lineStyle(3, 0xc8d0dc, 0.95);
+            for (let i = 0; i < 4; i++) { const ca = i * Math.PI / 2 + 0.4; v.g.strokeEllipse(f.x + Math.cos(ca) * 12, f.y - 2 + Math.sin(ca) * 8, 9, 6); }
+            v.g.lineStyle(2, 0x9aa4b4, 0.8).strokeCircle(f.x, f.y - 2, 15);
+          } else if (ch > 0) {
+            v.g.lineStyle(4, 0x000000, 0.45).strokeCircle(f.x, f.y - 6, CHAINS.radius);
+            v.g.lineStyle(3, 0xc8d0dc, 0.9).beginPath();
+            v.g.arc(f.x, f.y - 6, CHAINS.radius, -Math.PI / 2, -Math.PI / 2 + ch * Math.PI * 2); v.g.strokePath();
+          }
+          if (sb > 0) {
+            const fl = 0.6 + 0.4 * Math.sin(t * 14);
+            v.g.lineStyle(2, 0xff4030, 0.5 * fl).strokeCircle(f.x, f.y, SPELLS.sabotage.guard);
+            v.g.lineStyle(5, 0x000000, 0.5).strokeCircle(f.x, f.y - 6, 38);
+            v.g.lineStyle(4, 0xff4030, 0.95).beginPath();
+            v.g.arc(f.x, f.y - 6, 38, -Math.PI / 2, -Math.PI / 2 + Math.min(1, sb) * Math.PI * 2); v.g.strokePath();
+            v.glow.setTint(0xff4030).setAlpha(0.4 + 0.3 * fl).setDepth(51).setScale(2.4);
+          }
+          // camp : on y dépense ses points de compétence
+          if (this.role === "hero" && this.state?.players?.get(this.me)?.picks > 0) v.g.lineStyle(1.5, 0xc9a0ff, 0.25 + 0.1 * Math.sin(t * 2)).strokeCircle(f.x, f.y, CAMP.leverRadius);
+        }
         if (!pulled) {
           v.g.lineStyle(1.5, 0xffd040, 0.3 + 0.15 * Math.sin(t * 2.5)).strokeCircle(f.x, f.y, R);
           if (f.v > 0) {
@@ -2112,6 +2143,11 @@ export class GameScene extends Phaser.Scene {
         const h = this.curseTarget(x, y);
         if (h) { x = h.x; y = h.y; }
         r = 22; g.lineStyle(2, why ? col : 0xc070ff, 0.9).strokeCircle(x, y, r + 4);
+      } else if (this.tool.k === "sabotage") {
+        const lv = this.leverTarget(x, y);
+        if (lv) { x = lv.x; y = lv.y; }
+        r = SPELLS.sabotage.guard; g.lineStyle(2, why ? col : 0xff5040, 0.9).strokeCircle(x, y, r);
+        g.fillStyle(why ? col : 0xff5040, 0.08).fillCircle(x, y, r);
       } else { r = 10; }
     } else if (trapTool && this.tool.k === "flames") {
       const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
@@ -2282,13 +2318,31 @@ export class GameScene extends Phaser.Scene {
     if (s.phase !== "run") return "Les sorts ne servent qu'une fois les portes ouvertes.";
     if (spellCd(s, t.k) > 0) return `${t.label} : encore ${Math.ceil(spellCd(s, t.k))} s.`;
     if (t.k === "curse" && !this.curseTarget(x, y)) return "Vise un héros.";
+    if (t.k === "sabotage") {
+      if (s.assault) return "Les grilles sont levées : trop tard pour saboter.";
+      const lv = this.leverTarget(x, y);
+      if (!lv) return "Vise un levier.";
+      if (lv.v < 2) return "Ce levier n'est pas actionné.";
+      if (lv.chain >= 1) return "Ce levier est enchaîné : intouchable.";
+      if (lv.sab > 0) return "Ce levier cède déjà.";
+      let g = false;
+      s.players?.forEach((p: any) => { if (p.role === "hero" && p.alive && Math.hypot(p.x - lv.x, p.y - lv.y) < SPELLS.sabotage.guard) g = true; });
+      if (g) return "Un héros garde ce levier.";
+    }
     if (t.k === "rocks" || t.k === "freeze" || t.k === "gust") {
       const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
       if (!this.grid!.isFloor(tx, ty)) return "Il faut viser le sol du donjon.";
       if (this.entrance && tileInRect(tx, ty, this.entrance, 1)) return "Interdit dans la salle d'entrée.";
     }
-    if (s.mana < toolCost(t, false, s.bossKind, s.dmTalents)) return "Pas assez de mana.";
+    if (s.mana < spellCost(s, t.k)) return "Pas assez de mana.";
     return null;
+  }
+
+  /** Levier visé par le Sabotage (le plus proche du curseur). */
+  leverTarget(x: number, y: number): any {
+    let best: any = null, bd = 2.5 * TILE;
+    this.state?.features?.forEach((f: any) => { const d = Math.hypot(f.x - x, f.y - y); if (f.kind === "lever" && d < bd) { bd = d; best = f; } });
+    return best;
   }
 
   orderError(x: number, y: number): string | null {
@@ -3327,6 +3381,29 @@ export class GameScene extends Phaser.Scene {
         this.floatText(m.x, m.y - 44, `Levier ${m.n}/${m.of}`, "#ffe080", 16, 1800);
         if (this.heroCanSee(m.x, m.y)) this.shake(140, 0.004);
         play("anvil", m);
+        break;
+      case "sabwarn":
+        this.ring(m.x, m.y, SPELLS.sabotage.guard, 0xff4030, 700);
+        this.fps.onZone(m.x, m.y, SPELLS.sabotage.guard, 0xff4030, m.d, "Le Maître sabote ce levier : approchez !");
+        play("rumble", m, 0.8);
+        break;
+      case "sabstop":
+        this.floatText(m.x, m.y - 44, "Sabotage déjoué !", "#a8f0b8", 15, 1600);
+        this.ring(m.x, m.y, 50, 0x80f0a0, 500);
+        play("anvil", m, 0.6);
+        break;
+      case "sabotage":
+        this.ring(m.x, m.y, 70, 0xff4030, 700);
+        this.burst(m.x, m.y - 10, 0xff6040, 18, 200);
+        this.floatText(m.x, m.y - 44, `Levier saboté : ${m.n}/${m.of}`, "#ff9070", 16, 2000);
+        if (this.heroCanSee(m.x, m.y)) this.shake(160, 0.005);
+        play("chains", m);
+        break;
+      case "chain":
+        this.ring(m.x, m.y, 40, 0xc8d0dc, 500);
+        this.sparks(m.x, m.y - 8, 0, -1, 0xe0e8f0, 12, 180);
+        this.floatText(m.x, m.y - 44, "Levier enchaîné", "#dfe6f0", 15, 1600);
+        play("chains", m, 0.7);
         break;
       case "gates":
         this.ring(m.x, m.y, 120, 0xff4060, 900);

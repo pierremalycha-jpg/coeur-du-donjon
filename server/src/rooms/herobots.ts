@@ -16,6 +16,7 @@ export interface BotHost {
   grid: Grid | null;
   hs: Map<string, { queue: HeroInput[] }>;
   pickPerk(id: string, perk: unknown): void;
+  botPerk(id: string): void;
 }
 
 /** Les bots ouvrent les coffres proches pendant les premières secondes, puis ne pensent plus qu'aux leviers et au cœur. */
@@ -131,10 +132,10 @@ export class HeroBots {
       const p = s.players.get(id), h = this.host.hs.get(id), b = this.brains.get(id);
       if (!p || !h || !b) continue;
       const inp: HeroInput = { s: ++b.seq, mx: 0, my: 0, d: 0, a: 0, k: 0, q: 0, r: p.aim };
-      if (!run || !p.alive) { h.queue.push(inp); continue; }
-      // amélioration : la première proposée (souvent celle de sa classe)
+      // point de compétence : dépensé dès qu'il est au camp (entrée, levier actionné) ou pendant sa réapparition
       b.pickT -= dt;
-      if (p.picks > 0 && p.choices.length && b.pickT <= 0) { b.pickT = 0.6; this.host.pickPerk(id, p.choices[0]); }
+      if (run && p.picks > 0 && b.pickT <= 0) { b.pickT = 0.6; this.host.botPerk(id); }
+      if (!run || !p.alive) { h.queue.push(inp); continue; }
 
       const ranged = p.cls === "ranger" || p.cls === "mage";
       // un tireur vise par-dessus un gouffre ; la mêlée ne poursuit que ce qu'elle peut atteindre à pied
