@@ -259,7 +259,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (isBiome(m?.biome) && this.state.phase === "lobby") this.state.biomePick = m.biome;
       if (typeof m?.runTime === "number" && m.runTime >= 30 && this.state.phase === "lobby") this.testRunTime = m.runTime;
       if (typeof m?.bossHp === "number" && this.bossAlive()) this.state.monsters.get(this.bossId)!.hp = m.bossHp;
-      if (m?.tp) this.state.players.forEach((p) => { if (p.role === "hero") { p.x = m.tp.x; p.y = m.tp.y; } });
+      if (m?.tp) this.state.players.forEach((p) => { if (p.role === "hero") { p.x = m.tp.x; p.y = m.tp.y; p.vx = 0; p.vy = 0; } });
       if (typeof m?.heroHp === "number") this.state.players.forEach((p) => { if (p.role === "hero" && p.alive) p.hp = Math.min(p.maxHp, m.heroHp); });
       if (m?.kill) this.state.players.forEach((p, id) => { if (p.role === "hero" && p.alive) { p.invuln = 0; p.dashT = 0; this.damageHero(id, p, 99999, 0, 0, 0); } });
       if (m?.orb && isNum(m.orb.x) && isNum(m.orb.y)) { const pk = new Pickup(); pk.kind = "orb"; pk.x = m.orb.x; pk.y = m.orb.y; this.state.pickups.set(this.newId("p"), pk); }
@@ -559,7 +559,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.perks.clear(); p.choices.clear(); p.picks = 0; p.cursed = 0;
     p.weapon = ""; p.wl = 0; p.relics.clear(); p.gear.clear(); p.gear.push("", "", ""); p.gLeech = 0; p.gCdr = 0; p.gArmor = 0; p.ward = 0; p.usedRooms = 0;
     p.alive = true; p.respawn = 0; p.invuln = 0;
-    p.dashT = 0; p.dashCd = 0; p.dashDx = 0; p.dashDy = 0; p.kbx = 0; p.kby = 0; p.slow = 0; p.frozen = 0; p.held = 0;
+    p.dashT = 0; p.dashCd = 0; p.dashDx = 0; p.dashDy = 0; p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0; p.slow = 0; p.frozen = 0; p.held = 0;
   }
 
   startRun() {
@@ -2050,7 +2050,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
     if (!best) return false;
     const fx = p.x, fy = p.y, inv = p.invuln;
-    p.kbx = 0; p.kby = 0;
+    p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0;
     this.broadcast("fx", { t: "chasm", id, x: Math.round(fx), y: Math.round(fy) });
     // la chute frappe même pendant le court répit d'après-coup ; une invulnérabilité plus longue (Phénix) tient bon
     if (inv <= HERO.hurtInvuln) p.invuln = 0;
@@ -2078,10 +2078,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const s = this.state;
     // Réapparition au dernier levier actionné (sinon à l'entrée) : mourir ne coûte plus une minute de marche
     const lv = this.lastLever;
-    if (lv) { p.x = lv.x + (Math.random() - 0.5) * 30; p.y = lv.y + 30 + Math.random() * 10; if (this.grid?.circleHitsWall(p.x, p.y, HERO.radius)) { p.x = lv.x; p.y = lv.y; } }
+    if (lv) { p.x = lv.x + (Math.random() - 0.5) * 30; p.y = lv.y + 30 + Math.random() * 10; if (this.grid?.circleHitsWall(p.x, p.y, HERO.wallRadius)) { p.x = lv.x; p.y = lv.y; } }
     else { p.x = s.entranceX; p.y = s.entranceY; }
     p.hp = p.maxHp; p.alive = true; p.invuln = 1.5; p.respawn = 0;
-    p.dashT = 0; p.kbx = 0; p.kby = 0;
+    p.dashT = 0; p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0;
     const da = this.deathAt.get(p);
     if (da && p.role === "hero") { this.walkBack.set(p, { ...da, t: this.elapsed }); this.deathAt.delete(p); }
     this.broadcast("fx", { t: "respawn", x: p.x, y: p.y });
@@ -2539,7 +2539,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
             if (!canRevive) return;
             // Résurrection : l'allié se relève sur place avec la moitié de ses PV
             h.alive = true; h.respawn = 0; h.hp = h.maxHp * 0.5; h.invuln = 1.5;
-            h.dashT = 0; h.kbx = 0; h.kby = 0;
+            h.dashT = 0; h.kbx = 0; h.kby = 0; h.vx = 0; h.vy = 0;
             this.broadcast("fx", { t: "revive", id: hid, x: h.x, y: h.y });
             return;
           }
@@ -2813,7 +2813,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         return true;
       }
       p.hp = 0; p.alive = false; p.respawn = p.role === "ally" ? 2.5 : HERO.respawn;
-      p.kbx = 0; p.kby = 0; p.dashT = 0; p.cursed = 0; p.frozen = 0; p.held = 0;
+      p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0; p.dashT = 0; p.cursed = 0; p.frozen = 0; p.held = 0;
       this.broadcast("fx", { t: "down", id, x: p.x, y: p.y });
       // Chaque héros abattu nourrit le Maître
       if (p.role === "hero") {
@@ -3379,7 +3379,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.dmXp(Math.max(0, fallDmg) * DM_PROG.xpDmg);
         if (h.hp <= 1) h.hp = 1;                          // la chute seule ne met pas K.O.
         h.x = s.entranceX; h.y = s.entranceY;
-        h.kbx = 0; h.kby = 0; h.dashT = 0; h.invuln = 1;
+        h.kbx = 0; h.kby = 0; h.vx = 0; h.vy = 0; h.dashT = 0; h.invuln = 1;
         this.broadcast("fx", { t: "respawn", x: h.x, y: h.y });
       });
     } else if (t.st === TST.ACTIVE && sc.t <= 0) {
@@ -3978,7 +3978,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
               if (!g.circleHitsWall(nx, ny, r)) { o.x = nx; o.y = ny; return; }
             }
           };
-          s.players.forEach((p) => { if (p.alive) push(p, HERO.radius); });
+          s.players.forEach((p) => { if (p.alive) push(p, HERO.wallRadius); });
           s.monsters.forEach((m) => push(m, MONSTERS[m.kind as MonsterKind]?.radius ?? 12));
           this.broadcast("fx", { t: "hersedown", x: hz.x, y: hz.y });
           this.stats.dm.herses = (this.stats.dm.herses ?? 0) + 1;
@@ -4298,7 +4298,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d < bd) { bd = d; best = { tx, ty }; }
     }
     this.broadcast("fx", { t: "chasm", id, x: Math.round(p.x), y: Math.round(p.y) });
-    p.kbx = 0; p.kby = 0; p.invuln = 0;
+    p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0; p.invuln = 0;
     this.damageHero(id, p, p.maxHp * FALL.dmg, 0, 0, 0);
     if (p.alive && best) { p.x = (best.tx + 0.5) * TILE; p.y = (best.ty + 0.5) * TILE; p.slow = Math.max(p.slow, FALL.stun); }
   }
@@ -4370,7 +4370,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // la proie suit la Main
     if (m.sub) {
       const p = s.players.get(m.sub);
-      if (p && p.alive) { p.x = m.x; p.y = m.y; p.kbx = 0; p.kby = 0; p.dashT = 0; p.held = 0.25; p.invuln = Math.max(p.invuln, 0.1); }
+      if (p && p.alive) { p.x = m.x; p.y = m.y; p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0; p.dashT = 0; p.held = 0.25; p.invuln = Math.max(p.invuln, 0.1); }
     }
   }
 

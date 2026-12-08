@@ -19,6 +19,8 @@ export const Player = schema({
   dashDy: t.number().default(0),
   kbx: t.number().default(0),
   kby: t.number().default(0),
+  vx: t.number().default(0),              // vitesse de marche (accélération doom-like, shared/movement.ts)
+  vy: t.number().default(0),
   speed: t.number().default(0),
   slow: t.float32().default(0),           // s de ralentissement (toile)
   frozen: t.float32().default(0),         // s restantes de Gel (sort du Maître) : ni déplacement ni attaque

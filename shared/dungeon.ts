@@ -124,27 +124,53 @@ export class Grid {
  * Déplace un cercle (approximé en boîte) avec glissement le long des murs.
  * Les déplacements sont résolus axe par axe ; un pas ne doit pas dépasser une tuile.
  */
-export function moveCircle(g: Grid, x: number, y: number, dx: number, dy: number, r: number) {
+export function moveCircle(g: Grid, x: number, y: number, dx: number, dy: number, r: number, slide = 0) {
   const EPS = 0.001;
   if (dx !== 0) {
     let nx = x + dx;
     if (g.circleHitsWall(nx, y, r)) {
-      if (dx > 0) nx = Math.floor((nx + r) / TILE) * TILE - r - EPS;
-      else nx = (Math.floor((nx - r) / TILE) + 1) * TILE + r + EPS;
-      if (g.circleHitsWall(nx, y, r)) nx = x;
+      // coin effleuré (héros, slide > 0) : on glisse sur l'autre axe au lieu de buter net
+      if (slide > 0) y = cornerNudge(g, x, nx, y, r, slide, Math.abs(dx), dy, false);
+      if (g.circleHitsWall(nx, y, r)) {
+        if (dx > 0) nx = Math.floor((nx + r) / TILE) * TILE - r - EPS;
+        else nx = (Math.floor((nx - r) / TILE) + 1) * TILE + r + EPS;
+        if (g.circleHitsWall(nx, y, r)) nx = x;
+      }
     }
     x = nx;
   }
   if (dy !== 0) {
     let ny = y + dy;
     if (g.circleHitsWall(x, ny, r)) {
-      if (dy > 0) ny = Math.floor((ny + r) / TILE) * TILE - r - EPS;
-      else ny = (Math.floor((ny - r) / TILE) + 1) * TILE + r + EPS;
-      if (g.circleHitsWall(x, ny, r)) ny = y;
+      if (slide > 0) x = cornerNudge(g, y, ny, x, r, slide, Math.abs(dy), dx, true);
+      if (g.circleHitsWall(x, ny, r)) {
+        if (dy > 0) ny = Math.floor((ny + r) / TILE) * TILE - r - EPS;
+        else ny = (Math.floor((ny - r) / TILE) + 1) * TILE + r + EPS;
+        if (g.circleHitsWall(x, ny, r)) ny = y;
+      }
     }
     y = ny;
   }
   return { x, y };
+}
+
+/**
+ * Glissement sur un coin (moveCircle des héros) : le pas sur l'axe principal (de m0 à m1) bute sur une tuile
+ * qui ne déborde que de « slide » px sur l'axe secondaire (coordonnée s). Renvoie s décalée vers le côté libre
+ * d'au plus « step » px (jamais plus vite que le pas lui-même), ou s inchangée si c'est un vrai mur.
+ * « other » : déplacement voulu sur l'axe secondaire (on ne glisse pas à contre-sens de l'appui).
+ * vert : l'axe principal est y. Calcul pur (grille + nombres) : identique sur le serveur et le client.
+ */
+function cornerNudge(g: Grid, m0: number, m1: number, s: number, r: number, slide: number, step: number, other: number, vert: boolean) {
+  const EPS = 0.001;
+  const hits = (m: number, v: number) => vert ? g.circleHitsWall(v, m, r) : g.circleHitsWall(m, v, r);
+  const up = (Math.floor((s - r) / TILE) + 1) * TILE + r + EPS - s;    // décalage (+) qui dégage le bord « bas » de la boîte
+  const down = s - (Math.floor((s + r) / TILE) * TILE - r - EPS);      // décalage (-) qui dégage le bord « haut »
+  let best = 0;
+  if (up > 0 && up <= slide && other >= 0 && !hits(m0, s + up) && !hits(m1, s + up)) best = up;
+  if (down > 0 && down <= slide && other <= 0 && !hits(m0, s - down) && !hits(m1, s - down) && (best === 0 || down < best)) best = -down;
+  if (best === 0) return s;
+  return s + Math.sign(best) * Math.min(Math.abs(best), step);
 }
 
 /** Vrai si un gouffre se trouve à r tuiles ou moins (ponts et bords : ni repaire, ni caisse). */

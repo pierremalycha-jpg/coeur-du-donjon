@@ -217,7 +217,16 @@ export const TOME = {
 };
 
 export const HERO = {
-  radius: 12,
+  radius: 12,               // rayon des coups reçus (inchangé : équilibrage des portées)
+  // Corps contre les murs (retour de Pierre du 08/12 : « le personnage n'est pas assez large, il rase les murs »).
+  // 14 px = 0,44 tuile : l'œil de la vue FPS n'approche plus une paroi à moins de 0,44 tuile (Doom : 16 sur des
+  // couloirs de 64 ; ici les goulets font 2 tuiles = 64 px). Une ouverture d'une tuile (32 px) reste franchissable.
+  wallRadius: 14,
+  // Accélération / freinage façon doom-like (taux par seconde, intégration implicite) : pleine vitesse en ~0,15 s,
+  // arrêt en ~0,18 s. Assez court pour rester nerveux, assez long pour sentir l'élan (pas de « savonnette »).
+  accel: 16,
+  friction: 20,
+  cornerSlide: 8,           // px : un coin de mur effleuré de moins de 8 px fait glisser au lieu d'arrêter net
   dashSpeed: 640,
   dashTime: 0.16,
   dashCd: 0.85,
