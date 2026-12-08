@@ -73,6 +73,8 @@ export class FpsMode {
   private idleT = 0; private lastYaw = 0; private lastPitch = 0;
   private swayX = 0; private swayY = 0; private lean = 0;
   private swingT = 0; private swingDur = 0.25; private fin = false;
+  /** Archère : arc bandé (0..1) pendant que le clic est maintenu (tir chargé). */
+  charge = 0;
   private skillT = 0; private skillCls = "";
   private hurts: { a: number; t: number }[] = [];
   private floats: Float[] = [];
@@ -297,14 +299,14 @@ export class FpsMode {
     }
   }
   /** Monstre abattu : éclats d'os ou de chair qui retombent et restent un instant au sol. */
-  onKill(x: number, y: number, color: number, big = false) {
+  onKill(x: number, y: number, color: number, big = false, blood = true) {
     if (!this.active || Math.hypot(x - this.sc.pred.x, y - this.sc.pred.y) > 12 * TILE) return;
     const n = big ? 34 : 16;
     const dark = ((((color >> 16) & 255) * 0.55) << 16) | ((((color >> 8) & 255) * 0.55) << 8) | ((color & 255) * 0.55);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, sp = (big ? 1.8 : 1.1) * (0.3 + Math.random());
       this.shard(x, y, 0.2 + Math.random() * 0.5, Math.cos(a) * sp, Math.sin(a) * sp, 1 + Math.random() * 1.8,
-        1.6 + Math.random() * 1.2, i % 4 === 0 ? dark : i % 5 === 0 ? 0x8a1010 : color, (big ? 0.075 : 0.055) * (0.7 + Math.random() * 0.6), false);
+        1.6 + Math.random() * 1.2, i % 4 === 0 ? dark : blood && i % 5 === 0 ? 0x8a1010 : color, (big ? 0.075 : 0.055) * (0.7 + Math.random() * 0.6), false);
     }
   }
   private shard(x: number, y: number, z: number, vx: number, vy: number, vz: number, dur: number, color: number, size: number, bright: boolean) {
@@ -649,6 +651,24 @@ export class FpsMode {
       const rel = wrap(Math.atan2(img.y - cy, img.x - cx) - this.yaw);
       if (!pk.startsWith("h_") && pk !== "fire" && d < 4 * TILE && Math.abs(rel) > 0.6 && lineOfSight(sc.grid!, cx, cy, img.x, img.y)) this.threats.push({ a: rel, k: 1 - d / (4 * TILE), wind: true });
       if ((img as any).orb) sp.size = 0.32;
+      // flèches : vues de dos quand elles s'éloignent, de face quand elles arrivent, de profil sinon (retour de test du 08/12)
+      const pr = s.projectiles?.get(id);
+      if (pr && (pk === "h_arrow" || pk === "h_power" || pk === "e_arrow")) {
+        const vl = Math.hypot(pr.vx, pr.vy) || 1, dl = d || 1;
+        const along = (pr.vx * (img.x - cx) + pr.vy * (img.y - cy)) / (vl * dl);
+        const power = pk === "h_power";
+        const key = along > 0.72 ? "arrow_back" : along < -0.72 ? "arrow_head" : "";
+        const tex = key ? this.texByKey(key) : null;
+        sp.wk = 1;
+        if (tex) { sp.tex = tex; sp.size = power ? 0.24 : 0.16; sp.flip = false; }
+        else {
+          // de profil : la pointe du côté où va la flèche à l'écran
+          sp.flip = (pr.vx * -Math.sin(this.yaw) + pr.vy * Math.cos(this.yaw)) < 0;
+          sp.size = Math.max(sp.size ?? 0, power ? 0.16 : 0.1);
+        }
+        sp.z = 0.5;
+        if (power) { sp.tint = 0xffb0e0; sp.bright = true; sp.aura = 0xff70c0; lights.push({ x: img.x, y: img.y, r: 2 * TILE, k: 0.5 }); }
+      }
       if (sp.bright) { sp.size = Math.max(sp.size ?? 0, 0.3); lights.push({ x: img.x, y: img.y, r: 2.2 * TILE, k: 0.6 }); }
     });
     // Coffres, potions
@@ -658,6 +678,8 @@ export class FpsMode {
       const sp = add(img);
       // objet au sol : colonne de lumière à la couleur de sa rareté (se voit de loin, comme un butin d'ARPG)
       const rar = (img as any).rar;
+      // ombre de contact sous les coffres, potions et objets au sol
+      if (sp && img.texture.key !== "potion") { sp.z = Math.min(sp.z ?? 0, -0.02); decals.push({ x: img.x, y: img.y - 3, r: rar !== undefined ? 6 : 10, color: 0x000000, a: 0.6 }); }
       if (sp && rar !== undefined) {
         const col = [0xe8e2d4, 0x6a9cff, 0xffd84a, 0xff8a2a][rar] ?? 0xe8e2d4;
         sp.size = 0.32; sp.z = 0.12; sp.bright = rar >= 1; if (rar >= 2) sp.aura = col;
@@ -680,8 +702,12 @@ export class FpsMode {
     sc.props.forEach((v) => {
       const sp = add(v.img, v.rx, v.ry, { z: v.z / TILE });
       if (!sp) return;
-      sp.size = v.img.texture.key === "barrel" ? 0.5 : 0.45;
+      const key = v.img.texture.key;
+      sp.size = key === "barrel" ? 0.5 : key === "candle" ? 1.05 : key === "urn" ? 0.55 : 0.45;
       sp.flip = false;
+      // posé au sol : ombre de contact et léger enfoncement (sinon l'objet semble flotter)
+      if (v.z <= 3) { sp.z = -0.02; decals.push({ x: v.rx, y: v.ry - 2, r: key === "candle" ? 7 : 10, color: 0x000000, a: 0.6 }); }
+      if (key === "candle") lights.push({ x: v.rx, y: v.ry, r: 3 * TILE, k: 0.55 + 0.08 * Math.sin(sc.time.now / 90 + v.rx) });
       if (v.z > 3) {
         sp.aura = 0x9a6cff;
         lights.push({ x: v.rx, y: v.ry, r: 2 * TILE, k: 0.45 });
@@ -757,6 +783,8 @@ export class FpsMode {
       if (!e.img.active) continue;
       const sp = add(e.img, e.gx, e.gy, { z: e.z?.() ?? 0 });
       if (sp && e.size) sp.size = e.size;
+      // ombre de contact : le décor pose au sol au lieu de flotter (retour de test du 08/12)
+      if (sp && e.shadow) decals.push({ x: e.gx, y: e.gy, r: e.shadow, color: 0x000000, a: 0.55 });
     }
     // Éclairs des effets (explosions, sorts, coups) : lumière + boule ou anneau
     for (const f of this.flashes) {
@@ -900,6 +928,11 @@ export class FpsMode {
   /** Texture lisible d'une image Phaser (image de l'atlas découpée, en cache). */
   /** Taille FPS de chaque monstre à la dernière image (pour sa chute). */
   private monSize = new Map<string, number>();
+  /** Texture lisible d'une clé Phaser (sans image affichée). */
+  texByKey(key: string): Tex | null {
+    if (!this.sc.textures.exists(key)) return null;
+    return this.texOf({ frame: this.sc.textures.getFrame(key), texture: { key } } as unknown as Phaser.GameObjects.Image);
+  }
   texOf(img: Phaser.GameObjects.Image): Tex | null {
     const fr = img.frame;
     if (!fr) return null;
@@ -1020,6 +1053,12 @@ export class FpsMode {
     } else if (cls === "ranger") {
       px = W / 2 + 112 + bx; py = H / 2 + 92 + DROP + by;
       if (sw > 0) { px += Math.sin(sw * Math.PI) * 6; py += Math.sin(sw * Math.PI) * 5; }
+      // arc bandé : il remonte vers le centre et tremble à pleine charge
+      if (this.charge > 0) {
+        const k = Math.min(1, this.charge);
+        px -= k * 36; py -= k * 28; rot -= k * 0.08;
+        if (k >= 1) { px += (Math.random() - 0.5) * 2.5; py += (Math.random() - 0.5) * 2; }
+      }
     } else {
       // bâton : poussée vers l'avant au lancer
       if (sw > 0) { const k = Math.sin(sw * Math.PI); px -= k * 26; py -= k * 22; sc = 1 + k * 0.08; rot = -k * 0.15; }
@@ -1059,6 +1098,13 @@ export class FpsMode {
       const cold = this.skillT > 0;
       this.glow(g, tx, ty, 12 + 9 * k, cold ? `rgba(160,220,255,${0.5})` : `rgba(140,225,235,${0.45})`);
       this.glow(g, tx, ty - 2, 5 + 3 * k, cold ? "rgba(240,250,255,0.95)" : "rgba(225,250,255,0.95)");
+    }
+    // pointe de la flèche qui s'illumine pendant la charge
+    if (cls === "ranger" && this.charge > 0) {
+      const k = Math.min(1, this.charge), full = this.charge >= 1;
+      const tx = tip[0] - pivot[0], ty = tip[1] - pivot[1];
+      this.glow(g, tx, ty, 10 + 22 * k + (full ? 4 * Math.sin(t * 20) : 0), `rgba(255,120,200,${0.25 + 0.45 * k})`);
+      this.glow(g, tx, ty, 4 + 6 * k, `rgba(255,235,250,${0.4 + 0.5 * k})`);
     }
     g.restore();
   }
@@ -1331,6 +1377,14 @@ export class FpsMode {
       if (this.inReach) {
         g.strokeStyle = "rgba(255,80,60,.9)"; g.lineWidth = 2;
         for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(cx + sx * 9, cy - 7); g.lineTo(cx + sx * 12, cy - 7); g.lineTo(cx + sx * 12, cy + 7); g.lineTo(cx + sx * 9, cy + 7); g.stroke(); }
+      }
+      // tir chargé : un cercle se remplit autour du réticule (blanc quand la charge est complète)
+      if (this.charge > 0) {
+        const k = Math.min(1, this.charge);
+        g.lineWidth = 3; g.strokeStyle = "rgba(0,0,0,.5)";
+        g.beginPath(); g.arc(cx, cy, 16, 0, Math.PI * 2); g.stroke();
+        g.lineWidth = 2; g.strokeStyle = k >= 1 ? "#fff4fa" : "rgba(255,120,200,.95)";
+        g.beginPath(); g.arc(cx, cy, 16, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); g.stroke();
       }
       // coup porté : petite croix
       if (this.hitT > 0) {

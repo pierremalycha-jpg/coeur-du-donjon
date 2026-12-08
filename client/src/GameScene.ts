@@ -12,7 +12,7 @@ import {
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
   ANNEX, ANNEX_IDS, type AnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, type SiegeKind, TRIAL,
-  CHAINS, CAMP, defaultBuild, powerCostMult,
+  CHAINS, CAMP, CHARGE, defaultBuild, powerCostMult,
 } from "../../shared/constants";
 import { FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, flameDir, nearChasm, ringField, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
@@ -247,6 +247,8 @@ export class GameScene extends Phaser.Scene {
   smoothX = 0; smoothY = 0;
   localAtkCd = 0; localCombo = 0; localComboT = 0;
   wantDash = false; wantAtk = false; wantSkill = false; wantTome = false;
+  /** Archère : temps de maintien du clic (tir chargé), clic du pas précédent, charge relâchée à envoyer. */
+  chargeT = 0; prevHeld = false; chargeOut = 0;
 
   keys!: Record<string, Phaser.Input.Keyboard.Key>;
   tool: Tool | null = null;
@@ -276,7 +278,7 @@ export class GameScene extends Phaser.Scene {
   /** Vue à la première personne du héros local (voir fpsmode.ts). */
   fps = new FpsMode(this);
   /** Objets éphémères à montrer aussi en vue à la première personne (position au sol, hauteur en tuiles). */
-  fpsExtras: { img: Phaser.GameObjects.Image; gx: number; gy: number; z?: () => number; size?: number }[] = [];
+  fpsExtras: { img: Phaser.GameObjects.Image; gx: number; gy: number; z?: () => number; size?: number; shadow?: number }[] = [];
 
   constructor() { super("game"); }
 
@@ -306,7 +308,7 @@ export class GameScene extends Phaser.Scene {
       if ((e.target as HTMLElement)?.tagName === "INPUT") return;
       if (this.role === "hero" && (e.code === "Space" || e.key === "Shift")) this.wantDash = true;
       if (this.role === "hero" && (e.key === "e" || e.key === "E")) this.wantSkill = true;
-      if (this.role === "hero" && (e.key === "f" || e.key === "F")) this.wantTome = true;
+      if (this.role === "hero" && (e.key === "f" || e.key === "F") && !e.repeat) this.wantTome = true;
       if (this.role === "hero" && (e.key === "x" || e.key === "X")) this.fps.turnAround();
       if (this.role === "hero" && (e.key === "v" || e.key === "V")) this.fps.recenter();
       // C : passer de la vue à la première personne à la vue de dessus (regard à 360°) et inversement
@@ -559,7 +561,7 @@ export class GameScene extends Phaser.Scene {
     for (const pr of decor.props) {
       const img = this.add.image(pr.x, pr.y, pr.key).setOrigin(0.5, 1).setDepth(3);
       this.decoImgs.push(img);
-      this.fpsExtras.push({ img, gx: pr.x, gy: pr.y - 4, size: img.displayHeight / TILE * 0.95 });
+      this.fpsExtras.push({ img, gx: pr.x, gy: pr.y - 4, size: img.displayHeight / TILE * 0.95, shadow: Math.max(5, img.displayWidth * 0.32) });
     }
     // Braseros des arènes à levier (vision du 07/12) : l'arène est éclairée, on en voit le fond en arrivant par le goulet
     s.features?.forEach((f: any) => {
@@ -1029,14 +1031,35 @@ export class GameScene extends Phaser.Scene {
     if (this.fps.active) ({ mx, my, aim, held } = this.fps.input(dt));
     this.localMove.x = mx; this.localMove.y = my;
     if (held || this.wantAtk || this.wantSkill) this.localAimHold = 0.35;
+    // Archère (retour de test du 08/12) : un clic tire tout de suite ; maintenir bande l'arc ; relâcher lâche le tir chargé
+    const ranger = meP.cls === "ranger";
+    let press = false;
+    if (ranger) {
+      press = held && !this.prevHeld;
+      if (held && this.canMove(meP)) this.chargeT += dt;
+      else {
+        if (this.chargeT >= CHARGE.min) this.chargeOut = Math.min(1, this.chargeT / CHARGE.full);
+        this.chargeT = 0;
+      }
+      this.fps.charge = this.chargeT >= CHARGE.min ? Math.min(1, this.chargeT / CHARGE.full) : 0;
+    } else { this.chargeT = 0; this.fps.charge = 0; }
+    this.prevHeld = held;
 
     this.acc = Math.min(this.acc + dt, 0.25);
     while (this.acc >= INPUT_DT) {
       this.acc -= INPUT_DT;
       this.localAtkCd -= INPUT_DT;
       this.localComboT -= INPUT_DT;
-      const attack = (held || this.wantAtk) ? 1 : 0;
+      const attack = (ranger ? (press || this.wantAtk) : (held || this.wantAtk)) ? 1 : 0;
+      press = false;
       const inp: HeroInput = { s: ++this.seq, mx, my, d: this.wantDash ? 1 : 0, a: attack, k: this.wantSkill ? 1 : 0, q: this.wantTome ? 1 : 0, r: aim };
+      if (this.chargeOut > 0) {
+        inp.c = this.chargeOut; this.chargeOut = 0;
+        this.localAtkCd = atkCdFor(meP.cls, meP.perks);
+        this.playSwing(this.me, aim, false);
+        this.fps.onSwing(true, meP.cls);
+        play("arrow", undefined, 1.2); play("whirl", undefined, 0.5);
+      }
       this.wantTome = false;
       this.wantDash = false;
       this.wantAtk = false;
@@ -1697,6 +1720,11 @@ export class GameScene extends Phaser.Scene {
           sp.once(Phaser.GameObjects.Events.DESTROY, () => { if (this.sys.isActive() && sp.visible && this.heroCanSee(sp.x, sp.y)) playFx(this, orb === "fireball" ? "explosion" : "impact", sp.x, sp.y, orb === "fireball" ? { size: 44 } : { size: 36 }); });
           return sp;
         }
+        if (p.kind === "h_power") {
+          const img = this.add.image(p.x, p.y, "h_arrow").setDepth(25).setScale(1.6).setTint(0xffb0e0);
+          (img as any).power = true;
+          return img;
+        }
         return this.add.image(p.x, p.y, p.kind === "e_arrow" ? "arrow" : p.kind).setDepth(25)
           .setBlendMode(p.kind === "fire" || p.kind === "soul" ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL);
       },
@@ -1706,6 +1734,11 @@ export class GameScene extends Phaser.Scene {
         if (!(img as any).orb) img.setRotation(p.kind === "webball" ? img.rotation + dt * 8 : Math.atan2(p.vy, p.vx));
         const vis = this.heroCanSee(img.x, img.y);
         img.setVisible(vis);
+        // traînée du tir chargé (archère)
+        if ((img as any).power && vis && Math.random() < dt * 40) {
+          const t = this.add.image(img.x, img.y, "spark").setTint(0xff80c8).setDepth(24).setBlendMode(Phaser.BlendModes.ADD).setScale(0.6);
+          this.tweens.add({ targets: t, alpha: 0, scale: 0.1, duration: 300, onComplete: () => t.destroy() });
+        }
         // traînée d'âme (Liche)
         if (p.kind === "soul" && vis && Math.random() < dt * 30) {
           const t = this.add.image(img.x, img.y, "spark").setTint(0x7ff0e0).setDepth(24).setBlendMode(Phaser.BlendModes.ADD).setScale(0.5);
@@ -2349,7 +2382,7 @@ export class GameScene extends Phaser.Scene {
     });
     // caisses et tonneaux au sol : la main peut les saisir (une fois les portes ouvertes)
     if (s.phase === "run") s.props?.forEach((pr: any, id: string) => {
-      if (pr.st !== 0) return;
+      if (pr.st !== 0 || pr.kind === "urn" || pr.kind === "candle") return;   // urnes et chandeliers ne se lancent pas
       const d = Math.hypot(pr.x - wp.x, pr.y - wp.y);
       if (d < 16 && d < best.d) { best.d = d; best.h = { t: "prop", id, x: pr.x, y: pr.y, r: 16 }; }
     });
@@ -2730,7 +2763,7 @@ export class GameScene extends Phaser.Scene {
       let v = this.props.get(id);
       if (!v) {
         v = {
-          img: this.add.image(pr.x, pr.y, pr.kind).setDepth(7).setFlipX(Math.random() < 0.5),
+          img: this.add.image(pr.x, pr.y, this.textures.exists(pr.kind) ? pr.kind : "crate").setOrigin(0.5, pr.kind === "candle" ? 0.85 : 0.5).setDepth(7).setFlipX(Math.random() < 0.5),
           shadow: this.add.ellipse(pr.x, pr.y + 9, 24, 9, 0x000000, 0.35).setDepth(3),
           z: pr.z, rx: pr.x, ry: pr.y,
         };
@@ -3672,6 +3705,24 @@ export class GameScene extends Phaser.Scene {
         }
         break;
       case "propdrop": this.burst(m.x, m.y, 0x8a7a6a, 6, 60); break;
+      // objets du décor frappés / brisés par les héros (retour de test du 08/12)
+      case "propHit": {
+        this.burst(m.x, m.y, 0x8a5428, 6, 90);
+        play("wallHit", m, 0.5);
+        const v = [...this.props.values()].find((o) => Math.hypot(o.rx - m.x, o.ry - m.y) < 4);
+        if (v) this.tweens.add({ targets: v.img, angle: { from: -8, to: 0 }, duration: 160, ease: "Back.easeOut" });
+        break;
+      }
+      case "break": {
+        const col = m.k === "urn" ? 0x5a4070 : m.k === "candle" ? 0xd8c8a0 : 0x8a5428;
+        this.burst(m.x, m.y, col, 14, 160);
+        if (m.k === "candle") this.burst(m.x, m.y - 14, 0xffc070, 8, 80);
+        play(m.k === "barrel" ? "boom" : m.k === "urn" ? "splat" : "wallHit", m, 0.8);
+        if (m.k === "barrel") { playFx(this, "explosion", m.x, m.y, { size: 90 }); this.decal(m.x, m.y, 0x201008, 1.4); }
+        this.decal(m.x, m.y, col, 0.6);
+        this.fps.onKill(m.x, m.y, col, m.k === "barrel", false);
+        break;
+      }
       // ── Champions ──
       case "champ": {
         const info = CHAMP_INFO[m.k as ChampKind];

@@ -150,7 +150,7 @@ dm.send("test", { heroHp: 999, mana: 120 });
 await sleep(200);
 const hp = heroP();
 let best: [string, any] | null = null, bd = Infinity;
-s.props.forEach((p: any, id: string) => { const d = Math.hypot(p.x - hp.x, p.y - hp.y); if (p.st === 0 && d < bd) { bd = d; best = [id, p]; } });
+s.props.forEach((p: any, id: string) => { const d = Math.hypot(p.x - hp.x, p.y - hp.y); if (p.st === 0 && (p.kind === "crate" || p.kind === "barrel") && d < bd) { bd = d; best = [id, p]; } });
 const [cid, crate] = best!;
 // le héros vient se placer à 4 tuiles de la caisse (dans la portée du lancer)
 const tgt = { x: crate.x + 4 * TILE, y: crate.y };
@@ -168,7 +168,7 @@ check(`impact : la caisse se brise (${fx.smash?.length ?? 0})`, !s.props.has(cid
 check(`… et touche le héros immobile (${Math.round(hpBefore)} → ${Math.round(heroP().hp)} PV)`, heroP().hp < hpBefore);
 // trop loin
 let far: [string, any] | null = null;
-s.props.forEach((p: any, id: string) => { if (!far && p.st === 0 && Math.hypot(p.x - heroP().x, p.y - heroP().y) > CRATE.range + 2 * TILE) far = [id, p]; });
+s.props.forEach((p: any, id: string) => { if (!far && p.st === 0 && (p.kind === "crate" || p.kind === "barrel") && Math.hypot(p.x - heroP().x, p.y - heroP().y) > CRATE.range + 2 * TILE) far = [id, p]; });
 if (far) {
   dm.send("test", { mana: 120 });
   await sleep(CRATE.cd * 1000 + 100);

@@ -12,7 +12,7 @@ import {
   CHAMP, CHAMP_INFO, champMax, type ChampKind,
   HERO_RENOWN, heroRankOf, heroRenownFor, legendaryCount, TRIAL, SHAPE,
   ANNEX, ANNEX_IDS, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, TIDE, NEMESIS, type DoctrineKind, type SiegeKind,
-  GRIMOIRE, MERCHANT, POWER_KEYS, powerPool, CAMP, type PowerKind,
+  GRIMOIRE, MERCHANT, POWER_KEYS, powerPool, powerCdMult, CAMP, type PowerKind,
 } from "../../shared/constants";
 /** Ce qu'apporte chaque rang de repaires (bannière du Maître). */
 const LAIR_PERKS = ["",
@@ -55,7 +55,8 @@ new Phaser.Game({
 
 let room: Room<any, any> | null = null;
 /** Icône de la compétence de chaque classe dans la barre d'actions du héros. */
-const SKILL_ICON: Record<string, string> = { warrior: "talents/flux", ranger: "items/phoenix", mage: "ic-mana", priest: "items/aegis" };
+import { ATTACK_ICON, SKILL_ICON, abilityHTML, heroKit, initTips, perkAbility, powerAbility, setTip } from "./codex";
+initTips();
 /** Vrai quand le joueur quitte la partie de lui-même (menu de pause). */
 let leaving = false;
 installMinimap(scene);
@@ -376,6 +377,12 @@ $("btn-copy").onclick = () => {
 $("btn-ready").onclick = () => room?.send("ready");
 $("btn-lobby").onclick = () => room?.send("lobby");
 
+// ── Infobulles de la barre d'action du héros (fiches du kit de sa classe) ──
+{
+  const kitOf = (i: number) => () => { const me = room?.state.players.get(room.sessionId); if (!me) return null; const k = heroKit(me.cls); return i === 0 ? k[0] : k.find((a) => a.tag === (i === 1 ? "Compétence" : "Mouvement")) ?? null; };
+  setTip($("act-atk"), kitOf(0)); setTip($("act-skill"), kitOf(1)); setTip($("act-dash"), kitOf(2));
+}
+
 // ── Choix de la classe ───────────────────────────────────────
 const classCards = CLASS_IDS.map((cls) => {
   const el = document.createElement("div");
@@ -392,8 +399,9 @@ function renderClassPick(me: any) {
   if (!me) return;
   classCards.forEach((c) => c.el.classList.toggle("sel", c.cls === me.cls));
   const d = classOf(me.cls);
-  $("class-desc").innerHTML = `<b>${d.skill.name}</b> : ${d.skill.desc}`;
-  $("class-desc").title = `${d.name} — ${d.desc}`;
+  // kit de la classe : chaque pouvoir avec son icône, sa touche et ce qu'il fait (retour de test du 08/12)
+  const html = `<p class="kit-lead"><b>${d.name}</b> — ${d.desc}</p><div class="ab-list">${heroKit(me.cls).map((a) => `<div class="ab-card">${abilityHTML(a)}</div>`).join("")}</div>`;
+  if ($("class-desc").innerHTML !== html) $("class-desc").innerHTML = html;
 }
 
 function playerLi(p: any, id: string) {
@@ -528,9 +536,9 @@ function renderBuildPick(s: any, me: any) {
   for (const k of pool) {
     const el = document.createElement("button");
     const on = cur.includes(k);
-    el.className = "bcard biome" + (on ? " sel" : "");
-    el.innerHTML = `<i style="background:${on ? "#c9a0ff" : "#4a3d5a"}"></i><span>${SPELLS[k].name} <kbd>${POWER_KEYS[k].toUpperCase()}</kbd></span>`;
-    el.title = SPELLS[k].desc;
+    el.className = "bcard biome power" + (on ? " sel" : "");
+    el.innerHTML = `<img src="/ui/powers/${k}.png" alt=""><span>${SPELLS[k].name} <kbd>${POWER_KEYS[k].toUpperCase()}</kbd></span>`;
+    setTip(el, powerAbility(k, POWER_KEYS[k]));
     el.disabled = !dm;
     el.onclick = () => {
       let next = [...cur];
@@ -545,8 +553,10 @@ function renderBuildPick(s: any, me: any) {
     box.append(el);
   }
   const left = GRIMOIRE.slots - cur.length;
+  // la liste des pouvoirs choisis, avec icône et description (façon MOBA) : on sait ce qu'on emporte
   $("build-desc").innerHTML = `<b>Grimoire</b> — ${GRIMOIRE.slots} pouvoirs en main pendant la partie, choisis ici. `
-    + (left > 0 ? `<i>Encore ${left} à choisir.</i>` : `Le marchand (N) les fait monter de rang et vend un ${GRIMOIRE.maxSlots}e emplacement.`);
+    + (left > 0 ? `<i>Encore ${left} à choisir.</i>` : `Le marchand (N) les fait monter de rang et vend un ${GRIMOIRE.maxSlots}e emplacement.`)
+    + `<span class="ab-list">${cur.map((k) => `<span class="ab-card">${abilityHTML(powerAbility(k as PowerKind, POWER_KEYS[k as PowerKind]))}</span>`).join("")}</span>`;
 }
 
 // ── Durée de la partie (par le Maître, au salon) ──
@@ -588,9 +598,14 @@ const slots = TOOLS.map((t) => {
   if (t.a === "champ") el.title = champTitle(t.k as ChampKind);
   if (t.a === "annex") el.title = `Annexe une salle. ${ANNEX.info.nest.desc} Les héros la purifient en y restant ${ANNEX.purify} s sans monstre : ils gagnent un coffre. ${ANNEX.max} au plus.`;
   if (t.a === "herse") el.title = `Herse : en préparation, pose-la en travers d'un couloir (${HERSE.maxLen} cases au plus, jamais de quoi couper le donjon). En jeu, clique dessus pour l'abaisser ${HERSE.down} s (recharge ${HERSE.cd} s). ${HERSE.max} au plus.`;
-  el.append(paletteIcon(t.a === "lair" ? `lair_${t.k}` : t.a === "annex" ? "annex" : t.k));
+  if (t.a === "spell") {
+    // pouvoirs du grimoire : icône PixelLab et fiche (coût et recharge au rang actuel)
+    const ico = document.createElement("img"); ico.src = `/ui/powers/${t.k}.png`; ico.alt = ""; ico.className = "pw-ico";
+    el.append(ico);
+    setTip(el, () => powerAbility(t.k as PowerKind, t.key, room ? spellCost(room.state, t.k) : undefined, SPELLS[t.k as SpellKind].cd * powerCdMult(room?.state.rg?.ranks?.get(t.k) ?? 1)));
+  } else el.append(paletteIcon(t.a === "lair" ? `lair_${t.k}` : t.a === "annex" ? "annex" : t.k));
   const name = document.createElement("span"); name.textContent = t.a === "champ" ? CHAMP_INFO[t.k as ChampKind].short : t.label;
-  if (!el.title) el.title = t.label; else el.title = `${t.label} — ${el.title}`;
+  if (t.a !== "spell") { if (!el.title) el.title = t.label; else el.title = `${t.label} — ${el.title}`; }
   const cost = document.createElement("span"); cost.className = "cost";
   const key = document.createElement("b"); key.textContent = t.key.toUpperCase();
   el.append(name, cost, key);
@@ -695,6 +710,8 @@ function onFx(m: any) {
     : `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"} !<small>Le cœur est vulnérable — achevez-le !</small>`, 2800, "ic-boss");
   // ── Étape 3 de la vision : raccourcis, niches secrètes, écluses, Épreuve ──
   if (m.t === "shortcut") banner(meRole === "dm" ? "Un raccourci s'ouvre…<small>Le levier a fait tomber un mur : les héros reviennent plus vite</small>" : "Un raccourci s'ouvre !<small>Le levier a fait tomber un mur : la route est plus courte</small>", 2400);
+  // objet ramassé : dire clairement ce qu'on a pris et ce qu'on a laissé (retour de test du 08/12)
+  if (m.t === "equip" && m.id === room?.sessionId) toast(`Équipé : ${m.n} (${(SLOT_NAMES as Record<string, string>)[m.s] ?? "objet"})${m.o ? ` · ${m.o} reste au sol` : ""}`);
   if (m.t === "hollow" && m.id === room?.sessionId) toast("Ce mur sonne creux… reste collé contre lui.");
   if (m.t === "secret") toast(meRole === "dm" ? "Les héros ont trouvé une niche secrète." : "Niche secrète ! Un coffre doré vous attend.");
   if (m.t === "sluice" && meRole === "hero") toast("Les écluses s'ouvrent : le couloir est inondé, on y avance lentement.");
@@ -841,7 +858,7 @@ function renderPerks(me: any) {
     const el = document.createElement("button");
     el.className = "perk" + (d.cls ? " own" : "") + (i < 0 ? " off" : "") + (n >= d.max ? " max" : "");
     el.disabled = i < 0;
-    el.innerHTML = `<b>${i >= 0 ? `<kbd>${i + 1}</kbd>` : ""}${d.name} <em>${n}/${d.max}</em></b><span>${d.desc}</span>`;
+    el.innerHTML = `<img class="ab-ico" src="/ui/powers/p_${id}.png" alt=""><b>${i >= 0 ? `<kbd>${i + 1}</kbd>` : ""}${d.name} <em>${n}/${d.max}</em></b><span>${d.desc}</span>`;
     el.onclick = () => pickPerk(i);
     box.append(el);
   });
@@ -888,13 +905,13 @@ function renderTalents(s: any, me: any) {
   for (const k of build) {
     const r = s.rg?.ranks?.get(k) ?? 1;
     if (r >= GRIMOIRE.maxRank) continue;
-    card(`/ui/talents/arcane.png`, `${SPELLS[k as PowerKind].name} → rang ${["", "I", "II", "III"][r + 1]}`, `Recharge −${Math.round(GRIMOIRE.rankCd * 100)} %, coût −${Math.round(GRIMOIRE.rankCost * 100)} %`, MERCHANT.rank[r + 1], "",
+    card(`/ui/powers/${k}.png`, `${SPELLS[k as PowerKind].name} → rang ${["", "I", "II", "III"][r + 1]}`, `Recharge −${Math.round(GRIMOIRE.rankCd * 100)} %, coût −${Math.round(GRIMOIRE.rankCost * 100)} %`, MERCHANT.rank[r + 1], "",
       () => room?.send("shop", { k: "rank", id: k }));
   }
   // 4e emplacement
   if (build.length < GRIMOIRE.maxSlots) for (const k of powerPool(s.doctrine)) {
     if (build.includes(k)) continue;
-    card(`/ui/talents/reserves.png`, `${GRIMOIRE.maxSlots}e pouvoir : ${SPELLS[k].name} (${POWER_KEYS[k].toUpperCase()})`, SPELLS[k].desc, MERCHANT.slot, "",
+    card(`/ui/powers/${k}.png`, `${GRIMOIRE.maxSlots}e pouvoir : ${SPELLS[k].name} (${POWER_KEYS[k].toUpperCase()})`, SPELLS[k].desc, MERCHANT.slot, "",
       () => room?.send("shop", { k: "slot", id: k }));
   }
   for (const id of Object.keys(TALENTS)) {
@@ -1117,9 +1134,10 @@ function updateHud() {
     renderLootCard(s, me);
     const sk = classOf(me.cls).skill;
     $("hh-skill-name").textContent = sk.name;
-    const skIco = `/ui/${SKILL_ICON[me.cls] ?? "talents/flux"}.png`;
+    const skIco = `/ui/${SKILL_ICON[me.cls as HeroClass] ?? "talents/flux"}.png`;
     if (!$<HTMLImageElement>("hh-skill-ico").src.endsWith(skIco)) $<HTMLImageElement>("hh-skill-ico").src = skIco;
-    $("act-skill").title = `${sk.name} : ${sk.desc} (clic droit ou E)`;
+    const atIco = `/ui/${ATTACK_ICON[me.cls as HeroClass] ?? "items/blade"}.png`;
+    if (!$<HTMLImageElement>("hh-atk-ico").src.endsWith(atIco)) $<HTMLImageElement>("hh-atk-ico").src = atIco;
     const skRdy = 1 - me.skillCd / (skillCdFor(me.cls, me.perks) * (me.relics.includes("hourglass") ? RELIC.hourglass : 1) * (1 - (me.gCdr ?? 0) / 100));
     $("act-skill").style.setProperty("--rdy", String(Math.max(0, Math.min(1, skRdy))));
     $("act-skill").classList.toggle("cd", me.skillCd > 0);
@@ -1309,9 +1327,11 @@ function renderGear(me: any) {
 }
 
 // ── Carte flottante du butin : chiffre clé comparé, appui long sur F pour équiper ──
-let fHeldSince = 0, lootKey = "", lootSent = "";
-addEventListener("keydown", (e) => { if ((e.key === "f" || e.key === "F") && !fHeldSince) fHeldSince = performance.now(); });
-addEventListener("keyup", (e) => { if (e.key === "f" || e.key === "F") { fHeldSince = 0; lootSent = ""; } });
+// Un appui = un objet (retour de test du 08/12) : après un échange, il faut relâcher F avant d'en ramasser un autre
+// (sinon l'ancien objet, reposé juste à côté, était repris aussitôt et les deux s'échangeaient en boucle).
+let fHeldSince = 0, lootKey = "", lootSent = "", fSpent = false;
+addEventListener("keydown", (e) => { if ((e.key === "f" || e.key === "F") && !e.repeat && !fHeldSince && !fSpent) fHeldSince = performance.now(); });
+addEventListener("keyup", (e) => { if (e.key === "f" || e.key === "F") { fHeldSince = 0; lootSent = ""; fSpent = false; } });
 const EQUIP_HOLD = 450;
 function renderLootCard(s: any, me: any) {
   const card = $("loot-card");
@@ -1326,7 +1346,7 @@ function renderLootCard(s: any, me: any) {
   card.hidden = false;
   const held = fHeldSince ? Math.min(1, (performance.now() - fHeldSince) / EQUIP_HOLD) : 0;
   card.style.setProperty("--hold", String(held));
-  if (held >= 1 && lootSent !== id) { lootSent = id; room?.send("equip", { id }); }
+  if (held >= 1 && lootSent !== id) { lootSent = id; fSpent = true; fHeldSince = 0; room?.send("equip", { id }); }
   const cur = decodeGear(me.gear?.[slotIndex(g.s)]);
   const key = id + "|" + (me.gear ? [...me.gear].join("|") : "");
   if (key === lootKey) return;
