@@ -21,7 +21,7 @@ import type { HeroDir } from "./pixelart";
 import { PIXEL_FONT } from "./fonts";
 import { LOOKS } from "./biomes";
 import { installPostFx, type GlowPipeline, type ToonPipeline } from "./postfx";
-import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbience, stopMusic } from "./sfx";
+import { footstep, play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbience, stopMusic } from "./sfx";
 import type { FloorStyle } from "./pixelart";
 import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
@@ -528,6 +528,7 @@ export class GameScene extends Phaser.Scene {
     // les arènes des leviers ont aussi leur sol (dalles à runes dorées) quand les tuiles PixelLab sont chargées
     s.features?.forEach((f: any) => { if (f.kind !== "lever" || artSpecial("lever")) special.push({ style: f.kind as FloorStyle, rect: { x: f.rx, y: f.ry, w: f.rw, h: f.rh } }); });
     this.biome = isBiome(s.biome) ? s.biome : "crypt";
+    if (s.phase !== "end") startAmbience(this.biome);   // fond sonore du lieu dès l'arrivée (aussi en cours de partie)
     const look = LOOKS[this.biome];
     const blocked = new Set<number>();
     s.pickups?.forEach((p: any) => blocked.add(Math.floor(p.y / TILE) * s.mapW + Math.floor(p.x / TILE)));
@@ -930,7 +931,7 @@ export class GameScene extends Phaser.Scene {
       else this.zoomTween = this.tweens.add({ targets: cam, zoom: this.savedZoom, duration: 560, ease: "Cubic.easeOut" });
       this.onPossess(poss);
     }
-    if (this.role === "hero" && meP) this.updateLocalHero(dt, meP);
+    if (this.role === "hero" && meP) { this.updateLocalHero(dt, meP); this.stepSounds(meP); }
     else if (!this.possessed) this.updateFreeCamera(dt);
 
     const wv = this.cameras.main.worldView;
@@ -985,6 +986,17 @@ export class GameScene extends Phaser.Scene {
       if (sec <= 10 && sec > 0) play("tick", undefined, 1.4);
       this.lastSec = sec;
     }
+  }
+
+  /** Bruits de pas du héros local : un pas tous les ~60 px parcourus (pas pendant une esquive). */
+  private stepAcc = 0; private stepX = NaN; private stepY = 0;
+  stepSounds(p: any) {
+    const d = Math.hypot(this.pred.x - this.stepX, this.pred.y - this.stepY);
+    this.stepX = this.pred.x; this.stepY = this.pred.y;
+    if (!p.alive || !(d < 30) || this.pred.dashT > 0) { if (!(d < 30)) this.stepAcc = 0; return; }
+    if (d < 0.2) { this.stepAcc = Math.min(this.stepAcc, 40); return; }
+    this.stepAcc += d;
+    if (this.stepAcc >= 60) { this.stepAcc = 0; footstep(this.biome, this.fps.active ? 1 : 0.7); }
   }
 
   canMove(p: any) {
@@ -3039,7 +3051,8 @@ export class GameScene extends Phaser.Scene {
         // coffre ouvert : éclat à la couleur de la rareté
         this.burst(m.x, m.y, RARITY_COLORS[m.r] ?? 0xffd060, 10 + 6 * m.r, 140);
         if (m.r >= 2) this.ring(m.x, m.y, 40, RARITY_COLORS[m.r], 500);
-        play(m.r >= 2 ? "rare" : "coin", m);
+        play("chest", m);
+        play(m.r >= 2 ? "rare" : "coin", m, 0.7);
         break;
       case "drop":
         if (m.r >= 2 && this.heroCanSee(m.x, m.y)) this.ring(m.x, m.y, 26, RARITY_COLORS[m.r], 400);
@@ -3510,7 +3523,7 @@ export class GameScene extends Phaser.Scene {
         this.sparks(m.x, m.y - 10, 0, -1, 0xffd040, 16, 220);
         this.floatText(m.x, m.y - 44, `Levier ${m.n}/${m.of}`, "#ffe080", 16, 1800);
         if (this.heroCanSee(m.x, m.y)) this.shake(140, 0.004);
-        play("anvil", m);
+        play("lever", m); play("rumble", m, 0.35);
         break;
       case "sabwarn":
         this.ring(m.x, m.y, SPELLS.sabotage.guard, 0xff4030, 700);
@@ -3538,7 +3551,7 @@ export class GameScene extends Phaser.Scene {
       case "gates":
         this.ring(m.x, m.y, 120, 0xff4060, 900);
         this.shake(380, 0.008);
-        play("chains", m);
+        play("gate", m); play("chains", m, 0.6);
         break;
       case "free":
         this.ring(m.x, m.y, 60, 0x80f0a0, 600);
@@ -3680,7 +3693,7 @@ export class GameScene extends Phaser.Scene {
       }
       case "rocks": this.rockFall(m.x, m.y); play("rocks", m); break;
       case "go":
-        play("go"); startAmbience(); startMusic(0);
+        play("go"); startAmbience(this.biome); startMusic(0);
         this.punch(1.22, 900);   // les portes s'ouvrent : la caméra recule d'un coup
         this.flash(350, 255, 230, 180);
         break;

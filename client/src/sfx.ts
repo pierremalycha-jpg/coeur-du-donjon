@@ -1,6 +1,9 @@
 // ─────────────────────────────────────────────────────────────
-//  Sons du jeu, synthétisés en direct avec Web Audio (les deux
-//  musiques, menu et partie, sont des fichiers). Volume réglable, M = muet.
+//  Sons du jeu : vrais enregistrements (Freesound, CC0, voir
+//  client/public/audio/sfx/CREDITS.md) joués avec Web Audio, avec repli
+//  sur les sons synthétisés tant qu'un fichier n'est pas chargé (ou pour
+//  les jingles). Pas selon le lieu, ambiance de fond par lieu.
+//  Volume réglable, M = muet.
 // ─────────────────────────────────────────────────────────────
 
 import { onSettings, settings } from "./settings";
@@ -32,6 +35,7 @@ export function unlockAudio() {
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  loadSamples();
 }
 window.addEventListener("pointerdown", unlockAudio);
 window.addEventListener("keydown", unlockAudio);
@@ -228,6 +232,126 @@ const SOUNDS: Record<string, Sfx> = {
   count: (v) => { tone({ f: 220, to: 110, dur: 0.3, type: "triangle", vol: 0.22 * v }); tone({ f: 880, dur: 0.06, type: "square", vol: 0.04 * v }); },
 };
 
+// ── Échantillons (Freesound, CC0) ────────────────────────────
+// Chaque son du jeu peut avoir plusieurs prises (tirées au hasard), un volume
+// et une variation de hauteur, pour que les sons répétés ne sonnent pas pareil.
+interface Smp { f: string[]; v?: number; r?: number; rate?: number }
+const SAMPLES: Record<string, Smp> = {
+  swing: { f: ["swing", "swing2", "swing3"], v: 0.55, r: 0.1 },
+  heavySwing: { f: ["heavySwing"], v: 0.8, r: 0.06 },
+  dash: { f: ["dash"], v: 0.5, r: 0.1 },
+  arrow: { f: ["arrow"], v: 0.6, r: 0.08 },
+  volley: { f: ["arrow"], v: 0.8, r: 0.12 },
+  fire: { f: ["fire"], v: 0.6, r: 0.06 },
+  hit: { f: ["hit", "hit2", "hit3", "hit4"], v: 0.7, r: 0.1 },
+  crit: { f: ["crit", "crit2"], v: 1, r: 0.05 },
+  block: { f: ["block"], v: 0.8, r: 0.06 },
+  shield: { f: ["block"], v: 0.6, r: 0.04, rate: 1.15 },
+  heartHit: { f: ["heartHit"], v: 0.9, r: 0.05 },
+  hurt: { f: ["hurt", "hurt2"], v: 0.6, r: 0.08 },
+  hurtMe: { f: ["hurtMe", "hurt", "hurt2"], v: 0.8, r: 0.05 },
+  down: { f: ["down"], v: 0.8 },
+  dieBone: { f: ["dieBone"], v: 0.7, r: 0.08 },
+  dieBig: { f: ["dieBig"], v: 0.9, r: 0.06, rate: 0.85 },
+  slam: { f: ["dieBig"], v: 0.8, r: 0.06, rate: 0.75 },
+  land: { f: ["dieBig"], v: 0.9, r: 0.05, rate: 0.7 },
+  wail: { f: ["wail"], v: 0.5, r: 0.06 },
+  splat: { f: ["splat"], v: 0.6, r: 0.1 },
+  spit: { f: ["spit"], v: 0.6, r: 0.1 },
+  roar: { f: ["roar", "roar2"], v: 0.8, r: 0.06, rate: 0.85 },
+  hiss: { f: ["hiss"], v: 0.7, r: 0.05 },
+  lichCall: { f: ["lichCall"], v: 0.8, rate: 0.85 },
+  soul: { f: ["lichCall"], v: 0.5, r: 0.05, rate: 1.1 },
+  skitter: { f: ["skitter"], v: 0.9, r: 0.08 },
+  windup: { f: ["windup"], v: 0.35, r: 0.1 },
+  raise: { f: ["raise"], v: 0.8, r: 0.05 },
+  boom: { f: ["boom"], v: 0.8, r: 0.06 },
+  bossSlam: { f: ["bigBoom"], v: 1, r: 0.04 },
+  wallHit: { f: ["wallHit"], v: 0.9, r: 0.05 },
+  bossDie: { f: ["bossDie"], v: 1 },
+  freeze: { f: ["freeze", "ice"], v: 0.7, r: 0.05 },
+  whirl: { f: ["gust"], v: 0.6, r: 0.08, rate: 1.3 },
+  charge: { f: ["gust"], v: 0.7, r: 0.05, rate: 1.1 },
+  heal: { f: ["heal"], v: 0.45, r: 0.05 },
+  holy: { f: ["holy"], v: 0.6 },
+  ward: { f: ["holy"], v: 0.5, rate: 1.2 },
+  nova: { f: ["nova"], v: 0.7, r: 0.05 },
+  curse: { f: ["curse"], v: 0.6 },
+  dark: { f: ["curse"], v: 0.8, rate: 0.8 },
+  cast: { f: ["cast"], v: 0.6, r: 0.05 },
+  zap: { f: ["zap"], v: 0.6, r: 0.08 },
+  blink: { f: ["blink"], v: 0.6, r: 0.06 },
+  revive: { f: ["revive"], v: 0.6 },
+  respawn: { f: ["revive"], v: 0.4, rate: 1.1 },
+  phoenix: { f: ["phoenix"], v: 0.8 },
+  cleanse: { f: ["cleanse"], v: 0.6 },
+  meteor: { f: ["meteor"], v: 0.7, r: 0.05 },
+  flame: { f: ["flame"], v: 0.6, r: 0.05 },
+  spawn: { f: ["portal"], v: 0.45, r: 0.08 },
+  pact: { f: ["portal"], v: 0.8, rate: 0.8 },
+  possess: { f: ["portal"], v: 0.7, rate: 0.9 },
+  creak: { f: ["creak"], v: 0.7, r: 0.08 },
+  lever: { f: ["lever2", "creak"], v: 0.9, r: 0.05 },
+  trapSet: { f: ["trapSet"], v: 0.6, r: 0.06 },
+  spikes: { f: ["spikes"], v: 0.6, r: 0.08 },
+  chains: { f: ["chains", "chainPull"], v: 0.7, r: 0.06 },
+  gate: { f: ["gate"], v: 0.8 },
+  anvil: { f: ["anvil"], v: 0.7, r: 0.04 },
+  rumble: { f: ["rumble"], v: 0.6, r: 0.06, rate: 0.8 },
+  rocks: { f: ["rocks"], v: 0.9, r: 0.05 },
+  coin: { f: ["coin", "coin2"], v: 0.5, r: 0.06 },
+  chest: { f: ["chest"], v: 0.8, r: 0.05 },
+  potion: { f: ["potion"], v: 0.7, r: 0.06 },
+  fountain: { f: ["fountain"], v: 0.7 },
+  pulse: { f: ["heartbeat"], v: 1, rate: 0.75 },
+  heartbeat: { f: ["heartbeat"], v: 1, r: 0.02 },
+  tome: { f: ["tome"], v: 0.6 },
+  read: { f: ["page"], v: 0.6 },
+  slap: { f: ["slap"], v: 0.9, r: 0.08 },
+  grab: { f: ["grab"], v: 0.6, r: 0.08 },
+  drop: { f: ["drop"], v: 0.7, r: 0.08 },
+  leap: { f: ["leap"], v: 0.6, r: 0.05 },
+  tick: { f: ["tick"], v: 0.7 },
+  go: { f: ["bell"], v: 0.7 },
+  // interface
+  click: { f: ["click"], v: 0.5, r: 0.05 },
+  hover: { f: ["hover"], v: 0.2, r: 0.08 },
+  back: { f: ["back"], v: 0.5 },
+  open: { f: ["page"], v: 0.5, r: 0.05 },
+  confirm: { f: ["tome"], v: 0.5 },
+  // pas, par sol
+  step_crypt: { f: ["stepStone1", "stepStone2", "stepStone3", "stepStone4"], v: 0.5, r: 0.07 },
+  step_sewers: { f: ["stepWet1", "stepWet2", "stepWet3"], v: 0.5, r: 0.07 },
+  step_cavern: { f: ["stepGravel1", "stepGravel2", "stepGravel3", "stepGravel4"], v: 0.5, r: 0.07 },
+  step_furnace: { f: ["stepStone1", "stepStone3", "stepAsh1", "stepGravel2"], v: 0.5, r: 0.09 },
+};
+const buffers = new Map<string, AudioBuffer>();
+let samplesLoading = false;
+function loadSamples() {
+  if (samplesLoading || !ctx) return;
+  samplesLoading = true;
+  const names = new Set<string>();
+  Object.values(SAMPLES).forEach((s) => s.f.forEach((f) => names.add(f)));
+  names.forEach((n) => {
+    fetch(`/audio/sfx/${n}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject()))
+      .then((b) => ctx!.decodeAudioData(b)).then((buf) => { buffers.set(n, buf); }).catch(() => { /* repli : son synthétisé */ });
+  });
+}
+/** Joue l'échantillon d'un son s'il est chargé ; sinon renvoie false (repli synthé). */
+function playSample(name: string, v: number, pan: number): boolean {
+  const s = SAMPLES[name];
+  if (!s || !ctx) return false;
+  const ready = s.f.filter((f) => buffers.has(f));
+  if (!ready.length) return false;
+  const src = ctx.createBufferSource();
+  src.buffer = buffers.get(ready[Math.floor(Math.random() * ready.length)])!;
+  src.playbackRate.value = (s.rate ?? 1) * (1 + (Math.random() * 2 - 1) * (s.r ?? 0));
+  const g = ctx.createGain(); g.gain.value = v * (s.v ?? 1);
+  src.connect(g); route(g, undefined, pan);
+  src.start();
+  return true;
+}
+
 let listenerX = 0, listenerY = 0, listenerYaw: number | null = null;
 /** Position de l'« oreille » (centre de la caméra) pour l'atténuation et la stéréo ;
  *  avec un regard (vue à la première personne), la stéréo suit la tête et les sons de dos sont un peu étouffés. */
@@ -241,7 +365,7 @@ const lastPlayed = new Map<string, number>();
 export function play(name: string, pos?: { x: number; y: number }, vol = 1) {
   if (!ctx || muted || ctx.state !== "running") return;
   const f = SOUNDS[name];
-  if (!f) return;
+  if (!f && !SAMPLES[name]) return;
   const now = performance.now();
   if (now - (lastPlayed.get(name) ?? 0) < 35) return;
   lastPlayed.set(name, now);
@@ -258,14 +382,46 @@ export function play(name: string, pos?: { x: number; y: number }, vol = 1) {
       if (Math.cos(rel) < -0.3) v *= 0.8;
     }
   }
-  f(v, pan);
+  if (!playSample(name, v, pan)) f?.(v, pan);
 }
 
-// ── Ambiance ─────────────────────────────────────────────
-// L'ancien bourdon synthétisé jouait par-dessus la musique de partie
-// (deux musiques à la fois) : la seule musique de fond est désormais la piste.
-export function startAmbience() { /* plus de bourdon : une seule musique */ }
-export function stopAmbience() { /* idem */ }
+/** Un pas du héros local, selon le sol du lieu. */
+export function footstep(biome: string, vol = 1) {
+  if (!ctx || muted || ctx.state !== "running") return;
+  playSample(`step_${biome}`, vol, 0);
+}
+
+// ── Ambiance de lieu ─────────────────────────────────────
+// Pas une musique : un fond sonore discret (air de crypte, ruissellement des
+// égouts, gouttes des cavernes, lave et braises de la fournaise), en boucle,
+// sur le bus des effets, sous la musique de partie.
+const AMB: Record<string, { f: string; v: number }[]> = {
+  crypt: [{ f: "ambCrypt", v: 0.55 }],
+  sewers: [{ f: "ambSewer", v: 0.5 }],
+  cavern: [{ f: "ambCave", v: 0.7 }],
+  furnace: [{ f: "ambLava", v: 0.45 }, { f: "ambFire", v: 0.3 }],
+};
+let ambEls: { el: HTMLAudioElement; g: GainNode }[] = [];
+let ambWant = "", ambCur = "";
+function applyAmbience() {
+  if (!ctx || ambWant === ambCur) return;
+  const t = ctx.currentTime;
+  const old = ambEls; ambEls = [];
+  old.forEach((a) => { a.g.gain.setTargetAtTime(0.0001, t, 0.6); window.setTimeout(() => { a.el.pause(); a.g.disconnect(); }, 3000); });
+  ambCur = ambWant;
+  (AMB[ambWant] ?? []).forEach((d) => {
+    const el = new Audio(`/audio/sfx/${d.f}.mp3`);
+    el.loop = true; el.preload = "auto"; el.crossOrigin = "anonymous";
+    const g = ctx!.createGain(); g.gain.value = 0.0001;
+    ctx!.createMediaElementSource(el).connect(g); g.connect(sfxBus);
+    void el.play().catch(() => { ambCur = ""; });
+    g.gain.setTargetAtTime(d.v, t, 1.2);
+    ambEls.push({ el, g });
+  });
+}
+/** Lance le fond sonore du lieu (crypt, sewers, cavern, furnace). */
+export function startAmbience(biome = "crypt") { ambWant = biome; applyAmbience(); }
+export function stopAmbience() { ambWant = ""; applyAmbience(); }
 
 // ── Musique : deux pistes (menu, partie) en fichiers, en boucle ──
 // Elles passent par le bus « musique » : le réglage de volume et le muet
@@ -304,9 +460,9 @@ function applyTrack() {
   }
 }
 /** Choisit la piste qui joue ("" = silence). Sans effet tant que l'audio n'est pas débloqué. */
-export function playTrack(name: "menu" | "partie" | "") { wantTrack = name; applyTrack(); }
-window.addEventListener("pointerdown", () => applyTrack());
-window.addEventListener("keydown", () => applyTrack());
+export function playTrack(name: "menu" | "partie" | "") { wantTrack = name; if (name !== "partie") ambWant = ""; applyTrack(); applyAmbience(); }
+window.addEventListener("pointerdown", () => { applyTrack(); applyAmbience(); });
+window.addEventListener("keydown", () => { applyTrack(); applyAmbience(); });
 
 // Le jeu appelle encore ces fonctions : la musique de partie est choisie par l'écran
 // (voir main.ts), elles ne servent plus qu'à garder la même interface.
