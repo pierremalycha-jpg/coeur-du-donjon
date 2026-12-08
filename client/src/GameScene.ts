@@ -8,7 +8,7 @@ import type { Room } from "@colyseus/sdk";
 import {
   ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
   holyRadius, meleeReach, novaRadius, whirlRadius, SPELLS, spawnMinDistNow, FLAMES, type MonsterKind, type SpellKind, type TrapKind,
-  ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, isBiome, type Biome, type TomeKind,
+  ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, KICK, GIANT_HAND, isBiome, type Biome, type TomeKind,
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
   ANNEX, ANNEX_IDS, type AnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, type SiegeKind, TRIAL,
@@ -35,7 +35,7 @@ const ART_DM_K = 1.35;
 const HEART_LIFT = 26;
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
-export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave" | "champ" | "throw" | "annex" | "herse"; k: string; label: string; key: string; id?: string }
+export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave" | "champ" | "throw" | "annex" | "herse" | "hand"; k: string; label: string; key: string; id?: string }
 export const TOOLS: Tool[] = [
   { a: "lair", k: "grunt", label: "Ossuaire", key: "1" },
   { a: "lair", k: "archer", label: "Nid d'archers", key: "2" },
@@ -60,6 +60,8 @@ export const TOOLS: Tool[] = [
   { a: "herse", k: "herse", label: "Herse", key: "h" },
   { a: "spell", k: "raise", label: SPELLS.raise.name, key: "j" },
   { a: "spell", k: "warcry", label: SPELLS.warcry.name, key: "j" },
+  // Main du Maître (08/12) : elle descend dans le donjon et le Maître la pilote (gifles, saisie des héros)
+  { a: "hand", k: "hand", label: "Main du Maître", key: "u" },
 ];
 /** Pouvoirs du grimoire du Maître (les autres sont cachés). */
 export const buildOf = (s: any): string[] => s?.rg?.build?.length ? [...s.rg.build] : defaultBuild(s?.doctrine ?? "necro");
@@ -93,6 +95,12 @@ export function bossOf(s: any): any {
 }
 /** Champions du Maître en jeu. */
 export const champCount = (s: any) => { let n = 0; s?.monsters?.forEach((m: any) => { if (isChamp(m.kind)) n++; }); return n; };
+/** Main du Maître dans le donjon (ou null). */
+export function handOf(s: any): any {
+  let h: any = null;
+  s?.monsters?.forEach((m: any) => { if (m.kind === "hand") h = m; });
+  return h;
+}
 /** Monstre incarné par le Maître (ou null). */
 export function possessedOf(s: any): any {
   return s?.possessed && s.possessId ? s.monsters?.get(s.possessId) ?? null : null;
@@ -114,6 +122,7 @@ export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any, n
   if (t.a === "move") return prep ? 0 : HAND.moveCost;
   if (t.a === "champ") return Math.round((prep ? CHAMP.prepCost : CHAMP.cost) * DM_T.cost(tal));
   if (t.a === "throw") return CRATE.cost;
+  if (t.a === "hand") return GIANT_HAND.cost;
   if (t.a === "mimic") return Math.round((prep ? MIMIC.prepCost : MIMIC.cost) * DM_T.cost(tal));
   if (t.a === "order") return Math.round(BOSS_ORDERS[(isBoss(bossKind) ? bossKind : "boss")][Number(t.k)].cost);
   const def = t.a === "lair" ? LAIR_KINDS[t.k as keyof typeof LAIR_KINDS] : TRAPS[t.k as TrapKind];
@@ -160,6 +169,8 @@ interface MonView {
   atkP?: number;
   /** Dernière orientation, PV vus et instant du dernier coup encaissé (image « coup encaissé »). */
   dir?: number; hpSeen?: number; hurtAt?: number;
+  /** Renversé par un coup de pied : 0 debout → 1 à terre (lissé). */
+  downK?: number;
 }
 interface FeatView { img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; g: Phaser.GameObjects.Graphics; label?: Phaser.GameObjects.Text; deco: Phaser.GameObjects.Image[] }
 
@@ -251,7 +262,9 @@ export class GameScene extends Phaser.Scene {
   dirty = false;
   smoothX = 0; smoothY = 0;
   localAtkCd = 0; localCombo = 0; localComboT = 0;
-  wantDash = false; wantAtk = false; wantSkill = false; wantTome = false;
+  wantDash = false; wantAtk = false; wantSkill = false; wantTome = false; wantKick = false;
+  /** Recharge du coup de pied, prédite côté client (R ou clic molette). */
+  localKickCd = 0;
   /** Archère : temps de maintien du clic (tir chargé), clic du pas précédent, charge relâchée à envoyer. */
   chargeT = 0; prevHeld = false; chargeOut = 0;
 
@@ -290,7 +303,7 @@ export class GameScene extends Phaser.Scene {
   preload() {
     preloadFx(this);
     for (const n of ITEM_ICONS) this.load.image(`it_${n}`, `/ui/items/${n}.png`);
-    for (const n of ["open", "pinch", "slap", "cast"]) this.load.image(`hand_${n}`, `/ui/hand/${n}.png`);
+    for (const n of ["open", "pinch", "slap", "cast", "fist"]) this.load.image(`hand_${n}`, `/ui/hand/${n}.png`);
   }
 
   create() {
@@ -314,6 +327,7 @@ export class GameScene extends Phaser.Scene {
       if (this.role === "hero" && (e.code === "Space" || e.key === "Shift")) this.wantDash = true;
       if (this.role === "hero" && (e.key === "e" || e.key === "E")) this.wantSkill = true;
       if (this.role === "hero" && (e.key === "f" || e.key === "F") && !e.repeat) this.wantTome = true;
+      if (this.role === "hero" && (e.key === "r" || e.key === "R") && !e.repeat) this.wantKick = true;
       if (this.role === "hero" && (e.key === "x" || e.key === "X")) this.fps.turnAround();
       if (this.role === "hero" && (e.key === "v" || e.key === "V")) this.fps.recenter();
       // C : passer de la vue à la première personne à la vue de dessus (regard à 360°) et inversement
@@ -341,6 +355,7 @@ export class GameScene extends Phaser.Scene {
     this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
       if (this.role === "hero" && p.leftButtonDown()) this.wantAtk = true;
       if (this.role === "hero" && p.rightButtonDown()) this.wantSkill = true;
+      if (this.role === "hero" && p.middleButtonDown()) this.wantKick = true;
       if (this.role === "dm" && this.possessed) return;   // clic = attaque du boss (voir updatePossess)
       if (this.role === "dm" || this.role === "none") {
         if (p.rightButtonDown()) { if (this.tool) this.onHand("cancel"); this.setTool(null); }
@@ -497,7 +512,7 @@ export class GameScene extends Phaser.Scene {
     this.binAcc += dt;
     if (this.binAcc >= 1 / 30) {
       this.binAcc = 0;
-      this.room!.send("bin", { mx, my, a: ptr.leftButtonDown() ? 1 : 0, r: aim });
+      this.room!.send("bin", { mx, my, a: ptr.leftButtonDown() ? 1 : 0, g: ptr.rightButtonDown() ? 1 : 0, r: aim });
     }
     // caméra centrée sur le boss (légère avance vers la souris)
     // le panneau du Maître occupe le bas de l'écran : on remonte le boss d'autant
@@ -507,6 +522,17 @@ export class GameScene extends Phaser.Scene {
     cam.scrollX += (tx - cam.scrollX) * kk; cam.scrollY += (ty - cam.scrollY) * kk;
     // viseur : direction et portée de l'attaque de base
     const g = this.overlay;
+    if (b.kind === "hand") {
+      // Main : portée de la gifle (rouge) et de la saisie (violet), temps restant
+      const H = GIANT_HAND, R = H.slap.reach + HERO.radius;
+      g.lineStyle(2, b.sub ? 0xffd060 : 0xff5ad0, 0.6);
+      g.beginPath(); g.arc(v.rx, v.ry, R, aim - H.slap.halfArc, aim + H.slap.halfArc); g.strokePath();
+      g.lineStyle(1.5, 0xb070ff, 0.4).strokeCircle(v.rx, v.ry, H.grab.reach + HERO.radius);
+      const k = Math.max(0, b.life / H.life);
+      g.fillStyle(0x000000, 0.6).fillRect(v.rx - 32, v.ry + 22, 64, 4);
+      g.fillStyle(0xffd060, 0.9).fillRect(v.rx - 32, v.ry + 22, 64 * k, 4);
+      return;
+    }
     const def = MONSTERS[b.kind as MonsterKind];
     const reach = b.kind === "lich" ? def.range * 0.6 : b.kind === "archer" || b.kind === "necro" ? def.range : def.range + def.radius + HERO.radius;
     g.lineStyle(2, 0xff5ad0, 0.55);
@@ -1114,6 +1140,16 @@ export class GameScene extends Phaser.Scene {
       const attack = (ranger ? (press || this.wantAtk) : (held || this.wantAtk)) ? 1 : 0;
       press = false;
       const inp: HeroInput = { s: ++this.seq, mx, my, d: this.wantDash ? 1 : 0, a: attack, k: this.wantSkill ? 1 : 0, q: this.wantTome ? 1 : 0, r: aim };
+      this.localKickCd = Math.max(0, this.localKickCd - INPUT_DT);
+      if (this.wantKick && this.localKickCd <= 0 && this.canMove(meP) && this.pred.frozen <= 0 && !(meP.held > 0)) {
+        // coup de pied : le geste part tout de suite, le serveur juge ce qu'il touche
+        inp.b = 1;
+        this.localKickCd = KICK.cd;
+        this.fps.onKick();
+        if (!this.fps.active) this.kickArc(this.me, aim);
+        play("swing", undefined, 0.7);
+      }
+      this.wantKick = false;
       if (this.chargeOut > 0) {
         inp.c = this.chargeOut; this.chargeOut = 0;
         this.localAtkCd = atkCdFor(meP.cls, meP.perks);
@@ -1211,7 +1247,7 @@ export class GameScene extends Phaser.Scene {
         if (Math.hypot(p.x - v.rx, p.y - v.ry) > 160) { v.rx = p.x; v.ry = p.y; }
         v.rx += (p.x - v.rx) * k; v.ry += (p.y - v.ry) * k;
       }
-      v.c.setPosition(v.rx, v.ry);
+      v.c.setPosition(v.rx, v.ry - (p.held > 0 ? 14 : 0));   // tenu par la Main du Maître : soulevé
 
       // visée (souris pour soi, angle envoyé par le serveur pour les autres)
       let aim = p.aim;
@@ -1443,6 +1479,38 @@ export class GameScene extends Phaser.Scene {
     if (fin && id === this.me) this.shake(90, 0.004);
   }
 
+  /** Coup de pied vu de dessus : un court cône de poussière devant le héros. */
+  kickArc(id: string, aim: number) {
+    const v = this.heroes.get(id);
+    if (!v) return;
+    v.aimHold = Math.max(v.aimHold, 0.35);
+    v.swingAim = aim;
+    const g = this.add.graphics().setDepth(21).setPosition(v.rx, v.ry);
+    const r = KICK.reach + HERO.radius + 6, arc = KICK.halfArc * 0.8;
+    g.fillStyle(0xe8d8b0, 0.32).slice(0, 0, r, aim - arc, aim + arc, false).fillPath();
+    g.lineStyle(3, 0xfff4d8, 0.85); g.beginPath(); g.arc(0, 0, r, aim - arc, aim + arc); g.strokePath();
+    this.tweens.add({ targets: g, alpha: 0, scale: 1.15, duration: 200, onComplete: () => g.destroy() });
+    this.sparks(v.rx + Math.cos(aim) * 18, v.ry + Math.sin(aim) * 18 + 6, Math.cos(aim), Math.sin(aim), 0xc8b898, 6, 140);
+  }
+
+  /** La Main du Maître descend : son ombre grandit au sol pendant d s (les héros peuvent s'écarter). */
+  handDescend(x: number, y: number, d: number) {
+    const R = GIANT_HAND.land.radius;
+    this.groundWarning(x, y, R, 0x9a6cff, d, "fill", "La Main du Maître descend : écartez-vous !");
+    const RISE = 260;
+    const shadow = this.add.ellipse(x, y + 8, 150, 56, 0x000000, 0.55).setDepth(54).setScale(0.3).setAlpha(0);
+    const hand = this.add.image(x, y - RISE, "hand_open").setOrigin(0.4, 0.55).setDepth(57).setScale(2.6).setAlpha(0).setAngle(180);
+    this.tweens.add({ targets: shadow, alpha: 1, scale: 1, duration: d * 1000, ease: "Quad.easeIn" });
+    this.tweens.add({ targets: hand, y: y - 20, alpha: 1, scale: 1.1, duration: d * 1000, ease: "Quad.easeIn", onComplete: () => { hand.destroy(); shadow.destroy(); } });
+    const extra = { img: hand, gx: x, gy: y, z: () => Math.max(0, (y - 20 - hand.y) / TILE * 0.6), size: 1.6 };
+    this.fpsExtras.push(extra);
+    play("rumble", { x, y }, 0.8);
+    if (this.role === "dm") {
+      const cam = this.cameras.main;
+      this.tweens.add({ targets: cam, scrollX: x - cam.width / 2, scrollY: y - cam.height / 2, duration: 400, ease: "Sine.easeInOut" });
+    }
+  }
+
   // ── Monstres ─────────────────────────────────────────────────
   /** Durée totale de l'incantation en cours (selon l'attaque choisie par un boss). */
   windupOf(m: any, def: any): number {
@@ -1451,6 +1519,59 @@ export class GameScene extends Phaser.Scene {
     if (m.kind === "lich") return m.atk === BATK.BLINK ? LICH.blink.windup : def.windup;
     if (m.kind === "spider") return m.atk === BATK.LEAP ? SPIDER.leap.windup : m.atk === BATK.WEB ? SPIDER.web.windup : def.windup;
     return def.windup;
+  }
+
+  /** Main du Maître : elle plane au-dessus du sol, change de geste (gifle, saisie, poing serré) et montre sa vie. */
+  syncHand(m: any, v: MonView, dt: number, id: string) {
+    const k = lerpK(dt, 16);
+    v.rx += (m.x - v.rx) * k; v.ry += (m.y - v.ry) * k;
+    const wind = m.st === MST.WINDUP, H = GIANT_HAND;
+    const pose = m.sub ? "fist" : wind && m.atk === 1 ? "slap" : m.st === MST.RECOVER ? "slap" : wind ? "open" : "open";
+    v.img.setTexture(`hand_${pose}`);
+    const cx = Math.cos(m.dir);
+    if (cx > 0.2) v.face = 1; else if (cx < -0.2) v.face = -1;
+    v.img.setFlipX(v.face > 0);   // les doigts pointent vers la gauche dans l'image
+    const bob = Math.sin(this.time.now / 260) * 3;
+    const lift = wind && m.atk === 1 ? 10 * (1 - Math.max(0, m.stT) / H.slap.windup) : 0;
+    if (m.hp < v.lastHp) { v.flashUntil = this.time.now + 70; v.squash = 1; }
+    v.squash = Math.max(0, v.squash - dt * 7);
+    v.lastHp = m.hp;
+    const grow = Math.min(1, (this.time.now - v.born) / 260);
+    const sc = 0.62 * grow * (1 + 0.15 * v.squash);
+    v.img.setOrigin(0.5, 0.62).setScale(sc).setPosition(v.rx, v.ry - (m.sub ? 46 : 22) - lift + bob).setDepth(40);   // poing serré : le héros pend dessous
+    if (this.time.now < v.flashUntil) v.img.setTintFill(0xffffff);
+    else if (m.frozen > 0) v.img.setTint(0x8fd0ff);
+    else v.img.clearTint();
+    const visible = this.heroCanSee(v.rx, v.ry);
+    v.img.setVisible(visible); v.bar.setVisible(visible); v.tele.setVisible(visible);
+    // ombre au sol et télégraphes (gifle : arc rouge ; saisie : cercle violet)
+    const g = v.tele;
+    g.clear();
+    g.fillStyle(0x000000, 0.4).fillEllipse(v.rx, v.ry + 6, 50 - lift, 18 - lift * 0.3);
+    if (wind) {
+      const prog = Phaser.Math.Clamp(1 - Math.max(0, m.stT) / (m.atk === 1 ? H.slap.windup : H.grab.windup), 0, 1);
+      if (m.atk === 1) {
+        const R = H.slap.reach + HERO.radius;
+        g.fillStyle(0xff3040, 0.14 + 0.25 * prog).slice(v.rx, v.ry, R, m.dir - H.slap.halfArc, m.dir + H.slap.halfArc, false).fillPath();
+        g.lineStyle(2, 0xff5060, 0.8).beginPath(); g.arc(v.rx, v.ry, R, m.dir - H.slap.halfArc, m.dir + H.slap.halfArc); g.strokePath();
+      } else {
+        g.lineStyle(2, 0xb070ff, 0.9).strokeCircle(v.rx, v.ry, (H.grab.reach + HERO.radius) * (1.3 - 0.3 * prog));
+        g.fillStyle(0xb070ff, 0.12 + 0.2 * prog).fillCircle(v.rx, v.ry, H.grab.reach + HERO.radius);
+      }
+    }
+    // vie et nom, toujours affichés (c'est un duel)
+    const w = 64, by = v.ry - 70;
+    v.bar.clear();
+    v.bar.fillStyle(0x000000, 0.75).fillRect(v.rx - w / 2 - 1, by - 1, w + 2, 6);
+    v.bar.fillStyle(0xb070ff, 1).fillRect(v.rx - w / 2, by, w * Math.max(0, m.hp / m.maxHp), 4);
+    let lb = this.champLabels.get(id);
+    if (!lb) {
+      lb = this.add.text(0, 0, MONSTERS.hand.name, { fontFamily: PIXEL_FONT, fontSize: "13px", fontStyle: "bold", color: "#d8b8ff", stroke: "#000", strokeThickness: 4, resolution: 2 }).setOrigin(0.5, 1).setDepth(41);
+      this.champLabels.set(id, lb);
+    }
+    lb.setPosition(v.rx, by - 2).setVisible(visible);
+    v.bar.setDepth(41);
+    if (visible && Math.random() < dt * 8) this.ember(v.rx + (Math.random() - 0.5) * 40, v.ry - 20, 0x9a6cff, 30);
   }
 
   /** Repaire : immobile, il palpite, grossit avec le rang du Maître et crache des volutes de sa couleur. */
@@ -1493,7 +1614,7 @@ export class GameScene extends Phaser.Scene {
       let v = this.monsters.get(id);
       if (!v) {
         v = {
-          img: this.add.image(m.x, m.y, m.kind === "lair" ? `lair_${m.sub || "grunt"}` : `mon_${m.kind}`).setDepth(15),
+          img: this.add.image(m.x, m.y, m.kind === "lair" ? `lair_${m.sub || "grunt"}` : m.kind === "hand" ? "hand_open" : `mon_${m.kind}`).setDepth(15),
           bar: this.add.graphics().setDepth(16),
           tele: this.add.graphics().setDepth(5),
           rx: m.x, ry: m.y, lastHp: m.hp, flashUntil: 0, squash: 0, born: this.time.now, walkT: 0, face: 1,
@@ -1502,6 +1623,7 @@ export class GameScene extends Phaser.Scene {
         this.monsters.set(id, v);
       }
       if (m.kind === "lair") { this.syncLair(m, v, dt); return; }
+      if (m.kind === "hand") { this.syncHand(m, v, dt, id); return; }
       const boss = isBoss(m.kind);
       // micro-pause à l'impact (« hit-stop ») : les monstres se figent un instant
       const k = this.time.now < this.hitStopUntil ? 0 : lerpK(dt, m.st === MST.LEAP ? 30 : 16);
@@ -1557,6 +1679,13 @@ export class GameScene extends Phaser.Scene {
         air = Math.sin(Phaser.Math.Clamp(lp, 0, 1) * Math.PI) * 52;
         dy -= air;
       }
+      // renversé par un coup de pied : couché sur le flanc, puis se relève
+      v.downK = (v.downK ?? 0) + ((m.down > 0.25 ? 1 : 0) - (v.downK ?? 0)) * lerpK(dt, m.down > 0.25 ? 22 : 9);
+      if (v.downK > 0.02) {
+        dy += 5 * v.downK;
+        if (m.down > 0 && Math.random() < dt * 6 && this.heroCanSee(v.rx, v.ry)) this.ember(v.rx + (Math.random() - 0.5) * 14, v.ry - 10, 0xfff0a0, 14);
+      }
+      v.img.setAngle((v.face < 0 ? -1 : 1) * 84 * v.downK);
       v.img.setPosition(v.rx + dx, v.ry + dy).setDepth(air > 4 ? 40 : 15);
 
       if (m.hp < v.lastHp) { v.flashUntil = this.time.now + 70; v.squash = 1; }
@@ -2620,6 +2749,14 @@ export class GameScene extends Phaser.Scene {
       return this.chokeList().some((c) => Math.hypot(c.tx - tx, c.ty - ty) < 2.2) ? null : "Vise un seuil marqué (passage étroit à l'entrée d'une salle).";
     }
     if (this.tool.a === "annex") return g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE)) ? null : "Vise une salle.";
+    if (this.tool.a === "hand") {
+      if (s.phase !== "run") return "La Main attendra l'ouverture des portes.";
+      if (s.rg?.cdHand > 0) return `La Main reprend des forces (${Math.ceil(s.rg.cdHand)} s).`;
+      if (handOf(s)) return "Ta Main est déjà dans le donjon.";
+      if (!g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE))) return "Il faut viser le sol du donjon.";
+      if (this.entrance && tileInRect(Math.floor(x / TILE), Math.floor(y / TILE), this.entrance, 1)) return "Interdit dans la salle d'entrée.";
+      return s.mana < GIANT_HAND.cost ? "Pas assez de mana." : null;
+    }
     if (this.tool.a === "champ") {
       const max = champMax(s.dmLevel) + (s.doctrine === "warlord" ? 1 : 0);
       if (champCount(s) >= max) return `Pas plus de ${max} champion${max > 1 ? "s" : ""} à la fois${max < 3 ? " (monte de niveau pour en avoir plus)" : ""}.`;
@@ -2698,7 +2835,7 @@ export class GameScene extends Phaser.Scene {
       : { a: t.a, k: t.k, x: wp.x, y: wp.y, id: t.id });
     this.onHand("place");
     if (t.a === "throw") { this.tool = null; this.onToolChange(null); return; }   // la caisse est partie (pas de « drop »)
-    if (t.a === "spell" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || (t.a === "herse" && s.phase === "run")) this.setTool(null);   // un sort = un clic ; un piège déplacé est reposé
+    if (t.a === "spell" || t.a === "hand" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || (t.a === "herse" && s.phase === "run")) this.setTool(null);   // un sort = un clic ; un piège déplacé est reposé
   }
 
   // ── Effets (messages "fx" du serveur) ────────────────────────
@@ -3662,6 +3799,61 @@ export class GameScene extends Phaser.Scene {
         break;
       case "dmlvl": play("dmlvl", undefined, this.role === "dm" ? 1 : 0.5); break;
       case "talent": if (this.role === "dm") play("talent"); break;
+      // ── Coup de pied des héros, Main du Maître (08/12) ──
+      case "kick": {
+        if (m.id !== this.me) { this.kickArc(m.id, m.r); play("swing", m, 0.5); }
+        if (m.n > 0) {
+          play("crit", m, m.id === this.me ? 0.9 : 0.5);
+          if (m.id === this.me) { this.shake(110, 0.004); this.fps.onKickHit(); }
+        }
+        break;
+      }
+      case "mchasm":
+        this.burst(m.x, m.y, 0x3a2a1a, 14, 120);
+        this.floatText(m.x, m.y - 20, "Dans le gouffre !", "#ffd890", 16, 1100);
+        play("fall", m, 0.9);
+        break;
+      case "handdrop": this.handDescend(m.x, m.y, m.d); break;
+      case "handland":
+        playFx(this, "shockwave", m.x, m.y, { size: m.r * 2 * 64 / 112, alpha: 0.6, depth: 5 });
+        this.ring(m.x, m.y, m.r, 0x9a6cff, 420);
+        this.burst(m.x, m.y, 0x6a5a7a, 22, 220);
+        this.decal(m.x, m.y, 0x1a1020, 1.6);
+        play("bossSlam", m, 0.9);
+        if (this.role === "hero") { const me = this.heroes.get(this.me); if (me && Math.hypot(me.rx - m.x, me.ry - m.y) < 10 * TILE) { this.shake(320, 0.012); this.punch(1.04); } }
+        break;
+      case "handup":
+        this.implode(m.x, m.y, 90, 0x9a6cff, 420);
+        this.burst(m.x, m.y, 0xb070ff, 14, 140);
+        play("release", m);
+        break;
+      case "handdown":
+        for (let i = 0; i < 3; i++) this.time.delayedCall(i * 140, () => this.burst(m.x + (Math.random() - 0.5) * 30, m.y + (Math.random() - 0.5) * 30, i % 2 ? 0x9a6cff : 0x2a1a3a, 16, 200));
+        this.ring(m.x, m.y, 80, 0x9a6cff, 500);
+        playFx(this, "explosion", m.x, m.y, { size: 90 });
+        play("bossDie", m, 0.7);
+        if (this.role === "hero") { this.shake(300, 0.01); this.floatText(m.x, m.y - 40, "La Main est repoussée !", "#d8b8ff", 18, 1500); }
+        break;
+      case "handwind": play(m.k === 1 ? "windup" : "grab", m, 0.9); break;
+      case "handslap":
+        playFx(this, "slash", m.x + Math.cos(m.r) * 30, m.y + Math.sin(m.r) * 30, { size: 70, alpha: 0.9, rot: m.r + 1.6 });
+        this.sparks(m.x + Math.cos(m.r) * 30, m.y + Math.sin(m.r) * 30 + 6, Math.cos(m.r), Math.sin(m.r), 0xd8b8ff, 10, 260);
+        play("slap", m, 1);
+        if (m.n > 0 || m.toss) this.shake(140, 0.006);
+        break;
+      case "handgrab": {
+        if (!m.id) { play("whirl", m, 0.4); break; }
+        play("grab", m, 1);
+        this.burst(m.x, m.y, 0x9a6cff, 10, 120);
+        const v = this.heroes.get(m.id);
+        if (v) this.floatText(v.rx, v.ry - 40, m.id === this.me ? "Saisi ! Martèle le clic !" : "Saisi !", "#d8b8ff", 17, 1300);
+        if (m.id === this.me) { this.shake(260, 0.012); this.flash(200, 90, 40, 140); }
+        break;
+      }
+      case "handlet":
+        if (m.k === "free") { this.ring(m.x, m.y, 40, 0xfff0c0, 380); if (m.id === this.me) this.floatText(m.x, m.y - 40, "Libéré !", "#fff0c0", 17, 1000); }
+        else play("drop", m, 0.8);
+        break;
       case "possess":
         if (m.on) {
           // des anneaux se referment sur le boss, puis l'onde repart

@@ -10,7 +10,7 @@
 //    chiffres de dégâts, noms des alliés.
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
-import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
+import { KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, CHASM, lineOfSight } from "../../shared/dungeon";
 /** Distance minimale (px) entre l'œil de la caméra FPS et un mur. */
 const CAM_WALL = 26;
@@ -78,6 +78,9 @@ export class FpsMode {
   /** Archère : arc bandé (0..1) pendant que le clic est maintenu (tir chargé). */
   charge = 0;
   private skillT = 0; private skillCls = "";
+  /** Coup de pied en cours (s restantes) : la botte part du bas de l'écran. */
+  private kickT = 0;
+  private static KICK_DUR = 0.36;
   private hurts: { a: number; t: number }[] = [];
   private floats: Float[] = [];
   private flashes: Flash[] = [];
@@ -321,6 +324,10 @@ export class FpsMode {
     this.kickVP += p * 60 * settings.shake; this.kickVY += y * 60 * settings.shake;
   }
   onSkill(cls: string) { this.skillT = 0.6; this.skillCls = cls; }
+  /** Coup de pied (R) : la botte jaillit du bas de l'écran, la vue plonge un peu. */
+  onKick() { if (!this.active) return; this.kickT = FpsMode.KICK_DUR; this.kick(-0.012, 0); }
+  /** Le pied a touché : à-coup franc et croix sur le réticule. */
+  onKickHit() { if (!this.active) return; this.hitT = 0.16; this.hitCrit = false; this.kick(0.03, (Math.random() - 0.5) * 0.01); this.freezeT = 0.06; }
   private walks = new Map<string, { x: number; y: number; t: number; at: number; moved: number }>();
   /** Temps de marche d'un personnage (s), ou -1 s'il est immobile depuis un instant : choisit l'image de marche. */
   private walkTime(id: string, x: number, y: number) {
@@ -604,7 +611,24 @@ export class FpsMode {
         const mh = hp < 1 && !isChamp(m.kind) ? artHurt(m.kind, mrel, hp) : null;
         const hd = ma?.tex ?? mh?.tex ?? artDir(m.kind, mrel, this.walkTime("m" + id, m.x, m.y), seedOf(id));
         if (hd) { sp.tex = hd; sp.flip = false; this.monSize.set(id, sp.size ?? hd.h * SPRITE_K); const k = ma?.k ?? mh?.k; if (k) sp.size = (sp.size ?? hd.h * SPRITE_K) * k; }
-        if (m.hp > 0 && m.hp < m.maxHp && m.kind !== "lair") sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030 };
+        // renversé par un coup de pied : il tombe (images de chute), reste à terre, puis se relève
+        if (m.down > 0 && !isBoss(m.kind) && !isChamp(m.kind)) {
+          const full = m.kind === "brute" ? KICK.downBrute : m.kind === "scout" ? KICK.downScout : KICK.down;
+          const fallP = Math.min(1, (full - m.down) / 0.3), riseP = Math.min(1, m.down / 0.35);
+          const a = artDeath(m.kind, mrel, 0.82 * Math.min(fallP, riseP));
+          if (a) { const base = this.monSize.get(id) ?? sp.size ?? 0.9; sp.tex = a.tex; sp.flip = a.flip; sp.size = base * a.k; }
+          else sp.size = (sp.size ?? 0.9) * (1 - 0.45 * Math.min(fallP, riseP));
+        }
+        // Main du Maître : elle plane, son nom et sa vie restent affichés ; invisible pour le héros qu'elle tient
+        if (m.kind === "hand") {
+          if (m.sub === sc.me) { sp.alpha = 0; return; }
+          sp.z = 0.35 + Math.sin(sc.time.now / 260) * 0.03;
+          sp.size = 1.25;
+          sp.flip = Math.sin(m.dir - this.yaw) > 0;
+          sp.label = { name: MONSTERS.hand.name, hp: m.hp / Math.max(1, m.maxHp), color: 0xd8b8ff, foe: true };
+          lights.push({ x: m.x, y: m.y, r: 2.5 * TILE, k: 0.4 });
+        }
+        if (m.hp > 0 && m.hp < m.maxHp && m.kind !== "lair" && m.kind !== "hand") sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030 };
         if (isBoss(m.kind)) sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030, boss: true };
         const champ = isChamp(m.kind);
         if (champ) {
@@ -1128,6 +1152,9 @@ export class FpsMode {
         this.glow(g, lx, ly, 6 + 3 * k, "rgba(255,240,245,0.95)");
       }
     }
+    // coup de pied : l'arme s'abaisse pendant que la botte part
+    const kickE = this.kickT > 0 ? Math.sin((1 - this.kickT / FpsMode.KICK_DUR) * Math.PI) : 0;
+    py += kickE * 46; px += kickE * 16;
     g.translate(Math.round(px), Math.round(py));
     g.rotate(rot);
     g.scale(sc, sc);
@@ -1147,6 +1174,27 @@ export class FpsMode {
       const tx = tip[0] - pivot[0], ty = tip[1] - pivot[1];
       this.glow(g, tx, ty, 10 + 22 * k + (full ? 4 * Math.sin(t * 20) : 0), `rgba(255,120,200,${0.25 + 0.45 * k})`);
       this.glow(g, tx, ty, 4 + 6 * k, `rgba(255,235,250,${0.4 + 0.5 * k})`);
+    }
+    g.restore();
+    if (this.kickT > 0) this.drawKick(dt);
+  }
+  /** La botte du héros, du bas de l'écran vers l'avant (rapide à l'aller, plus lente au retour). */
+  private drawKick(dt: number) {
+    const view = this.view!, g = view.ctx, W = view.W, H = view.H;
+    const p = 1 - this.kickT / FpsMode.KICK_DUR;
+    this.kickT = Math.max(0, this.kickT - dt);
+    const e = p < 0.35 ? Math.sin((p / 0.35) * Math.PI / 2) : Math.cos(((p - 0.35) / 0.65) * Math.PI / 2);
+    const img = artFp("kick");
+    g.save();
+    g.imageSmoothingEnabled = false;
+    const h = H * 0.62, x = W / 2 - 46 + (1 - e) * 12, y = H - e * h + 4;
+    if (img) {
+      const k = (h / img.height) * (1 - 0.18 * e);
+      g.drawImage(img, Math.round(x - img.width * k / 2), Math.round(y), Math.round(img.width * k), Math.round(img.height * k));
+    } else {
+      // repli : une botte de cuir en aplats
+      g.fillStyle = "#2a1a22"; g.fillRect(Math.round(x - 18), Math.round(y), 36, Math.round(h));
+      g.fillStyle = "#4a2c24"; g.fillRect(Math.round(x - 22), Math.round(y - 10), 44, 24);
     }
     g.restore();
   }
@@ -1417,6 +1465,17 @@ export class FpsMode {
       const txt = `Gelé ! ${frz.toFixed(1).replace(".", ",")} s`;
       g.lineWidth = 6; g.strokeStyle = "#0a2030"; g.strokeText(txt, W / 2, H * 0.36);
       g.fillStyle = "#e8f8ff"; g.fillText(txt, W / 2, H * 0.36);
+    }
+    // dans la poigne de la Main du Maître : doigts noirs sur les bords, il faut se débattre
+    const held = this.sc.state.players.get(this.sc.me)?.held ?? 0;
+    if (held > 0 && !dead) {
+      const grad = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.2, W / 2, H / 2, Math.max(W, H) * 0.65);
+      grad.addColorStop(0, "rgba(20,8,32,0)"); grad.addColorStop(1, "rgba(30,10,50,0.92)");
+      g.fillStyle = grad; g.fillRect(0, 0, W, H);
+      g.font = `bold 28px ${PIXEL_FONT}`;
+      const txt = "Saisi par la Main ! Martèle le clic", jit = (Math.random() - 0.5) * 3;
+      g.lineWidth = 6; g.strokeStyle = "#12061e"; g.strokeText(txt, W / 2 + jit, H * 0.36);
+      g.fillStyle = "#e8d8ff"; g.fillText(txt, W / 2 + jit, H * 0.36);
     }
     // réticule
     if (!dead) {

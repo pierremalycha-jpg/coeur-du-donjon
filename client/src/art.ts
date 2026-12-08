@@ -270,6 +270,8 @@ const fpImages = new Map<string, HTMLCanvasElement>();
 export function preloadFpArt() {
   for (const c of ["warrior", "ranger", "mage", "priest"]) for (const n of [`fp-${c}`, `fp-${c}-off`])
     loadImage(`art/${n}.png`).then((im) => fpImages.set(n, fadeCutEdges(im))).catch(() => {});
+  // botte du coup de pied (08/12)
+  loadImage("art/fp-kick.png").then((im) => fpImages.set("fp-kick", fadeCutEdges(im))).catch(() => {});
 }
 /**
  * Les bras sont coupés net au bord de l'image : sur chaque bord que le dessin touche,

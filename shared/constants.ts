@@ -135,6 +135,35 @@ export const LAYOUT = {
  */
 export const FALL = { minKnock: 300, dmg: 0.3, stun: 1.5 };
 /**
+ * Coup de pied des héros (08/12, à la Dark Messiah) : touche R ou clic molette. Peu de dégâts : il sert à gagner du temps.
+ * Les petits monstres reculent et tombent à la renverse (down s), l'ogre et les pillards un peu moins longtemps ;
+ * champions et boss ne font que reculer un peu. Poussé dans un gouffre, un petit monstre y tombe.
+ * Sur la Main du Maître : elle recule et lâche le héros qu'elle tenait.
+ */
+export const KICK = {
+  cd: 3.5, reach: 40, halfArc: 0.95, dmg: 4, knock: 600,
+  down: 1.6, downBrute: 0.8, downScout: 1.1,
+  bigKnock: 0.35, bossKnock: 0.12,   // part du recul pour les champions / les boss (jamais renversés)
+  handKnock: 0.6, handStun: 0.5,
+};
+/**
+ * Main du Maître (08/12) : touche U. Le Maître la fait descendre (son ombre prévient), puis la pilote en vue de dessus :
+ * ZQSD, clic gauche = gifle (ou lancer le héros tenu), clic droit = saisir / reposer un héros.
+ * Elle repart au bout de life s, quand le Maître la relâche (E) ou si les héros la détruisent (recharge plus longue).
+ */
+export const GIANT_HAND = {
+  cost: 60, cd: 60, cdDead: 90,
+  life: 22, descend: 1.0,
+  land: { dmg: 12, radius: 48, knock: 420 },
+  hpPerExtraHero: 0.5,
+  radius: 16,
+  slap: { cd: 0.9, windup: 0.3, reach: 58, halfArc: 1.0, dmg: 14, knock: 680, recover: 0.3 },
+  grab: { cd: 5, windup: 0.4, reach: 44, hold: 3.5, struggle: 6, freeDmg: 0.12, heldSpeed: 0.75 },
+  drop: { dmg: 6 },
+  toss: { dmg: 10, knock: 820 },
+  xp: 20,                     // XP du Maître par gifle ou lancer qui touche
+};
+/**
  * Arènes des leviers : grandes salles (une par quart de carte) où se dressent les leviers,
  * ceinturées de goulets. neck = profondeur du goulet (tuiles) devant chaque entrée,
  * margin = dégagement minimal entre une arène et les autres salles,
@@ -282,7 +311,7 @@ export const HERO_PROJ = {
 };
 
 export type MonsterKind = "grunt" | "archer" | "brute" | "necro" | "boss" | "lich" | "spider" | "spiderling" | "mimic" | "scout" | "lair"
-  | "warlord" | "bonelord" | "blackknight";
+  | "warlord" | "bonelord" | "blackknight" | "hand";
 export interface MonsterDef {
   name: string; hp: number; speed: number; radius: number; dmg: number;
   range: number; windup: number; recover: number; xp: number;
@@ -311,6 +340,8 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
   warlord: { name: "Seigneur ogre", hp: 560, speed: 74, radius: 19, dmg: 30, range: 46, windup: 0.8, recover: 0.9, xp: 200, cost: 0, prepCost: 0, knock: 560, aggro: 8 * TILE },
   bonelord: { name: "Roi des os", hp: 380, speed: 80, radius: 14, dmg: 13, range: 7 * TILE, windup: 0.8, recover: 0.7, xp: 200, cost: 0, prepCost: 0, knock: 150, aggro: 9 * TILE },
   blackknight: { name: "Chevalier noir", hp: 460, speed: 112, radius: 14, dmg: 22, range: 34, windup: 0.5, recover: 0.6, xp: 200, cost: 0, prepCost: 0, knock: 360, aggro: 9 * TILE },
+  // Main du Maître (08/12) : le Maître la fait descendre dans le donjon et la pilote lui-même (voir GIANT_HAND)
+  hand: { name: "Main du Maître", hp: 300, speed: 150, radius: 16, dmg: 14, range: 46, windup: 0.3, recover: 0.35, xp: 160, cost: 0, prepCost: 0, knock: 640, aggro: 0 },
   necro: { name: "Nécromancien", hp: 60, speed: 82, radius: 12, dmg: 0, range: 7 * TILE, windup: 1.1, recover: 0.8, xp: 60, cost: 50, prepCost: 60, knock: 0, aggro: 10 * TILE },
 };
 

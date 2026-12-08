@@ -22,6 +22,7 @@ export const Player = schema({
   speed: t.number().default(0),
   slow: t.float32().default(0),           // s de ralentissement (toile)
   frozen: t.float32().default(0),         // s restantes de Gel (sort du Maître) : ni déplacement ni attaque
+  held: t.float32().default(0),           // s restantes dans la poigne de la Main du Maître
   lastSeq: t.uint32().default(0),
   // combat / progression
   aim: t.float32().default(0),
@@ -77,7 +78,9 @@ export const Monster = schema({
   ay: t.float32().default(0),
   elite: t.boolean().default(false),      // monstre d'élite (talent du Maître)
   haste: t.float32().default(0),          // s de frénésie (giflé par le Maître)
-  sub: t.string().default(""),            // repaire : espèce produite (grunt | archer | brute | necro)
+  sub: t.string().default(""),            // repaire : espèce produite (grunt | archer | brute | necro) ; Main du Maître : héros tenu
+  down: t.float32().default(0),           // s à terre (renversé par un coup de pied)
+  life: t.float32().default(0),           // Main du Maître : s avant qu'elle reparte
 }, "Monster");
 export type Monster = SchemaType<typeof Monster>;
 
@@ -188,6 +191,7 @@ export const Reign = schema({
   cdSab: t.float32().default(0),           // recharge du Sabotage
   go: t.float32().default(0),              // salon : s avant le lancement (tout le monde est prêt), 0 = pas de compte à rebours
   keys: t.uint8().default(0),              // clés en poche des héros (une ouvre la porte scellée d'un levier)
+  cdHand: t.float32().default(0),          // recharge de la Main du Maître
   chokes: t.string().default(""),          // seuils à herse « tx,ty;… » (milieux, en tuiles), désignés par le générateur
 }, "Reign");
 export type Reign = SchemaType<typeof Reign>;
