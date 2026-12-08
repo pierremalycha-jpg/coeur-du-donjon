@@ -259,7 +259,9 @@ export class GameScene extends Phaser.Scene {
   roomProg = new Map<string, number>();   // progression locale (estimée) sur grimoire / enclume
 
   // Prédiction du héros local
-  pred: HeroMotion = { x: 0, y: 0, dashT: 0, dashCd: 0, dashDx: 0, dashDy: 0, kbx: 0, kby: 0, speed: CLASSES.warrior.speed, slow: 0, frozen: 0 };
+  pred: HeroMotion = { x: 0, y: 0, dashT: 0, dashCd: 0, dashDx: 0, dashDy: 0, kbx: 0, kby: 0, speed: CLASSES.warrior.speed, slow: 0, frozen: 0, vx: 0, vy: 0 };
+  /** Position prédite avant le dernier pas fixe : l'image est interpolée entre les deux (pas de saccade à 75-144 Hz). */
+  predPrevX = 0; predPrevY = 0;
   pending: HeroInput[] = [];
   seq = 0;
   acc = 0;
@@ -1104,6 +1106,7 @@ export class GameScene extends Phaser.Scene {
       this.pending = this.pending.filter((i) => i.s > meP.lastSeq);
       if (this.canMove(meP)) for (const inp of this.pending) stepHero(this.pred, inp, this.grid!);
       const ex = ox - this.pred.x, ey = oy - this.pred.y;
+      this.predPrevX -= ex; this.predPrevY -= ey;   // l'interpolation suit la correction (le lissage s'en charge)
       if (Math.hypot(ex, ey) < 48) { this.smoothX += ex; this.smoothY += ey; }
       else { this.smoothX = 0; this.smoothY = 0; }
     }
@@ -1164,6 +1167,7 @@ export class GameScene extends Phaser.Scene {
       this.wantDash = false;
       this.wantAtk = false;
       this.wantSkill = false;
+      this.predPrevX = this.pred.x; this.predPrevY = this.pred.y;
       if (this.canMove(meP)) {
         const ice = this.pred.frozen > 0;
         stepHero(this.pred, inp, this.grid!);
@@ -1244,7 +1248,12 @@ export class GameScene extends Phaser.Scene {
       }
       // position : prédite pour soi, interpolée pour les autres
       if (id === this.me && this.role === "hero") {
-        v.rx = this.pred.x + this.smoothX; v.ry = this.pred.y + this.smoothY;
+        // entre deux pas fixes de 1/60 s : position interpolée (comme le « Fix your timestep » des moteurs)
+        const al = Math.min(1, this.acc / INPUT_DT);
+        const jump = Math.abs(this.pred.x - this.predPrevX) + Math.abs(this.pred.y - this.predPrevY) > 48;
+        const ix = jump ? this.pred.x : this.predPrevX + (this.pred.x - this.predPrevX) * al;
+        const iy = jump ? this.pred.y : this.predPrevY + (this.pred.y - this.predPrevY) * al;
+        v.rx = ix + this.smoothX; v.ry = iy + this.smoothY;
       } else {
         const k = lerpK(dt, 18);
         if (Math.hypot(p.x - v.rx, p.y - v.ry) > 160) { v.rx = p.x; v.ry = p.y; }

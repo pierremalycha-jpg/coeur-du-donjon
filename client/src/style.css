@@ -26,7 +26,7 @@ body { font-size-adjust: 0.5; }
 h1, h2, #banner, #countdown, #end-result, #intro .studio-name { font-family: var(--font-title); font-weight: 700; font-size-adjust: none; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; }
-#game { position: fixed; inset: 0; }
+#game { position: fixed; inset: 0; overflow: hidden; }   /* la vue FPS s'incline au pas chassé : rien ne déborde */
 #game canvas { display: block; }
 
 button {

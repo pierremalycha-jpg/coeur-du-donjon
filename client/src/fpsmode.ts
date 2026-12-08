@@ -11,9 +11,7 @@
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
 import { KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, WELL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
-import { WALL, CHASM, lineOfSight } from "../../shared/dungeon";
-/** Distance minimale (px) entre l'œil de la caméra FPS et un mur. */
-const CAM_WALL = 26;
+import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, EYE_H, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
 import { FP_ART, artAttack, artDir, seedOf, artFp, artDeath, artHurt, artKick, artDown, KICK_ANIM_T } from "./art";
@@ -206,7 +204,7 @@ export class FpsMode {
       const c = Math.cos(this.yaw), sn = Math.sin(this.yaw);
       if (Math.abs(sn) > Math.abs(c)) v.dir = sn < 0 ? "up" : "down"; else { v.dir = "side"; v.faceX = c < 0 ? -1 : 1; }
     }
-    this.view?.destroy(); this.view = undefined;
+    this.view?.destroy(); this.view = undefined; this.rollSet = 0;
     this.hud?.remove(); this.hud = undefined;
     this.levelKey = "";
     this.sc.cameras.main.setVisible(true);
@@ -409,11 +407,15 @@ export class FpsMode {
     if (alive && this.deadT > 0) { this.yaw = this.bestYaw(); this.pitch = 0; }
     this.deadT = alive ? 0 : this.deadT + dt;
     const cx = me ? me.rx : sc.pred.x, cy = me ? me.ry : sc.pred.y;
-    // balancement de la marche
+    // balancement de la marche, réglé sur la vitesse réelle (accélération comprise), comme Doom
+    const vel = Math.hypot(sc.pred.vx ?? 0, sc.pred.vy ?? 0) / Math.max(1, meP?.speed ?? 160);
     const moving = Math.hypot(sc.localMove.x, sc.localMove.y) > 0.1 && alive;
-    this.bobK += ((moving ? 1 : 0) - this.bobK) * Math.min(1, dt * 8);
+    this.bobK += ((alive ? Math.min(1, vel) : 0) - this.bobK) * Math.min(1, dt * 10);
     this.bobT += dt * 9.5 * (meP?.speed ?? 160) / 160;
-    const bob = Math.abs(Math.sin(this.bobT)) * 2.2 * this.bobK;
+    const bob = Math.abs(Math.sin(this.bobT)) * 2.2 * this.bobK;   // arme seulement
+    // Tête : l'œil s'abaisse à chaque appui (hauteur des yeux, pas l'horizon : le sol proche bouge plus que le
+    // fond, comme le viewz de Doom), amplitude modérée (≈ 1/40 de tuile, Doom en fait ~1/8 : trop pour la nausée)
+    const eyeBob = -(1 - Math.abs(Math.sin(this.bobT))) * 0.024 * this.bobK * Math.min(1, settings.shake + 0.35);
     // inertie de l'arme : elle traîne derrière le regard puis revient (ressort amorti)
     this.idleT += dt;
     const dYaw = wrap(this.yaw - this.lastYaw), dPitch = this.pitch - this.lastPitch;
@@ -422,7 +424,7 @@ export class FpsMode {
     this.swayX += (Phaser.Math.Clamp(-dYaw / Math.max(dt, 1e-3) * 9, -26, 26) - this.swayX) * kS;
     this.swayY += (Phaser.Math.Clamp(dPitch / Math.max(dt, 1e-3) * 7, -18, 18) - this.swayY) * kS;
     // pas chassé : l'arme penche du côté où l'on glisse
-    const lat = moving ? -sc.localMove.x * Math.sin(this.yaw) + sc.localMove.y * Math.cos(this.yaw) : 0;
+    const lat = moving ? (-(sc.pred.vx ?? 0) * Math.sin(this.yaw) + (sc.pred.vy ?? 0) * Math.cos(this.yaw)) / Math.max(1, meP?.speed ?? 160) : 0;
     this.lean += (lat - this.lean) * Math.min(1, dt * 6);
     // secousses de la scène (coups, explosions)
     let shx = 0, shy = 0;
@@ -450,10 +452,17 @@ export class FpsMode {
     if (dead) this.pitch *= Math.max(0, 1 - dt * 4);
     // regard vertical : décalage de l'horizon (y-shearing), comme Doom et Daggerfall
     const pitchPx = Math.tan(Math.max(-PITCH_MAX - 0.1, Math.min(PITCH_MAX + 0.1, this.pitch + this.kickP))) * view.focal;
-    // caméra jamais collée à un mur : on l'écarte un peu de la paroi (sinon la texture remplit l'écran de gros pixels)
-    const cam = this.camAwayFromWalls(cx, cy);
+    // L'œil est au centre du corps (comme Doom et Barony) : plus de caméra écartée des murs, qui décalait la vue
+    // de côté le long des parois (impression de marcher de biais et de « garder ses distances »). Le corps,
+    // contre les murs, fait 10 px (HERO.wallRadius) : l'œil peut s'approcher à 0,31 tuile d'une paroi, comme dans Doom.
+    // inclinaison légère au pas chassé (Quake : cl_rollangle), purement visuelle
+    const roll = alive ? -this.lean * 0.9 * Math.min(1, settings.shake) : 0;
+    if (Math.abs(roll - this.rollSet) > 0.01) {
+      this.rollSet = roll;
+      view.canvas.style.transform = Math.abs(roll) < 0.01 ? "" : `rotate(${roll.toFixed(2)}deg) scale(${(1 + Math.abs(roll) * 0.032).toFixed(4)})`;
+    }
     view.render(
-      { x: cam.x, y: cam.y, a: this.yaw + shx * 0.004 + this.kickY, bob: bob - shy, pitch: pitchPx, eye: dead ? Math.max(0.12, EYE_H - this.deadT * 1.6) : EYE_H },
+      { x: cx, y: cy, a: this.yaw + shx * 0.004 + this.kickY, bob: -shy, pitch: pitchPx, eye: dead ? Math.max(0.12, EYE_H - this.deadT * 1.6) : EYE_H + eyeBob },
       sprites,
       { vision: (sc.heroCanSeeR / 0.92) / TILE, t, lights, decals, exitPlanks: Math.ceil((s.barricade ?? 1) * 4 - 0.01), exitAlarm: this.scoutCount() > 0 },
     );
@@ -461,26 +470,9 @@ export class FpsMode {
     this.drawHud(dt, sprites, dead);
   }
 
-  /** Écarte l'œil de la caméra des murs proches (CAM_WALL px au moins), sans changer la position du héros. */
   private compassY = 0;
   private compassAt = 0;
-  private camAwayFromWalls(x: number, y: number) {
-    const g = this.sc.grid!, M = CAM_WALL;
-    const tx0 = Math.floor((x - M) / TILE), tx1 = Math.floor((x + M) / TILE);
-    const ty0 = Math.floor((y - M) / TILE), ty1 = Math.floor((y + M) / TILE);
-    let ox = 0, oy = 0;
-    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-      if (g.isFloor(tx, ty) || g.tileAt(tx, ty) === CHASM) continue;
-      const nx = Math.max(tx * TILE, Math.min(x, (tx + 1) * TILE)), ny = Math.max(ty * TILE, Math.min(y, (ty + 1) * TILE));
-      const dx = x - nx, dy = y - ny, d = Math.hypot(dx, dy);
-      if (d >= M || d < 1e-3) continue;
-      ox += dx / d * (M - d); oy += dy / d * (M - d);
-    }
-    const l = Math.hypot(ox, oy), cap = M - 10;
-    if (l > cap) { ox *= cap / l; oy *= cap / l; }
-    const nx = x + ox, ny = y + oy;
-    return g.isFloorAt(nx, ny) ? { x: nx, y: ny } : { x, y };
-  }
+  private rollSet = 0;
 
   /** Éclats : gravité, rebond au sol, puis ils restent posés et s'effacent. */
   private stepShards(out: Sprite3D[], dt: number, cx: number, cy: number) {
@@ -602,6 +594,8 @@ export class FpsMode {
       const sp = add(v.img, v.img.x, v.img.y + (m ? 0 : 0));
       if (!sp) return;
       if (m) {
+        // lisibilité (Doom, Barony) : contour sombre « Nuit de Velours » et éclairage minimal plus haut
+        sp.edge = 0x140a1c; sp.lit = 0.62;
         // regarde à gauche ou à droite de l'écran selon sa direction
         if (m.kind !== "spider" && m.kind !== "spiderling" && m.kind !== "lair") sp.flip = Math.sin(m.dir - this.yaw) < 0;
         // pixel art en 8 orientations : l'image dépend de l'angle sous lequel on voit le monstre
@@ -642,11 +636,11 @@ export class FpsMode {
         const rel = wrap(Math.atan2(m.y - cy, m.x - cx) - this.yaw);
         const alive = m.hp > 0 && m.kind !== "lair";
         const wind = m.st === MST.WINDUP && alive;
-        // un monstre collé à nous ne bouche pas toute la vue
         // l'ogre reste nettement plus gros que les squelettes et les archers
         if (m.kind === "brute") sp.size = Math.max(sp.size ?? 0, 1.25);
-        const nearR = 0.7 * TILE * Math.max(1, sp.size ?? 1);
-        if (!isBoss(m.kind) && dist < (champ ? nearR * 0.6 : nearR)) sp.alpha = (sp.alpha ?? 1) * Math.max(0.35, dist / nearR);
+        // Un monstre collé à nous reste opaque (un fantôme translucide se lit mal au milieu d'une mêlée) : c'est
+        // le rendu qui plafonne sa taille (SPRITE_NEAR, fps.ts). Seul un monstre qui nous chevauche s'efface.
+        if (!isBoss(m.kind) && dist < 0.45 * TILE) sp.alpha = (sp.alpha ?? 1) * Math.max(0.35, dist / (0.45 * TILE));
         if (wind && dist < 4 * TILE) { sp.aura = 0xff3030; this.bangs.push(sp); }
         if (wind && !isBoss(m.kind) && dist < 6 * TILE && !this.windSeen.has(id)) { this.windSeen.add(id); play("windup", m, 0.9); }
         if (!wind) this.windSeen.delete(id);
@@ -1362,6 +1356,12 @@ export class FpsMode {
     const W = hud.width, H = hud.height;
     const kx = W / view.W, ky = H / view.H;
     g.clearRect(0, 0, W, H);
+    // les repères posés sur le monde suivent l'inclinaison de la vue au pas chassé (même transformation CSS)
+    g.save();
+    if (this.rollSet !== 0) {
+      g.translate(W / 2, H / 2); g.rotate(this.rollSet * Math.PI / 180);
+      const k = 1 + Math.abs(this.rollSet) * 0.032; g.scale(k, k); g.translate(-W / 2, -H / 2);
+    }
     // noms et vie des alliés, vie des monstres blessés
     g.textAlign = "center";
     for (const s of sprites) {
@@ -1423,6 +1423,7 @@ export class FpsMode {
       g.fillStyle = w.done ? "#a0e8a0" : "#f0e2c0"; g.fillText(w.name, x, y - R - 8);
     }
     this.drawGuide(g, W, H, kx, ky, dead);
+    g.restore();
     // alerte : onde du cœur, chute de rochers
     if (this.warn && !dead) {
       const pulse = 0.65 + 0.35 * Math.sin(performance.now() / 90);
@@ -1560,8 +1561,9 @@ export class FpsMode {
     // coup reçu : bords de l'écran rouges (la vue de dessus a son aberration chromatique, invisible ici)
     if (this.hurtFlash > 0 && settings.flash) {
       const k = this.hurtFlash;
-      const grad = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.72);
-      grad.addColorStop(0, "rgba(200,0,0,0)"); grad.addColorStop(1, `rgba(170,0,0,${0.6 * k})`);
+      // limité aux bords : sous une pluie de coups, le centre de l'écran (les ennemis) doit rester lisible
+      const grad = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.42, W / 2, H / 2, Math.max(W, H) * 0.72);
+      grad.addColorStop(0, "rgba(200,0,0,0)"); grad.addColorStop(1, `rgba(170,0,0,${0.5 * k})`);
       g.fillStyle = grad; g.fillRect(0, 0, W, H);
     }
     // repères de coups reçus : arc rouge du côté de l'attaque

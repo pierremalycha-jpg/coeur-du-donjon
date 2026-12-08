@@ -217,7 +217,15 @@ export const TOME = {
 };
 
 export const HERO = {
-  radius: 12,
+  radius: 12,               // rayon des coups reçus (inchangé : équilibrage des portées)
+  // Corps contre les murs. 08/12 soir, après essai de Pierre : « encore une distance entre le joueur et le mur ». Corps ramené à 10 px
+  // (0,31 tuile, proche de Doom : 16/64 = 0,25) et corps souple supprimé : on peut longer et toucher les murs.
+  wallRadius: 10,
+  // Accélération / freinage façon doom-like (taux par seconde, intégration implicite) : pleine vitesse en ~0,15 s,
+  // arrêt en ~0,18 s. Assez court pour rester nerveux, assez long pour sentir l'élan (pas de « savonnette »).
+  accel: 16,
+  friction: 20,
+  cornerSlide: 8,           // px : un coin de mur effleuré de moins de 8 px fait glisser au lieu d'arrêter net
   dashSpeed: 640,
   dashTime: 0.16,
   dashCd: 0.85,
