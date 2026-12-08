@@ -24,7 +24,12 @@ interface Sheet {
   idle: Tex[][] | null;
   /** Attaque (une ligne par orientation), plus grande que l'image fixe : k = hauteur relative. */
   attack: Tex[][] | null; k: number;
+  /** Chute mortelle (ligne 0 de face, ligne 1 de profil vers l'est) et coup encaissé (de face). */
+  death: { rows: Tex[][]; k: number } | null;
+  hurt: { row: Tex[]; k: number } | null;
 }
+/** Personnages dont la chute de profil est ratée (couleurs) : on garde celle de face. */
+const DEATH_FRONT_ONLY = new Set(["necro", "ranger"]);
 const sheets = new Map<string, Sheet>();
 const tileSheets = new Map<string, Tex[]>();
 
@@ -97,7 +102,19 @@ async function loadSprite(k: string) {
     attack = Array.from({ length: 8 }, (_, r) => Array.from({ length: n }, (_, f) => cut(ag, f * ca, r * ca, ab)));
     ka = (ab[3] - ab[1] + 1) / (box[3] - box[1] + 1);
   }
-  sheets.set(k, { still, walk, idle, attack, k: ka });
+  // chute et coup encaissé : même cellule, boîte élargie (le corps couché déborde) ; pieds alignés
+  const extra = async (name: string, rows: number) => {
+    const xi = await loadImage(`art/${k}-${name}.png`).catch(() => null);
+    if (!xi || xi.height !== cell * rows) return null;
+    const xg = pixels(xi);
+    const B = growBox([...box] as Box, xg, xi.width, xi.height, cell);
+    const xb: Box = [B[0], B[1], B[2], box[3]];
+    const n = Math.floor(xi.width / cell);
+    return { rows: Array.from({ length: rows }, (_, r) => Array.from({ length: n }, (_, f) => cut(xg, f * cell, r * cell, xb))), k: (xb[3] - xb[1] + 1) / (box[3] - box[1] + 1) };
+  };
+  const death = await extra("death", 2);
+  const h = await extra("hurt", 1);
+  sheets.set(k, { still, walk, idle, attack, k: ka, death, hurt: h ? { row: h.rows[0], k: h.k } : null });
 }
 
 /** Lance le chargement (sans bloquer le jeu). */
@@ -185,6 +202,39 @@ export function artAttack(key: string, rel: number, prog: number): { tex: Tex; k
   const f = Math.min(row.length - 1, Math.max(0, Math.floor(prog * row.length)));
   return { tex: row[f], k: s.k, i, f };
 }
+
+/**
+ * Chute mortelle (prog = 0 → 1, la dernière image reste) : de face, ou de profil (flip = vers l'ouest).
+ * k = hauteur de l'image rapportée à l'image fixe.
+ */
+export function artDeath(key: string, rel: number, prog: number): { tex: Tex; k: number; flip: boolean } | null {
+  const s = sheets.get(key);
+  if (!s?.death) return null;
+  const i = ((Math.round(-rel / (Math.PI / 4)) % 8) + 8) % 8;
+  const side = !DEATH_FRONT_ONLY.has(key) && (i === 2 || i === 6);
+  const row = s.death.rows[side ? 1 : 0];
+  const f = Math.min(row.length - 1, Math.max(0, Math.floor(prog * row.length)));
+  return { tex: row[f], k: s.death.k, flip: side && i === 6 };
+}
+/** Coup encaissé (prog = 0 → 1), seulement vu de face ou de trois quarts face. */
+export function artHurt(key: string, rel: number, prog: number): { tex: Tex; k: number } | null {
+  const s = sheets.get(key);
+  if (!s?.hurt) return null;
+  const i = ((Math.round(-rel / (Math.PI / 4)) % 8) + 8) % 8;
+  if (i !== 0 && i !== 1 && i !== 7) return null;
+  const row = s.hurt.row;
+  return { tex: row[Math.min(row.length - 1, Math.max(0, Math.floor(prog * row.length)))], k: s.hurt.k };
+}
+/** Texture Phaser d'une image de chute ou de coup encaissé (vue du Maître). */
+export function artExtraKey(scene: Phaser.Scene, key: string, kind: "death" | "hurt", rel: number, prog: number): { name: string; k: number; flip: boolean } | null {
+  const a = kind === "death" ? artDeath(key, rel, prog) : artHurt(key, rel, prog);
+  if (!a) return null;
+  const id = `art:${key}:${kind}:${keyOfTex(a.tex)}`;
+  if (!scene.textures.exists(id)) scene.textures.addCanvas(id, texCanvas(a.tex));
+  return { name: id, k: a.k, flip: (a as any).flip ?? false };
+}
+const texIds = new WeakMap<Tex, number>(); let texSeq = 0;
+function keyOfTex(t: Tex) { let n = texIds.get(t); if (n === undefined) { n = texSeq++; texIds.set(t, n); } return n; }
 
 /** Tuiles d'un lieu (murs, sols, plafond), ou null si elles ne sont pas (encore) chargées. */
 export function artTiles(biome: string): Tex[] | null { return tileSheets.get(biome) ?? null; }

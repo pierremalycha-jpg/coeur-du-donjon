@@ -24,7 +24,8 @@ import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbien
 import type { FloorStyle } from "./pixelart";
 import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
-import { applyObjArt, artAttackK, artSpecial, objAnimKey, artTexKey, seedOf } from "./art";
+import { applyObjArt, artAttackK, artSpecial, objAnimKey, artTexKey, seedOf, artExtraKey } from "./art";
+import { preloadFx, makeFxAnims, playFx, hasFx } from "./vfx";
 /** Durée du geste d'attaque des héros (pixel art). */
 const HERO_ATK_T = 0.32;
 /** Hauteur du pixel art dans la vue du Maître, rapportée à l'ancien dessin. */
@@ -127,6 +128,8 @@ interface HeroView {
   lastHp: number; flashUntil: number;
   key: string; px: number; py: number; walkT: number; front: boolean;
   hurtT: number; ghostT: number; stepT: number; dashing: boolean;
+  /** Instant du K.O. (chute PixelLab dans la vue du Maître). */
+  deadAt?: number;
   /** Orientation du corps : face / dos / profil, et côté du profil (1 = droite). */
   dir: HeroDir; faceX: number;
   /** Temps restant pendant lequel le héros regarde là où il frappe (et non là où il marche). */
@@ -143,6 +146,8 @@ interface MonView {
   kind: string; lastSt: number; lunge: number; lungeDir: number;
   /** Avancement du geste d'attaque (0 → 1), -1 hors attaque : choisit l'image d'attaque. */
   atkP?: number;
+  /** Dernière orientation, PV vus et instant du dernier coup encaissé (image « coup encaissé »). */
+  dir?: number; hpSeen?: number; hurtAt?: number;
 }
 interface FeatView { img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; g: Phaser.GameObjects.Graphics; label?: Phaser.GameObjects.Text; deco: Phaser.GameObjects.Image[] }
 
@@ -173,6 +178,8 @@ export class GameScene extends Phaser.Scene {
   localMove = { x: 0, y: 0 };
   localAimHold = 0;
   monsters = new Map<string, MonView>();
+  /** Monstres en train de tomber (la vue FPS joue leur chute). */
+  dying: { id: string; kind: string; x: number; y: number; dir: number; t0: number }[] = [];
   traps = new Map<string, Phaser.GameObjects.Image>();
   projs = new Map<string, Phaser.GameObjects.Image>();
   pickups = new Map<string, Phaser.GameObjects.Image>();
@@ -266,12 +273,14 @@ export class GameScene extends Phaser.Scene {
   constructor() { super("game"); }
 
   preload() {
+    preloadFx(this);
     for (const n of ITEM_ICONS) this.load.image(`it_${n}`, `/ui/items/${n}.png`);
     for (const n of ["open", "pinch", "slap", "cast"]) this.load.image(`hand_${n}`, `/ui/hand/${n}.png`);
   }
 
   create() {
     makeTextures(this);
+    makeFxAnims(this);
     applyObjArt(this);
     this.lightImg = this.make.image({ x: 0, y: 0, key: "light", add: false });
     this.overlay = this.add.graphics().setDepth(60);
@@ -1201,9 +1210,12 @@ export class GameScene extends Phaser.Scene {
       // vue du Maître : pixel art « Nuit de Velours » (le héros tient déjà son arme : l'arme dessinée n'apparaît qu'en frappant)
       const heroAtk = v.atkT ? 1 - v.atkT / HERO_ATK_T : -1;
       const heroArt = this.role === "dm" ? artTexKey(this, p.cls, v.wAng - Math.PI / 2, walking ? v.walkT : -1, heroAtk, seedOf(id)) : null;
+      if (!p.alive) v.deadAt ??= this.time.now; else v.deadAt = undefined;
+      const heroDeath = heroArt && !p.alive ? artExtraKey(this, p.cls, "death", v.wAng - Math.PI / 2, Math.min(0.999, (this.time.now - v.deadAt!) / 600)) : null;
       if (heroArt) {
-        const h0 = v.body.height, ka = heroAtk >= 0 ? artAttackK(p.cls) : 1;
-        v.body.setTexture(heroArt).setFlipX(false).setOrigin(0.5, 1 - 0.5 / ka);
+        const h0 = v.body.height, ka = heroDeath ? heroDeath.k : heroAtk >= 0 ? artAttackK(p.cls) : 1;
+        v.body.setTexture(heroDeath ? heroDeath.name : heroArt).setFlipX(heroDeath?.flip ?? false).setOrigin(0.5, 1 - 0.5 / ka);
+        if (heroDeath) v.body.setAngle(0);
         const k = (h0 * ART_DM_K * ka) / v.body.height;
         v.body.setScale(v.body.scaleX * k, v.body.scaleY * k);
       }
@@ -1403,9 +1415,14 @@ export class GameScene extends Phaser.Scene {
         const w = this.windupOf(m, def), pr = m.st === MST.WINDUP ? Phaser.Math.Clamp(1 - Math.max(0, m.stT) / w, 0, 1) : -1;
         v.atkP = pr >= 0 ? pr * 0.6 : v.lunge > 0 ? 0.6 + (1 - v.lunge) * 0.4 : -1;
       }
-      const artKey = this.role === "dm" && !isChamp(m.kind) ? artTexKey(this, m.kind, m.dir - Math.PI / 2, msp > 20 ? v.walkT : -1, v.atkP ?? -1, seedOf(id)) : null;
+      v.dir = m.dir;
+      if (v.hpSeen !== undefined && m.hp < v.hpSeen) v.hurtAt = this.time.now;
+      v.hpSeen = m.hp;
+      const hurtP = v.hurtAt !== undefined && (v.atkP ?? -1) < 0 ? (this.time.now - v.hurtAt) / 320 : 2;
+      const artHurtK = this.role === "dm" && !isChamp(m.kind) && hurtP < 1 ? artExtraKey(this, m.kind, "hurt", m.dir - Math.PI / 2, hurtP) : null;
+      const artKey = artHurtK ? artHurtK.name : this.role === "dm" && !isChamp(m.kind) ? artTexKey(this, m.kind, m.dir - Math.PI / 2, msp > 20 ? v.walkT : -1, v.atkP ?? -1, seedOf(id)) : null;
       if (artKey) {
-        const h0 = v.img.height, ka = (v.atkP ?? -1) >= 0 ? artAttackK(m.kind) : 1;
+        const h0 = v.img.height, ka = artHurtK ? artHurtK.k : (v.atkP ?? -1) >= 0 ? artAttackK(m.kind) : 1;
         v.img.setTexture(artKey).setFlipX(false).setOrigin(0.5, 1 - 0.5 / ka);
         artK = (h0 * ART_DM_K * ka) / v.img.height;
       }
@@ -1557,6 +1574,21 @@ export class GameScene extends Phaser.Scene {
         const img = v.img;
         img.clearTint().setTint(0x6a6070).setDepth(6);
         this.tweens.add({ targets: img, scaleY: 0.15, scaleX: img.scaleX * 1.25, y: img.y + 12, alpha: 0, duration: 700, ease: "Quad.easeIn", onComplete: () => img.destroy() });
+      } else if (v.img.visible && this.role === "dm" && !isChamp(v.kind) && artExtraKey(this, v.kind, "death", (v.dir ?? 0) - Math.PI / 2, 0)) {
+        // chute PixelLab : le corps tombe à la renverse, reste un instant puis s'efface
+        const img = v.img, h0 = img.displayHeight, kind = v.kind, rel = (v.dir ?? 0) - Math.PI / 2;
+        img.clearTint().setDepth(6);
+        const o = { p: 0 };
+        const step = () => {
+          const a = artExtraKey(this, kind, "death", rel, o.p);
+          if (!a || !img.active) return;
+          img.setTexture(a.name).setFlipX(a.flip).setOrigin(0.5, 1 - 0.5 / a.k);
+          const k = (h0 * a.k) / img.height;
+          img.setScale(k);
+        };
+        step();
+        this.tweens.add({ targets: o, p: 0.999, duration: isBoss(kind) ? 900 : 650, onUpdate: step });
+        this.tweens.add({ targets: img, alpha: 0, delay: isBoss(kind) ? 1800 : 1400, duration: 700, onComplete: () => img.destroy() });
       } else if (v.img.visible) {
         const img = v.img;
         img.clearTint().setTint(0x8a7a7a).setDepth(6);
@@ -1567,6 +1599,7 @@ export class GameScene extends Phaser.Scene {
         });
         this.tweens.add({ targets: img, alpha: 0, delay: big ? 900 : 380, duration: big ? 1200 : 500, onComplete: () => img.destroy() });
       } else v.img.destroy();
+      if (!isChamp(v.kind) && v.kind !== "lair") this.dying.push({ id, kind: v.kind, x: v.rx, y: v.ry, dir: v.dir ?? 0, t0: this.time.now });
       v.bar.destroy(); v.tele.destroy(); this.monsters.delete(id);
       this.champLabels.get(id)?.destroy(); this.champLabels.delete(id);
     }
@@ -1634,12 +1667,23 @@ export class GameScene extends Phaser.Scene {
     if (this.role === "dm") for (const [id, img] of this.traps) img.setAlpha(this.tool?.a === "move" && this.tool.id === id ? 0.3 : 1);
 
     sync<any>(s.projectiles, this.projs,
-      (p) => this.add.image(p.x, p.y, p.kind === "e_arrow" ? "arrow" : p.kind).setDepth(25)
-        .setBlendMode(p.kind === "fire" || p.kind === "soul" ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL),
+      (p) => {
+        // boule de feu et âme de la Liche : orbes animés PixelLab
+        const orb = p.kind === "fire" ? "fireball" : p.kind === "soul" ? "soul" : "";
+        if (orb && hasFx(this, orb)) {
+          const sp = this.add.sprite(p.x, p.y, `fx_${orb}`).setDepth(25).setScale(0.62).play(`fx_${orb}`);
+          (sp as any).orb = true;
+          sp.setBlendMode(Phaser.BlendModes.ADD);
+          sp.once(Phaser.GameObjects.Events.DESTROY, () => { if (this.sys.isActive() && sp.visible && this.heroCanSee(sp.x, sp.y)) playFx(this, orb === "fireball" ? "explosion" : "impact", sp.x, sp.y, orb === "fireball" ? { size: 44 } : { size: 36 }); });
+          return sp;
+        }
+        return this.add.image(p.x, p.y, p.kind === "e_arrow" ? "arrow" : p.kind).setDepth(25)
+          .setBlendMode(p.kind === "fire" || p.kind === "soul" ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL);
+      },
       (img, p) => {
         img.x += p.vx * dt; img.y += p.vy * dt;
         img.x += (p.x - img.x) * 0.25; img.y += (p.y - img.y) * 0.25;
-        img.setRotation(p.kind === "webball" ? img.rotation + dt * 8 : Math.atan2(p.vy, p.vx));
+        if (!(img as any).orb) img.setRotation(p.kind === "webball" ? img.rotation + dt * 8 : Math.atan2(p.vy, p.vx));
         const vis = this.heroCanSee(img.x, img.y);
         img.setVisible(vis);
         // traînée d'âme (Liche)
@@ -2866,8 +2910,9 @@ export class GameScene extends Phaser.Scene {
           this.burst(m.x, m.y + 8, 0xff4060, crit ? 12 : 6, crit ? 200 : 120);
           play("heartHit", m, mine ? 1 : 0.6);
         } else {
-          // étincelles projetées dans le sens du coup
+          // étincelles projetées dans le sens du coup, et l'éclat de l'impact
           this.sparks(m.x, m.y + 6, m.dx ?? 0, m.dy ?? 0, crit ? 0xffc060 : 0xfff2c0, crit ? 12 : 6, crit ? 260 : 170);
+          if (this.heroCanSee(m.x, m.y)) playFx(this, "impact", m.x, m.y + 6, { size: crit ? 40 : 26, rot: Math.random() * 6.28, start: 1, alpha: 0.9 });
           play(crit ? "crit" : "hit", m, mine ? 1 : 0.55);
         }
         if (mine) {
@@ -2884,6 +2929,7 @@ export class GameScene extends Phaser.Scene {
         this.floatText(m.x, m.y, `-${m.v}`, "#ff5050", 15 + Math.round(frac * 16));
         this.burst(m.x, m.y + 12, 0xff3838, 4 + Math.round(frac * 16), 110);
         if (hv) hv.hurtT = 1;
+        if (m.id !== this.me || this.role !== "hero") playFx(this, "slash", hv?.rx ?? m.x, (hv?.ry ?? m.y) - 4, { size: 28 + frac * 30, alpha: 0.85, rot: (m.kx || m.ky) ? Math.atan2(m.ky, m.kx) + 1.6 : Math.random() * 6.28, flip: Math.random() < 0.5 });
         if (m.id === this.me) {
           this.hitFx = Math.max(this.hitFx, 0.35 + frac * 2);
           this.shake(110 + frac * 280, 0.005 + frac * 0.035);
@@ -2907,6 +2953,7 @@ export class GameScene extends Phaser.Scene {
           else { this.debris(m.x, m.y, m.k); this.debris(m.x, m.y, m.k); }
           if (m.k === "lich") play("wail", m, 1.2);
           this.decal(m.x, m.y, 0x200806, 2.5);
+          for (let i = 0; i < 3; i++) this.time.delayedCall(250 + i * 280, () => playFx(this, "explosion", m.x + (Math.random() - 0.5) * 50, m.y + (Math.random() - 0.5) * 40, { size: 110 }));
           this.fps.onKill(m.x, m.y, c1, true); this.fps.onKill(m.x, m.y, c2, true);
           this.shake(700, 0.014);
           this.flash(300, 255, 220, 160);
@@ -2915,6 +2962,7 @@ export class GameScene extends Phaser.Scene {
         }
         const col = m.k === "grunt" ? 0xe4dcc8 : m.k === "archer" ? 0x8fb070 : m.k === "necro" ? 0xb060ff : m.k === "spiderling" ? 0x6a4a78 : 0x6f8a3c;
         this.burst(m.x, m.y, col, m.k === "spiderling" ? 8 : 16, 180);
+        if (this.heroCanSee(m.x, m.y)) this.time.delayedCall(m.k === "spiderling" ? 0 : 380, () => playFx(this, "smoke", m.x, m.y + 4, { size: m.k === "brute" ? 72 : 52, alpha: 0.85, depth: 7 }));
         this.fps.onKill(m.x, m.y, col, m.k === "brute" || isChamp(m.k));
         this.debris(m.x, m.y, m.k);
         play(m.k === "brute" ? "dieBig" : m.k === "necro" ? "wail" : m.k === "spiderling" ? "splat" : "dieBone", m);
@@ -2975,6 +3023,7 @@ export class GameScene extends Phaser.Scene {
         if (m.k === "boss") {
           const r = def.range + def.radius;
           this.ring(m.x + Math.cos(m.r) * r * 0.55, m.y + Math.sin(m.r) * r * 0.55, r * 0.7, 0xff7030, 300);
+          playFx(this, "shockwave", m.x + Math.cos(m.r) * r * 0.55, m.y + Math.sin(m.r) * r * 0.55, { size: r * 1.4 * 64 / 112, depth: 5 });
           this.debrisCone(m.x, m.y, m.r, r);
           this.shake(220, 0.012);
           play("bossSlam", m);
@@ -3066,8 +3115,10 @@ export class GameScene extends Phaser.Scene {
         if (m.src === "orb") { this.burst(m.x, m.y + 16, 0xff4060, 8, 90); if (m.id === this.me) play("potion"); }
         if (m.src === "fountain") { this.burst(m.x, m.y + 16, 0x9fd8ff, 6, 80); if (m.id === this.me) play("fountain"); }
         else if (m.id === this.me) play("heal");
+        if (m.src !== "orb" && m.src !== "fountain") { const hv = this.heroes.get(m.id); playFx(this, "heal", hv?.rx ?? m.x, (hv?.ry ?? m.y) + 14, { size: 76, alpha: 0.85, depth: 14 }); }
         break;
       case "boom":
+        playFx(this, "explosion", m.x, m.y, { size: (m.r ?? 42) * 2.2 });
         this.ring(m.x, m.y, m.r ?? 42, 0xff8020, 260);
         this.burst(m.x, m.y, 0xffa040, 12, 160);
         this.decal(m.x, m.y, 0x201008, 0.9);
@@ -3148,6 +3199,7 @@ export class GameScene extends Phaser.Scene {
         play("leap", m);
         break;
       case "land": {
+        playFx(this, "shockwave", m.x, m.y, { size: m.r * 2 * 64 / 112, depth: 5 });
         this.ring(m.x, m.y, m.r, 0xff4050, 320);
         this.burst(m.x, m.y + 6, 0x8a7a6a, 18, 220);
         this.decal(m.x, m.y, 0x201810, 1.6);
@@ -3223,7 +3275,7 @@ export class GameScene extends Phaser.Scene {
         play("zap", { x: p[0], y: p[1] });
         break;
       }
-      case "freeze": this.burst(m.x, m.y, 0xbfe8ff, 10, 90); play("freeze", m, 0.7); break;
+      case "freeze": this.burst(m.x, m.y, 0xbfe8ff, 10, 90); playFx(this, "ice", m.x, m.y + 12, { size: 40, depth: 16 }); play("freeze", m, 0.7); break;
       case "block": {
         const v = this.heroes.get(m.id);
         const x = v ? v.rx : m.x, y = v ? v.ry : m.y;
@@ -3268,6 +3320,7 @@ export class GameScene extends Phaser.Scene {
         break;
       }
       case "meteor":
+        playFx(this, "explosion", m.x, m.y, { size: m.r * 2.4 });
         this.ring(m.x, m.y, m.r, 0xff8020, 380);
         this.burst(m.x, m.y, 0xff9030, 28, 280);
         this.decal(m.x, m.y, 0x201008, 2.2);
@@ -3482,6 +3535,7 @@ export class GameScene extends Phaser.Scene {
         if (this.role === "hero") { const me = this.heroes.get(this.me); if (me && Math.hypot(me.rx - m.x, me.ry - m.y) < m.r + 40) this.floatText(me.rx, me.ry - 40, "Givre ! Sors du cercle", "#bfe8ff", 15, 900); }
         break;
       case "freeze": {
+        playFx(this, "ice", m.x, m.y + m.r * 0.35, { size: m.r * 1.9, depth: 14 });
         this.ring(m.x, m.y, m.r, 0xbfe8ff, 450);
         this.burst(m.x, m.y, 0xd8f4ff, 18, 160);
         play("freeze", m, 1);
@@ -3489,12 +3543,14 @@ export class GameScene extends Phaser.Scene {
           const v = this.heroes.get(id);
           if (!v) continue;
           this.floatText(v.rx, v.ry - 36, "Gelé !", "#bfe8ff", 16, 1200);
+          playFx(this, "ice", v.rx, v.ry + 14, { size: 44, depth: 16, speed: 0.8 });
           if (id === this.me) { this.flash(220, 160, 220, 255); this.shake(160, 0.004); }
         }
         break;
       }
       case "gustwarn": this.groundWarning(m.x, m.y, m.r, 0xe0e8f0, m.d, "swirl", "Bourrasque : écartez-vous !"); play("rumble", m, 0.6); break;
       case "gust":
+        playFx(this, "shockwave", m.x, m.y, { size: m.r * 2 * 64 / 112, alpha: 0.55, depth: 5 });
         this.ring(m.x, m.y, m.r, 0xf0f4ff, 380);
         this.ring(m.x, m.y, m.r * 0.5, 0xffffff, 260);
         this.burst(m.x, m.y, 0xc8c0b0, 20, 320);
@@ -3503,6 +3559,7 @@ export class GameScene extends Phaser.Scene {
       case "throw": this.groundWarning(m.x, m.y, m.r, m.k === "barrel" ? 0xff8030 : 0xffc060, m.d, "fill", m.k === "barrel" ? "Un tonneau arrive : écartez-vous !" : "Une caisse arrive : écartez-vous !"); play("grab", m, 0.8); break;
       case "smash":
         if (m.k === "barrel") {
+          playFx(this, "explosion", m.x, m.y, { size: m.r * 2.2 });
           this.ring(m.x, m.y, m.r, 0xff8030, 400);
           this.burst(m.x, m.y, 0xff9030, 24, 280);
           this.decal(m.x, m.y, 0x201008, 1.8);

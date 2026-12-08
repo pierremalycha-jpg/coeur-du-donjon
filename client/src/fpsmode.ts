@@ -14,7 +14,8 @@ import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITE
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
-import { FP_ART, artAttack, artDir, seedOf, artFp } from "./art";
+import { FP_ART, artAttack, artDir, seedOf, artFp, artDeath, artHurt } from "./art";
+import { fxZ } from "./vfx";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
 import { PIXEL_FONT } from "./fonts";
 import { settings } from "./settings";
@@ -542,14 +543,15 @@ export class FpsMode {
       const base = `hero_${p.cls}_${p.color % 4}`;
       const atk = v.swingT > 0;
       const ha = v.atkT ? artAttack(p.cls, d, 1 - v.atkT / 0.32) : null;
-      const hd = ha?.tex ?? artDir(p.cls, d, this.walkTime("h" + id, v.rx, v.ry), seedOf(id));
+      const hdd = !p.alive ? artDeath(p.cls, d, Math.min(0.999, (sc.time.now - (v.deadAt ?? sc.time.now)) / 600)) : null;
+      const hd = hdd?.tex ?? ha?.tex ?? artDir(p.cls, d, this.walkTime("h" + id, v.rx, v.ry), seedOf(id));
       const tex = hd ?? this.heroTex(base, p.cls, dir, f, atk);
       if (!tex) return;
       // un allié collé à la caméra devient translucide (il ne bouche pas la vue)
       const close = Math.hypot(v.rx - cx, v.ry - cy) / TILE;
       const sp: Sprite3D = {
-        tex, x: v.rx, y: v.ry, flip: hd ? false : flip, alpha: v.c.alpha * (close < 0.9 ? 0 : close < 1.8 ? 0.2 + 0.8 * (close - 0.9) / 0.9 : 1),
-        size: hd ? (ha ? ha.k : 1.0) : tex.h * SPRITE_K,
+        tex, x: v.rx, y: v.ry, flip: hdd ? hdd.flip : hd ? false : flip, alpha: v.c.alpha * (close < 0.9 ? 0 : close < 1.8 ? 0.2 + 0.8 * (close - 0.9) / 0.9 : 1),
+        size: hd ? (hdd ? hdd.k : ha ? ha.k : 1.0) : tex.h * SPRITE_K,
         ...(p.alive ? {} : { tint: 0x707070 }),
         ...(v.hurtT > 0.6 ? { flash: (v.hurtT - 0.6) * 2 } : {}),
         label: { name: p.alive ? p.name : `${p.name} — K.O.`, hp: p.alive ? p.hp / Math.max(1, p.maxHp) : -1, color: HERO_COLORS[p.color % 4] },
@@ -571,8 +573,10 @@ export class FpsMode {
         // pixel art en 8 orientations : l'image dépend de l'angle sous lequel on voit le monstre
         const mrel = wrap(m.dir - Math.atan2(cy - m.y, cx - m.x));
         const ma = (v.atkP ?? -1) >= 0 ? artAttack(m.kind, mrel, v.atkP!) : null;
-        const hd = ma?.tex ?? artDir(m.kind, mrel, this.walkTime("m" + id, m.x, m.y), seedOf(id));
-        if (hd) { sp.tex = hd; sp.flip = false; if (ma) sp.size = (sp.size ?? hd.h * SPRITE_K) * ma.k; }
+        const hp = !ma && v.hurtAt !== undefined ? (sc.time.now - v.hurtAt) / 320 : 2;
+        const mh = hp < 1 && !isChamp(m.kind) ? artHurt(m.kind, mrel, hp) : null;
+        const hd = ma?.tex ?? mh?.tex ?? artDir(m.kind, mrel, this.walkTime("m" + id, m.x, m.y), seedOf(id));
+        if (hd) { sp.tex = hd; sp.flip = false; this.monSize.set(id, sp.size ?? hd.h * SPRITE_K); const k = ma?.k ?? mh?.k; if (k) sp.size = (sp.size ?? hd.h * SPRITE_K) * k; }
         if (m.hp > 0 && m.hp < m.maxHp && m.kind !== "lair") sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030 };
         if (isBoss(m.kind)) sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030, boss: true };
         const champ = isChamp(m.kind);
@@ -616,6 +620,25 @@ export class FpsMode {
       }
     });
 
+    // Monstres qui tombent : leur chute PixelLab, puis le corps s'efface
+    sc.dying = sc.dying.filter((d) => sc.time.now - d.t0 < 2700);
+    for (const d of sc.dying) {
+      if (!near(d.x, d.y)) continue;
+      const t = (sc.time.now - d.t0) / 1000, big = isBoss(d.kind);
+      const a = artDeath(d.kind, wrap(d.dir - Math.atan2(cy - d.y, cx - d.x)), Math.min(0.999, t / (big ? 0.9 : 0.65)));
+      if (!a) continue;
+      const fade = Math.min(1, Math.max(0, (big ? 2.7 : 2.1) - t) / 0.7);
+      const base = Math.max(d.kind === "brute" ? 1.25 : 0, this.monSize.get(d.id) ?? 0.9);
+      out.push({ tex: a.tex, x: d.x, y: d.y, size: base * a.k, flip: a.flip, alpha: fade, tint: 0xb8a8b0 });
+    }
+    // Effets PixelLab (impacts, explosions, soins, gel…) : sprites lumineux
+    ((sc as any).fxLive as Set<Phaser.GameObjects.Sprite> | undefined)?.forEach((img) => {
+      const sp = add(img);
+      if (!sp) return;
+      sp.z = fxZ(img) ?? 0;
+      // la fumée reste éclairée par la scène (sinon un disque gris plein), le reste brille
+      if (img.texture.key === "fx_smoke") { sp.size = (sp.size ?? 0.5) * 0.6; sp.alpha = (sp.alpha ?? 1) * 0.7; } else sp.bright = true;
+    });
     // Projectiles : le feu et les âmes éclairent
     sc.projs.forEach((img, id) => {
       const sp = add(img);
@@ -625,7 +648,8 @@ export class FpsMode {
       const d = Math.hypot(img.x - cx, img.y - cy);
       const rel = wrap(Math.atan2(img.y - cy, img.x - cx) - this.yaw);
       if (!pk.startsWith("h_") && pk !== "fire" && d < 4 * TILE && Math.abs(rel) > 0.6 && lineOfSight(sc.grid!, cx, cy, img.x, img.y)) this.threats.push({ a: rel, k: 1 - d / (4 * TILE), wind: true });
-      if (sp.bright) { sp.size = Math.max(sp.size ?? 0, 0.35); lights.push({ x: img.x, y: img.y, r: 2.2 * TILE, k: 0.6 }); }
+      if ((img as any).orb) sp.size = 0.32;
+      if (sp.bright) { sp.size = Math.max(sp.size ?? 0, 0.3); lights.push({ x: img.x, y: img.y, r: 2.2 * TILE, k: 0.6 }); }
     });
     // Coffres, potions
     // coffres (comme sur la carte, on sait où ils sont) : reflets dessinés par l'interface, même dans le noir
@@ -874,6 +898,8 @@ export class FpsMode {
   }
 
   /** Texture lisible d'une image Phaser (image de l'atlas découpée, en cache). */
+  /** Taille FPS de chaque monstre à la dernière image (pour sa chute). */
+  private monSize = new Map<string, number>();
   texOf(img: Phaser.GameObjects.Image): Tex | null {
     const fr = img.frame;
     if (!fr) return null;
