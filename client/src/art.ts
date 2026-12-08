@@ -366,23 +366,23 @@ export function hiResTex(scene: Phaser.Scene, key: string, src: HTMLImageElement
 export interface Deco { key: string; h: number; p: number; wall?: boolean; flat?: boolean; light?: { tint: number; scale: number; alpha: number }; fx?: "drip" | "ember" | "spore" }
 export const DECOS: Record<string, Deco[]> = {
   crypt: [
-    { key: "deco-sarcophage", h: 30, p: 0.025, wall: true },
-    { key: "deco-candelabre", h: 46, p: 0.02, wall: true, light: { tint: 0xffd0a0, scale: 1.4, alpha: 0.55 } },
-    { key: "deco-ossements", h: 20, p: 0.03, flat: true },
+    { key: "deco-sarcophage", h: 30, p: 0.012, wall: true },
+    { key: "deco-candelabre", h: 46, p: 0.01, wall: true, light: { tint: 0xffd0a0, scale: 1.4, alpha: 0.55 } },
+    { key: "deco-ossements", h: 20, p: 0.015, flat: true },
   ],
   sewers: [
-    { key: "deco-grille", h: 24, p: 0.025, flat: true },
-    { key: "deco-tuyau", h: 24, p: 0.05, wall: true, flat: true, light: { tint: 0x70e070, scale: 0.8, alpha: 0.35 }, fx: "spore" },
+    { key: "deco-grille", h: 24, p: 0.012, flat: true },
+    { key: "deco-tuyau", h: 24, p: 0.025, wall: true, flat: true, light: { tint: 0x70e070, scale: 0.8, alpha: 0.35 }, fx: "spore" },
   ],
   cavern: [
-    { key: "deco-cristaux", h: 38, p: 0.06, wall: true, light: { tint: 0x60e8ff, scale: 1.5, alpha: 0.6 } },
-    { key: "deco-stalagmite", h: 36, p: 0.06, wall: true },
-    { key: "deco-champignons", h: 22, p: 0.025, light: { tint: 0xff9ad8, scale: 0.9, alpha: 0.45 }, fx: "spore" },
+    { key: "deco-cristaux", h: 38, p: 0.03, wall: true, light: { tint: 0x60e8ff, scale: 1.5, alpha: 0.6 } },
+    { key: "deco-stalagmite", h: 36, p: 0.03, wall: true },
+    { key: "deco-champignons", h: 22, p: 0.012, light: { tint: 0xff9ad8, scale: 0.9, alpha: 0.45 }, fx: "spore" },
   ],
   furnace: [
-    { key: "deco-brasero", h: 40, p: 0.03, wall: true, light: { tint: 0xff8040, scale: 1.6, alpha: 0.7 }, fx: "ember" },
-    { key: "deco-enclume", h: 22, p: 0.025, wall: true },
-    { key: "deco-wagonnet", h: 24, p: 0.025, wall: true, light: { tint: 0xff5020, scale: 0.8, alpha: 0.45 } },
+    { key: "deco-brasero", h: 40, p: 0.015, wall: true, light: { tint: 0xff8040, scale: 1.6, alpha: 0.7 }, fx: "ember" },
+    { key: "deco-enclume", h: 22, p: 0.012, wall: true },
+    { key: "deco-wagonnet", h: 24, p: 0.012, wall: true, light: { tint: 0xff5020, scale: 0.8, alpha: 0.45 } },
   ],
 };
 for (const list of Object.values(DECOS)) for (const d of list) loadImage(`art/obj/${d.key}.png`).then((im) => objImages.set(d.key, im)).catch(() => {});

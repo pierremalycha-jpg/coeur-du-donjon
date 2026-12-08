@@ -1,6 +1,6 @@
 # Cœur du Donjon — prototype
 
-Dungeon crawler 2D vu de dessus, multijoueur asymétrique, jouable dans le navigateur.
+Dungeon crawler multijoueur asymétrique, jouable dans le navigateur : les héros jouent à la première personne, le Maître du Donjon vu de dessus.
 **1 à 4 héros** doivent détruire le cœur du donjon avant la fin du temps ;
 **1 Maître du Donjon** pose pièges et monstres pour les en empêcher.
 

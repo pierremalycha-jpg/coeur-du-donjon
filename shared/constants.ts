@@ -61,6 +61,29 @@ export const paceOf = (runTime: number) => Math.max(0.25, runTime / PACE_REF);
  *  Un peu moins que proportionnel : les héros jouaient trop désavantagés en vraie partie. */
 export const heartPace = (runTime: number) => Math.pow(paceOf(runTime), 0.75);
 
+/**
+ * Habitants du donjon (08/12) : quelques meutes « natives » peuplent les salles dès l'ouverture,
+ * pour que les héros montent de niveau même face à un Maître lent ou débutant.
+ */
+export const NATIVE = {
+  packs: [3, 4, 5, 6],                       // meutes au départ, selon le nombre de héros (1 à 4)
+  pack: ["grunt", "grunt", "archer"] as const,
+  refill: 40,                                // s : une meute revient si l'effectif est sous celui du départ (jusqu'à l'ouverture des grilles)
+  hide: 11 * TILE,                           // jamais à moins de 11 cases d'un héros
+};
+/**
+ * Portes scellées des leviers (08/12) : chaque arène de levier est fermée ; une clé l'ouvre.
+ * Les clés sont dans des coffres gardés par des mini-boss natifs : on se bat avant d'actionner un levier.
+ */
+export const KEYS = {
+  guards: [1, 2, 2, 2],                      // champions gardiens par coffre, selon le nombre de héros (1 à 4)
+  escort: ["grunt", "archer"] as const,      // et leur escorte
+  champHp: 0.75,                             // × PV d'un champion posé par le Maître (même règle par héros en plus)
+  door: 1.4 * TILE,                          // un héros qui touche la porte avec une clé en poche l'ouvre
+};
+/** Salle du cœur (08/12) : une vraie chambre, assez grande, le cœur au centre sur un piédestal. */
+export const HEART_ROOM = { w: 15, h: 13 };
+
 /** Salles spéciales placées par la génération du donjon. */
 export type FeatureKind = "fountain" | "altar" | "treasure" | "lever";
 export const ROOMS = {

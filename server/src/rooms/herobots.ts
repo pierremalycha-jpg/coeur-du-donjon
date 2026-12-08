@@ -30,6 +30,7 @@ export class HeroBots {
   private tiles = "";
   private grid: Grid | null = null;
   private heartDist: Int32Array | null = null;
+  private wpDoor = false;
   private wpId = "";
   private wpLever = false;
   private wpField: Int32Array | null = null;
@@ -65,7 +66,8 @@ export class HeroBots {
   /** Objectif commun de l'équipe : coffre le plus proche (en début de partie), levier, puis le cœur. */
   private field(): { f: Int32Array; lever: { x: number; y: number } | null } {
     const s = this.host.state, g = this.grid!;
-    const done = this.wpId && (this.wpLever ? (s.features.get(this.wpId)?.v ?? 2) >= 2 : !s.pickups.has(this.wpId));
+    const done = this.wpId && (this.wpDoor ? !s.features.get(this.wpId)?.lock
+      : this.wpLever ? (s.features.get(this.wpId)?.v ?? 2) >= 2 : !s.pickups.has(this.wpId));
     // on garde la cible un moment, sauf si elle est atteinte (évite d'hésiter entre deux coffres)
     if (this.wpId && !done && this.wpField && this.wpAge < 40) {
       const f = s.features.get(this.wpId);
@@ -82,14 +84,23 @@ export class HeroBots {
       if (d < bd) { bd = d; best = { id, x: p.x, y: p.y, lever: false }; }
     });
     // un levier compte comme plus proche qu'un coffre : c'est l'objectif
+    // portes scellées (08/12) : avec une clé, on va à la porte ; sans clé, on va chercher un coffre à clé
+    let door = false;
     s.features.forEach((f, id) => {
       if (f.kind !== "lever" || f.v >= 2) return;
-      const d = Math.hypot(f.x - cx, f.y - cy) * 0.7;
-      if (d < bd) { bd = d; best = { id, x: f.x, y: f.y, lever: true }; }
+      if (f.lock && !s.rg.keys) return;
+      const x = f.lock ? f.kx : f.x, y = f.lock ? f.ky : f.y;
+      const d = Math.hypot(x - cx, y - cy) * 0.7;
+      if (d < bd) { bd = d; best = { id, x, y, lever: !f.lock }; door = !!f.lock; }
+    });
+    s.pickups.forEach((p, id) => {
+      if (p.kind !== "chest_key") return;
+      const d = Math.hypot(p.x - cx, p.y - cy) * 0.6;
+      if (d < bd) { bd = d; best = { id, x: p.x, y: p.y, lever: false }; door = false; }
     });
     if (!best) return { f: this.heartDist!, lever: null };
     const b = best as { id: string; x: number; y: number; lever: boolean };
-    this.wpId = b.id; this.wpLever = b.lever;
+    this.wpId = b.id; this.wpLever = b.lever; this.wpDoor = door;
     this.wpField = bfs(g, [{ tx: Math.floor(b.x / TILE), ty: Math.floor(b.y / TILE) }]);
     return { f: this.wpField, lever: b.lever ? { x: b.x, y: b.y } : null };
   }

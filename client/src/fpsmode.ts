@@ -11,7 +11,9 @@
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
 import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
-import { WALL, lineOfSight } from "../../shared/dungeon";
+import { WALL, CHASM, lineOfSight } from "../../shared/dungeon";
+/** Distance minimale (px) entre l'œil de la caméra FPS et un mur. */
+const CAM_WALL = 26;
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
 import { FP_ART, artAttack, artDir, seedOf, artFp, artDeath, artHurt } from "./art";
@@ -441,13 +443,36 @@ export class FpsMode {
     if (dead) this.pitch *= Math.max(0, 1 - dt * 4);
     // regard vertical : décalage de l'horizon (y-shearing), comme Doom et Daggerfall
     const pitchPx = Math.tan(Math.max(-PITCH_MAX - 0.1, Math.min(PITCH_MAX + 0.1, this.pitch + this.kickP))) * view.focal;
+    // caméra jamais collée à un mur : on l'écarte un peu de la paroi (sinon la texture remplit l'écran de gros pixels)
+    const cam = this.camAwayFromWalls(cx, cy);
     view.render(
-      { x: cx, y: cy, a: this.yaw + shx * 0.004 + this.kickY, bob: bob - shy, pitch: pitchPx, eye: dead ? Math.max(0.12, 0.6 - this.deadT * 1.6) : 0.6 },
+      { x: cam.x, y: cam.y, a: this.yaw + shx * 0.004 + this.kickY, bob: bob - shy, pitch: pitchPx, eye: dead ? Math.max(0.12, 0.6 - this.deadT * 1.6) : 0.6 },
       sprites,
       { vision: (sc.heroCanSeeR / 0.92) / TILE, t, lights, decals, exitPlanks: Math.ceil((s.barricade ?? 1) * 4 - 0.01), exitAlarm: this.scoutCount() > 0 },
     );
     this.drawWeapon(dt, meP, bob);
     this.drawHud(dt, sprites, dead);
+  }
+
+  /** Écarte l'œil de la caméra des murs proches (CAM_WALL px au moins), sans changer la position du héros. */
+  private compassY = 0;
+  private compassAt = 0;
+  private camAwayFromWalls(x: number, y: number) {
+    const g = this.sc.grid!, M = CAM_WALL;
+    const tx0 = Math.floor((x - M) / TILE), tx1 = Math.floor((x + M) / TILE);
+    const ty0 = Math.floor((y - M) / TILE), ty1 = Math.floor((y + M) / TILE);
+    let ox = 0, oy = 0;
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+      if (g.isFloor(tx, ty) || g.tileAt(tx, ty) === CHASM) continue;
+      const nx = Math.max(tx * TILE, Math.min(x, (tx + 1) * TILE)), ny = Math.max(ty * TILE, Math.min(y, (ty + 1) * TILE));
+      const dx = x - nx, dy = y - ny, d = Math.hypot(dx, dy);
+      if (d >= M || d < 1e-3) continue;
+      ox += dx / d * (M - d); oy += dy / d * (M - d);
+    }
+    const l = Math.hypot(ox, oy), cap = M - 10;
+    if (l > cap) { ox *= cap / l; oy *= cap / l; }
+    const nx = x + ox, ny = y + oy;
+    return g.isFloorAt(nx, ny) ? { x: nx, y: ny } : { x, y };
   }
 
   /** Éclats : gravité, rebond au sol, puis ils restent posés et s'effacent. */
@@ -502,7 +527,7 @@ export class FpsMode {
         if (i < 2) return;
         const wave = 0.5 + 0.5 * Math.sin(tt * 5 - i * 0.9);
         const fade = Math.min(1, i / 2) * Math.max(0, 1 - i / gm.trail.length * 0.6);
-        decals.push({ x: p.x, y: p.y, r: 3.5, color: gm.kind === "heart" ? 0xff7060 : 0xffd860, a: (0.3 + 0.5 * wave) * fade });
+        decals.push({ x: p.x, y: p.y, r: 3.5, color: gm.kind === "heart" ? 0xff7060 : gm.kind === "key" || gm.kind === "door" ? 0x8fe6ff : 0xffd860, a: (0.3 + 0.5 * wave) * fade });
       });
     }
     const meP0 = s.players.get(sc.me);
@@ -774,9 +799,17 @@ export class FpsMode {
     });
     // Cœur du donjon
     if (sc.heartImg) {
-      const sp = add(sc.heartImg);
+      // le cœur flotte au-dessus de son piédestal (chambre du cœur, 08/12)
+      const hx = s.heart?.x ?? sc.heartImg.x, hy = s.heart?.y ?? sc.heartImg.y;
+      const sp = add(sc.heartImg, hx, hy, { z: 0.4 });
       if (sp) { sp.size = 1.0; sp.bright = true; }
-      if (sc.heartImg.visible) lights.push({ x: sc.heartImg.x, y: sc.heartImg.y, r: 5 * TILE, k: 0.8 });
+      if (sc.heartImg.visible) lights.push({ x: hx, y: hy, r: 6 * TILE, k: 0.9 });
+      // cercle de runes au sol
+      if (near(hx, hy, 14)) {
+        decals.push({ x: hx, y: hy, r: 3.3 * TILE, color: 0xff5070, a: 0.75, ring: true });
+        decals.push({ x: hx, y: hy, r: 2.7 * TILE, color: 0xff5070, a: 0.45, ring: true });
+        decals.push({ x: hx, y: hy, r: 3.3 * TILE, color: 0x5a0c1c, a: 0.3 });
+      }
     }
     // Objets suivis à part par la scène (main du Maître, flammes des pièges…)
     for (const e of sc.fpsExtras) {
@@ -836,6 +869,15 @@ export class FpsMode {
       if (r && !done && prog >= 0 && Math.hypot(f.x - cx, f.y - cy) < r) this.crossGauge = { prog, color: col, name };
       if (name && Math.hypot(f.x - cx, f.y - cy) < (f.kind === "lever" ? 12 : 8) * TILE && lineOfSight(sc.grid!, cx, cy, f.x, f.y))
         this.widgets.push({ x: f.x, y: f.y, z: f.kind === "lever" ? 1.1 : 0.95, name, prog: done ? -1 : prog, color: col, done });
+      // porte scellée (08/12) : un écriteau cyan devant la grille
+      if (f.kind === "lever" && f.lock && f.kx > 0 && Math.hypot(f.kx - cx, f.ky - cy) < 10 * TILE)
+        this.widgets.push({ x: f.kx, y: f.ky, z: 0.9, name: (s.rg?.keys ?? 0) > 0 ? "Porte scellée : touchez-la avec la clé" : "Porte scellée : il faut une clé", prog: -1, color: 0x8fe6ff, done: false });
+    });
+    // coffres à clé : cercle cyan au sol et écriteau
+    s.pickups?.forEach((p: any) => {
+      if (p.kind !== "chest_key" || !near(p.x, p.y, 10)) return;
+      decals.push({ x: p.x, y: p.y, r: 1.4 * TILE, color: 0x8fe6ff, a: 0.6, ring: true });
+      if (lineOfSight(sc.grid!, cx, cy, p.x, p.y)) this.widgets.push({ x: p.x, y: p.y, z: 0.75, name: "Coffre à clé : abattez ses gardiens", prog: -1, color: 0x8fe6ff, done: false });
     });
     // Alertes temporaires au sol (chute de rochers, météores…)
     for (const z of this.zones) {
@@ -1163,10 +1205,16 @@ export class FpsMode {
     }
     const gi = this.gi, m = gi?.main;
     if (!gi || dead) return;
-    const heart = m?.kind === "heart";
-    const col = heart ? "#ff5a50" : "#ffd040";
+    const heart = m?.kind === "heart", keyish = m?.kind === "key" || m?.kind === "door";
+    const col = heart ? "#ff5a50" : keyish ? "#8fe6ff" : "#ffd040";
     const dist = m ? Math.round(Number.isFinite(m.walk) ? m.walk : Math.hypot(m.x - sc.pred.x, m.y - sc.pred.y) / TILE) : 0;
-    const label = m ? `${heart ? "Cœur" : "Levier"} · ${dist} m` : "";
+    let lvDone = 0, lvAll = 0;
+    sc.state.features?.forEach((f: any) => { if (f.kind === "lever") { lvAll++; if (f.v >= 2) lvDone++; } });
+    // l'objectif tient dans la boussole (plus de ligne « Leviers ◇◇◇ » en FPS)
+    const label = !m ? "" : heart ? `Cœur · ${dist} m`
+      : m.kind === "key" ? `Coffre à clé (gardé) · ${dist} m`
+      : m.kind === "door" ? `Porte du levier ${Math.min(lvAll, lvDone + 1)}/${lvAll} · ${dist} m`
+      : `Levier ${Math.min(lvAll, lvDone + 1)}/${lvAll} · ${dist} m`;
 
     // repère dans le monde, visible à travers les murs et le noir (plus discret quand il est caché)
     if (m) {
@@ -1175,7 +1223,7 @@ export class FpsMode {
       const seen = lineOfSight(sc.grid!, sc.pred.x, sc.pred.y, m.x, m.y);
       const labelled = seen && (heart ? near < 9 : near < 12);   // le nom de la salle est déjà affiché au-dessus
       if (p && p.sx > 8 && p.sx < view.W - 8 && near > 2.2 && !labelled) {
-        const x = p.sx * kx, y = Math.max(222, Math.min(H - 190, p.sy * ky - 10));
+        const x = p.sx * kx, y = Math.max(160, Math.min(H - 190, p.sy * ky - 10));
         const r = 9 + 3 * Math.sin(now * 4);
         g.globalAlpha = seen ? 1 : 0.7;
         this.diamond(g, x, y, r, col);
@@ -1187,7 +1235,9 @@ export class FpsMode {
     }
 
     // boussole : bande sous l'objectif, points cardinaux (carte nord en haut), cap du chemin
-    const BW = Math.min(560, W * 0.44), cx = W / 2, cy = 184, SPAN = Math.PI * 0.62;   // ±112°
+    const tEl = document.getElementById("timer");
+    if (tEl && (now - this.compassAt > 0.5 || !this.compassY)) { this.compassAt = now; this.compassY = Math.round(tEl.getBoundingClientRect().bottom * (H / window.innerHeight)) + 16; }
+    const BW = Math.min(520, W * 0.4), cx = W / 2, cy = this.compassY || 76, SPAN = Math.PI * 0.62;   // ±112°
     const xOf = (a: number) => cx + wrap(a - this.yaw) / SPAN * BW / 2;
     const inBand = (a: number) => Math.abs(wrap(a - this.yaw)) <= SPAN;
     const grad = g.createLinearGradient(cx - BW / 2, 0, cx + BW / 2, 0);
@@ -1282,7 +1332,7 @@ export class FpsMode {
     for (const sp of this.bangs) {
       const o = sp.out;
       if (!o?.visible) continue;
-      const x = o.sx * kx, y = Math.max(236, o.sy * ky - 26);
+      const x = o.sx * kx, y = Math.max(170, o.sy * ky - 26);
       const k = 0.7 + 0.3 * Math.sin(performance.now() / 60);
       g.font = `bold 34px ${PIXEL_FONT}`;
       g.lineWidth = 6; g.strokeStyle = "#000"; g.strokeText("!", x, y);
@@ -1307,8 +1357,8 @@ export class FpsMode {
       const p = view.project(w.x, w.y, w.z);
       if (!p || p.sx < -40 || p.sx > view.W + 40) continue;
       const R = Math.max(14, Math.min(34, p.scale * 0.35));
-      if (p.sy * ky < 200) continue;   // en haut de l'écran (regard baissé) : sous les bandeaux, on ne l'affiche pas
-      const x = p.sx * kx, y = Math.max(252 + R, p.sy * ky);
+      if (p.sy * ky < 140) continue;   // en haut de l'écran (regard baissé) : sous les bandeaux, on ne l'affiche pas
+      const x = p.sx * kx, y = Math.max(180 + R, p.sy * ky);
       const col = "#" + w.color.toString(16).padStart(6, "0");
       if (w.prog >= 0) {
         g.lineWidth = 7; g.strokeStyle = "rgba(0,0,0,.65)";

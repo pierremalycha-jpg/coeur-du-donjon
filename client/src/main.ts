@@ -585,6 +585,7 @@ function renderBossPick(s: any, me: any) {
 
 // ── Palette du Maître du Donjon ──────────────────────────────
 const palette = $("palette");
+const folds = new Map<string, HTMLElement>();
 const slots = TOOLS.map((t) => {
   const el = document.createElement("div");
   el.className = "slot" + (t.a === "spell" ? " spell" : t.a === "wave" ? " spell wave" : "");
@@ -613,10 +614,29 @@ const slots = TOOLS.map((t) => {
   // un petit espace entre monstres, pièges et sorts
   const prev = TOOLS[TOOLS.indexOf(t) - 1];
   const grp = (x: typeof t) => x.a === "spell" ? "spell" : x.a === "lair" ? "lair" : x.a === "wave" ? "wave" : x.a === "champ" ? "champ" : x.a === "annex" || x.a === "herse" ? "build" : "trap";
-  if (prev && grp(prev) !== grp(t)) el.classList.add("grp");
-  palette.append(el);
+  // Barre allégée (08/12) : repaires et pièges sont rangés dans un tiroir qui ne montre que le dernier choisi ;
+  // il s'ouvre au survol, et les touches 1-4 / 5-8 restent directes
+  const f = foldOf(t);
+  if (f) {
+    let box = folds.get(f);
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "fold";
+      box.dataset.fold = f;
+      if (f === "trap") { const tag = document.createElement("span"); tag.className = "fold-tag"; tag.textContent = "Pièges 5-8"; box.append(tag); }
+      if (prev && grp(prev) !== grp(t)) box.classList.add("grp");
+      palette.append(box); folds.set(f, box);
+      el.classList.add("cur");
+    }
+    box.append(el);
+  } else {
+    if (prev && grp(prev) !== grp(t)) el.classList.add("grp");
+    palette.append(el);
+  }
   return { t, el, cost, name };
 });
+/** Tiroir d'un outil (repaires, pièges) ou "" s'il a sa propre case. */
+function foldOf(t: { a: string }) { return t.a === "lair" ? "lair" : t.a === "trap" || t.a === "mimic" ? "trap" : ""; }
 /** Infobulle de la case Champion (selon le champion choisi). */
 function champTitle(k: ChampKind) {
   return `Champion : ${MONSTERS[k].name} — ${CHAMP_INFO[k].desc} Un mini-boss qui garde l'endroit où tu le poses. `
@@ -637,7 +657,7 @@ function syncChampSlot() {
 const lairBadge = document.createElement("span");
 lairBadge.className = "lair-badge";
 lairBadge.title = "Repaires en jeu / limite. Ils montent de rang (I à IV) avec ton niveau : niveaux " + LAIR.tierAt.join(", ") + ".";
-slots.find((sl) => sl.t.a === "lair")?.el.append(lairBadge);
+folds.get("lair")?.append(lairBadge);
 // Champions en jeu / limite (petite pastille sur la case)
 const champBadge = document.createElement("span");
 champBadge.className = "champ-badge";
@@ -672,7 +692,13 @@ scene.onPossess = (on) => {
     banner(`Tu incarnes ${boss ? "ton boss" : `ton ${(MONSTERS[m?.kind as keyof typeof MONSTERS]?.name ?? "monstre").toLowerCase()}`} !<small>ZQSD pour bouger, clic pour frapper · E pour relâcher</small>`, 2400, "talents/possess");
   }
 };
-scene.onToolChange = (tool) => { syncChampSlot(); [...slots, ...orderSlots].forEach((s) => s.el.classList.toggle("sel", s.t === tool)); };
+scene.onToolChange = (tool) => {
+  syncChampSlot();
+  [...slots, ...orderSlots].forEach((s) => s.el.classList.toggle("sel", s.t === tool));
+  // le tiroir garde en façade le dernier repaire / piège choisi
+  const sl = slots.find((x) => x.t === tool), f = sl && foldOf(sl.t);
+  if (sl && f) for (const o of slots) if (foldOf(o.t) === f) o.el.classList.toggle("cur", o === sl);
+};
 
 // ── HUD ──────────────────────────────────────────────────────
 const fmt = (sec: number) => {
@@ -709,6 +735,11 @@ function onFx(m: any) {
     ? `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"}…<small>Le cœur est à nouveau vulnérable</small>`
     : `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"} !<small>Le cœur est vulnérable — achevez-le !</small>`, 2800, "ic-boss");
   // ── Étape 3 de la vision : raccourcis, niches secrètes, écluses, Épreuve ──
+  // portes scellées et coffres à clé (08/12)
+  if (m.t === "key") banner(meRole === "dm" ? "Les héros ont pris une clé<small>Une porte scellée de levier va tomber</small>"
+    : `Une clé !<small>Elle ouvre la porte scellée d'un levier (${m.n} en poche)</small>`, 2400);
+  if (m.t === "unlock") banner(meRole === "dm" ? "Une porte de levier est ouverte<small>Les héros vont actionner le levier : défends l'arène</small>"
+    : "La porte s'ouvre !<small>Le levier est derrière</small>", 2200);
   if (m.t === "shortcut") banner(meRole === "dm" ? "Un raccourci s'ouvre…<small>Le levier a fait tomber un mur : les héros reviennent plus vite</small>" : "Un raccourci s'ouvre !<small>Le levier a fait tomber un mur : la route est plus courte</small>", 2400);
   // objet ramassé : dire clairement ce qu'on a pris et ce qu'on a laissé (retour de test du 08/12)
   if (m.t === "equip" && m.id === room?.sessionId) toast(`Équipé : ${m.n} (${(SLOT_NAMES as Record<string, string>)[m.s] ?? "objet"})${m.o ? ` · ${m.o} reste au sol` : ""}`);
@@ -1008,7 +1039,7 @@ function renderObjective(s: any, boss: boolean, role?: string) {
   const hero = role !== "dm";
   // leviers : une pastille par levier, allumée quand il est actionné
   const txt = s.phase !== "run" ? ""
-    : of && n < of ? `<span>Leviers</span>${Array.from({ length: of }, (_, i) => `<i class="pip${i < n ? " on" : ""}"></i>`).join("")}`
+    : of && n < of ? `<span>Leviers</span>${Array.from({ length: of }, (_, i) => `<i class="pip${i < n ? " on" : ""}"></i>`).join("")}${(s.rg?.keys ?? 0) > 0 ? `<b class="keyc">Clé ×${s.rg.keys}</b>` : ""}`
     : boss ? (hero ? "Abattez le boss" : "Ton boss défend le cœur")
     : hero ? "Détruisez le cœur" : "Chambre du cœur ouverte";
   const el = $("objective");
@@ -1025,7 +1056,7 @@ function renderInvasion(s: any, role?: string) {
   let scouts = 0;
   s.monsters?.forEach((m: any) => { if (m.kind === "scout") scouts++; });
   const shut = !!s.assault;
-  const txt = `${s.invasion} / ${s.invasionMax}`;
+  const txt = `Pillards évadés ${s.invasion} / ${s.invasionMax}`;
   if ($("inv-txt").textContent !== txt) $("inv-txt").textContent = txt;
   const hero = role !== "dm";
   // une seule phrase, et seulement quand des pillards courent vers la sortie
@@ -1169,7 +1200,9 @@ function updateHud() {
     const lb = `Repaires ${lairCount(s)}/${LAIR.max[lt]} · rang ${LAIR_ROMAN[lt]}`;
     if (lairBadge.textContent !== lb) lairBadge.textContent = lb;
     for (const sl of slots) {
-      const okDoc = toolAllowed(sl.t, s);
+      // Barre allégée : en préparation, ni pouvoirs ni pillards (inutilisables) ; en jeu, plus de herse à poser
+      const okPhase = prep ? sl.t.a !== "spell" && sl.t.a !== "wave" : sl.t.a !== "herse";
+      const okDoc = okPhase && toolAllowed(sl.t, s);
       if ((sl.el.style.display === "none") === okDoc) sl.el.style.display = okDoc ? "" : "none";
       if (!okDoc) continue;
       if (sl.t.a === "herse") {

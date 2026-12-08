@@ -17,7 +17,7 @@ import {
   HAND, MIMIC, TERRAIN, INVASION, ASSAULT, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, lairCap, isLairKind, packSize, invasionMax, isBiome, DM_PROG, dmXpForLevel, TALENTS, TALENT_IDS, DM_T, ELITE, POSSESS, dmRankOf, dmStartValid, renownFor,
   DEFAULT_MINUTES, isDuration, paceOf, hourglassCut, invasionCd, invasionFirst, heartPace,
   ALLY, TOME, TOME_IDS, TOMES, WEAPON, RELIC, LOOT, COMMON_ITEMS, WEAPON_ITEMS, RELIC_ITEMS, BOSS_ORDERS, BOSS_ORDER_RANGE, effMult,
-  CHAMP, CHAMP_INFO, CRATE, BREAK, CHARGE, FALL, champMax, isChamp,
+  CHAMP, CHAMP_INFO, CRATE, BREAK, CHARGE, FALL, champMax, isChamp, CHAMP_IDS, NATIVE, KEYS,
   type ItemKind, type MonsterKind, type Role, type TomeKind,
 } from "../../../shared/constants";
 import { ringField, WATER } from "../../../shared/dungeon";
@@ -40,6 +40,7 @@ interface MonScratch {
   brood?: number;                        // repaire : s avant la prochaine fournée
   ox?: number; oy?: number;              // rejeton : dernière position hors de la salle d'entrée
   champ?: boolean;                       // champion (mini-boss posé par le Maître)
+  native?: boolean;                      // habitant du donjon (meute native, gardien d'un coffre à clé) : pas au Maître
   spT?: number;                          // champion : s avant son attaque spéciale
   raiseT?: number;                       // Roi des os : s avant de relever des squelettes
   master?: string;                       // squelette relevé par un Roi des os : id de son maître
@@ -114,6 +115,14 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   ps = new Map<string, ProjScratch>();
   chestItems = new Map<string, Gear | "potion">();
   mimics = new Map<string, number>();     // coffre piégé → s avant son prochain tressaillement (jamais dans l'état partagé)
+  // ── Portes scellées, coffres à clé, habitants du donjon (08/12) ──
+  leverDoors = new Map<string, { i: number; t: number }[]>();   // levier → tuiles de sa porte scellée (terrain d'origine)
+  vaultPlan: { pid: string; x: number; y: number; room: number }[] = [];
+  vaults = new Map<string, Set<string>>();                      // coffre à clé → ses gardiens
+  natives = new Set<string>();
+  nativeT = 0;
+  nativeTarget = 0;
+  hintAt = new Map<string, number>();
   mimicLoot = new Map<string, { item: Gear | "potion" | null; gold: boolean }>();   // mimique réveillée → butin rendu à sa mort
   roomT = new Map<string, number>();    // temps passé par un héros sur une salle (clé « salle:héros »)
   as = new Map<string, AllyScratch>();  // chevaliers libérés
@@ -225,6 +234,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // Raccourci réservé aux tests automatiques (jamais actif en partie normale)
     if (process.env.CDD_TEST === "1") this.onMessage("test", (_c, m: any) => {
       if (m?.gates) this.openGates();
+      if (m?.unseal) for (const fid of [...this.leverDoors.keys()]) this.unseal(fid);
+      if (typeof m?.keys === "number") this.state.rg.keys = m.keys;
       if (this.state.phase === "run" && typeof m?.heart === "number") this.openGates(), this.damageHeart(Math.max(0, this.state.heart.hp - m.heart), false);
       if (typeof m?.time === "number") this.state.timer = m.time;
       if (isBoss(m?.bossKind)) this.state.bossKind = m.bossKind;
@@ -476,6 +487,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       s.features.set(this.newId("f"), f);
     }
     this.altarT.clear(); this.healAcc.clear(); this.roomT.clear();
+    this.setupKeys(d);
 
     let i = 0;
     s.players.forEach((p, id) => {
@@ -552,7 +564,179 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.spawnMonster(k, x, y, false);
       });
     });
+    this.spawnVaultGuards();
+    this.spawnNatives();
     this.broadcast("fx", { t: "go" });
+  }
+
+  // ── Portes scellées des leviers et coffres à clé (08/12) ─────
+  /** Ferme chaque arène de levier par une porte scellée (si cela ne coupe aucune autre salle), et pose autant de coffres à clé. */
+  setupKeys(d: Dungeon) {
+    const s = this.state, g = this.grid!, W = g.w;
+    this.leverDoors.clear(); this.vaultPlan = []; this.vaults.clear(); this.hintAt.clear();
+    s.rg.keys = 0;
+    const ec = roomCenter(d.rooms[d.entrance]);
+    const openT = () => g.tiles.map((t) => (t === GATE ? FLOOR : t));
+    const fromE = bfs(new Grid(W, g.h, openT()), [ec]);
+    const levers: { fid: string; f: Feature; ri: number }[] = [];
+    s.features.forEach((f, fid) => {
+      if (f.kind !== "lever") return;
+      const ri = d.rooms.findIndex((r) => r.x === f.rx && r.y === f.ry && r.w === f.rw && r.h === f.rh);
+      if (ri >= 0) levers.push({ fid, f, ri });
+    });
+    const leverRoom = new Set(levers.map((l) => l.ri));
+    for (const L of levers) {
+      const r = d.rooms[L.ri], ring: number[] = [];
+      for (let y = r.y - 1; y <= r.y + r.h; y++) for (let x = r.x - 1; x <= r.x + r.w; x++)
+        if (!tileInRect(x, y, r) && g.isFloor(x, y)) ring.push(y * W + x);
+      if (!ring.length) continue;
+      // jamais au prix d'une autre salle coupée de l'entrée (grilles du cœur supposées levées)
+      const test = new Grid(W, g.h, openT());
+      for (const i of ring) test.tiles[i] = WALL;
+      for (const ds of this.leverDoors.values()) for (const x of ds) test.tiles[x.i] = WALL;
+      const reach = bfs(test, [ec]);
+      const ok = d.rooms.every((o, i) => leverRoom.has(i) || reach[roomCenter(o).ty * W + roomCenter(o).tx] >= 0);
+      if (!ok) continue;
+      this.leverDoors.set(L.fid, ring.map((i) => ({ i, t: g.tiles[i] })));
+      let main = ring[0];
+      for (const i of ring) if (fromE[i] >= 0 && (fromE[main] < 0 || fromE[i] < fromE[main])) main = i;
+      for (const i of ring) g.tiles[i] = GATE;
+      L.f.lock = 1; L.f.kx = (main % W + 0.5) * TILE; L.f.ky = (Math.floor(main / W) + 0.5) * TILE;
+    }
+    s.tiles = g.toString();
+    // coffres à clé : un par porte, dans des salles ordinaires de l'anneau des carrefours, bien réparties
+    const reach = bfs(g, [ec]);
+    const special = new Set(d.special.map((sp) => sp.room));
+    const cands = d.rooms.map((r, i) => ({ r, i, c: roomCenter(r) })).filter(({ r, i, c }) =>
+      i !== d.entrance && i !== d.heartRoom && !special.has(i) && r.w >= 5 && r.h >= 5 && reach[c.ty * W + c.tx] >= 0
+      && Math.hypot(c.tx - ec.tx, c.ty - ec.ty) > 10);
+    const ringOf = (c: { tx: number; ty: number }) => this.rings[c.ty * W + c.tx] ?? 1;
+    const picked: { tx: number; ty: number }[] = [ec, ...levers.map((l) => roomCenter(d.rooms[l.ri]))];
+    for (let k = 0; k < this.leverDoors.size; k++) {
+      let best = -1, bs = -Infinity;
+      cands.forEach((o, j) => {
+        const dmin = Math.min(...picked.map((q) => Math.hypot(o.c.tx - q.tx, o.c.ty - q.ty)));
+        const sc = dmin + (ringOf(o.c) === 1 ? 30 : 0) + Math.min(o.r.w * o.r.h, 120) * 0.05;
+        if (sc > bs) { bs = sc; best = j; }
+      });
+      if (best < 0) break;
+      const o = cands.splice(best, 1)[0];
+      picked.push(o.c);
+      let tx = o.c.tx, ty = o.c.ty;
+      if (!g.isFloor(tx, ty) || g.tileAt(tx, ty) !== FLOOR) {
+        for (let rr = 1; rr < 4; rr++) for (let dy = -rr; dy <= rr; dy++) for (let dx = -rr; dx <= rr; dx++)
+          if (g.tileAt(o.c.tx + dx, o.c.ty + dy) === FLOOR && (tx === o.c.tx && ty === o.c.ty)) { tx = o.c.tx + dx; ty = o.c.ty + dy; }
+      }
+      // pas deux coffres sur la même case
+      for (const [pid, pk] of [...s.pickups.entries()]) if (Math.floor(pk.x / TILE) === tx && Math.floor(pk.y / TILE) === ty) { s.pickups.delete(pid); this.chestItems.delete(pid); }
+      const id = this.newId("c");
+      const pk = new Pickup();
+      pk.kind = "chest_key"; pk.x = (tx + 0.5) * TILE; pk.y = (ty + 0.5) * TILE;
+      s.pickups.set(id, pk);
+      this.vaultPlan.push({ pid: id, x: pk.x, y: pk.y, room: o.i });
+    }
+    // trop peu de coffres (petite carte) : les portes sans clé restent ouvertes
+    while (this.leverDoors.size > this.vaultPlan.length) {
+      const fid = [...this.leverDoors.keys()].pop()!;
+      this.unseal(fid, false);
+    }
+  }
+
+  /** Ouvre la porte scellée d'un levier. */
+  unseal(fid: string, fx = true) {
+    const s = this.state, g = this.grid!, f = s.features.get(fid), doors = this.leverDoors.get(fid);
+    this.leverDoors.delete(fid);
+    if (f) f.lock = 0;
+    if (!doors) return;
+    for (const x of doors) if (g.tiles[x.i] === GATE) g.tiles[x.i] = x.t;
+    s.tiles = g.toString();
+    this.flowTimer = 0;
+    if (fx && f) this.broadcast("fx", { t: "unlock", x: f.kx, y: f.ky });
+  }
+
+  /** Les gardiens des coffres à clé : des champions natifs (pas au Maître) et leur escorte. */
+  spawnVaultGuards() {
+    const s = this.state, nh = Math.max(1, this.countRole("hero"));
+    this.vaultPlan.forEach((v, n) => {
+      if (!s.pickups.has(v.pid)) return;
+      const ids = new Set<string>();
+      const nG = KEYS.guards[Math.min(KEYS.guards.length - 1, nh - 1)];
+      const kinds: MonsterKind[] = [];
+      for (let k = 0; k < nG; k++) kinds.push(CHAMP_IDS[(n + k) % CHAMP_IDS.length]);
+      kinds.push(...KEYS.escort);
+      kinds.forEach((k, i) => {
+        const a = (i / kinds.length) * Math.PI * 2 + n, rad = isChamp(k) ? 46 : 70;
+        let x = v.x + Math.cos(a) * rad, y = v.y + Math.sin(a) * rad;
+        if (this.grid!.circleHitsWall(x, y, MONSTERS[k].radius) || !this.grid!.isFloorAt(x, y)) { x = v.x + Math.cos(a) * 20; y = v.y + Math.sin(a) * 20; }
+        const id = this.spawnMonster(k, x, y, false, true);
+        const sc = this.ms.get(id)!;
+        sc.native = true;
+        if (isChamp(k)) {
+          const mo = s.monsters.get(id)!;
+          mo.hp = mo.maxHp = Math.round(MONSTERS[k].hp * KEYS.champHp * (1 + CHAMP.hpPerExtraHero * (nh - 1)));
+          sc.champ = true; sc.spT = 2; sc.raiseT = 4; sc.hits = new Set();
+        }
+        ids.add(id);
+      });
+      this.vaults.set(v.pid, ids);
+    });
+  }
+
+  // ── Habitants du donjon (08/12) : les héros progressent même face à un Maître lent ──
+  nativeRooms(minDist: number) {
+    const d = this.dungeon!, s = this.state, g = this.grid!;
+    const special = new Set(d.special.map((sp) => sp.room)), vaultRooms = new Set(this.vaultPlan.map((v) => v.room));
+    return d.rooms.map((r, i) => ({ r, i, c: roomCenter(r) })).filter(({ r, i, c }) => {
+      if (i === d.entrance || i === d.heartRoom || special.has(i) || vaultRooms.has(i) || r.w < 4 || r.h < 4) return false;
+      if (!g.isFloor(c.tx, c.ty)) return false;
+      const x = (c.tx + 0.5) * TILE, y = (c.ty + 0.5) * TILE;
+      let ok = true;
+      s.players.forEach((p) => { if ((p.role === "hero" || p.role === "ally") && Math.hypot(p.x - x, p.y - y) < minDist) ok = false; });
+      if (Math.hypot(x - s.entranceX, y - s.entranceY) < 12 * TILE) ok = false;
+      return ok;
+    });
+  }
+
+  spawnPack(c: { tx: number; ty: number }) {
+    const g = this.grid!;
+    NATIVE.pack.forEach((k, i) => {
+      const a = (i / NATIVE.pack.length) * Math.PI * 2 + Math.random();
+      let x = (c.tx + 0.5) * TILE + Math.cos(a) * 30, y = (c.ty + 0.5) * TILE + Math.sin(a) * 30;
+      if (g.circleHitsWall(x, y, MONSTERS[k].radius) || !g.isFloorAt(x, y)) { x = (c.tx + 0.5) * TILE; y = (c.ty + 0.5) * TILE; }
+      const id = this.spawnMonster(k, x, y, false, true);
+      this.ms.get(id)!.native = true;
+      this.natives.add(id);
+    });
+  }
+
+  spawnNatives() {
+    this.natives.clear();
+    const nh = Math.max(1, this.countRole("hero"));
+    const packs = NATIVE.packs[Math.min(NATIVE.packs.length - 1, nh - 1)];
+    this.nativeTarget = packs * NATIVE.pack.length;
+    this.nativeT = NATIVE.refill;
+    const rooms = this.nativeRooms(NATIVE.hide);
+    for (let k = 0; k < packs && rooms.length; k++) this.spawnPack(rooms.splice(Math.floor(Math.random() * rooms.length), 1)[0].c);
+  }
+
+  updateNatives(dt: number) {
+    if (this.gatesOpen) return;
+    this.nativeT -= dt;
+    if (this.nativeT > 0) return;
+    this.nativeT = NATIVE.refill;
+    for (const id of [...this.natives]) if (!this.state.monsters.has(id)) this.natives.delete(id);
+    if (this.natives.size > this.nativeTarget - NATIVE.pack.length) return;
+    if (this.state.monsters.size >= GAME.maxMonsters - 6) return;
+    const rooms = this.nativeRooms(NATIVE.hide);
+    if (rooms.length) this.spawnPack(rooms[Math.floor(Math.random() * rooms.length)].c);
+  }
+
+  /** Message à un seul héros, pas plus d'une fois toutes les quelques secondes. */
+  hint(hid: string, k: string, m: string) {
+    const key = `${hid}:${k}`, t = this.hintAt.get(key) ?? -99;
+    if (this.elapsed - t < 5) return;
+    this.hintAt.set(key, this.elapsed);
+    this.clients.find((c) => c.sessionId === hid)?.send("err", { m });
   }
 
   endGame(winner: "heroes" | "dm", why: "heart" | "time" | "invasion" = winner === "heroes" ? "heart" : "time") {
@@ -758,7 +942,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // Mimique : on vise un coffre, et c'est sa position qui compte pour toutes les vérifications
     if (m.a === "mimic") {
       const pk = typeof m.id === "string" ? s.pickups.get(m.id) : undefined;
-      if (!pk || pk.kind === "potion") return err("Vise un coffre fermé.");
+      if (!pk || pk.kind === "potion" || pk.kind === "chest_key") return err(pk?.kind === "chest_key" ? "Pas le coffre à clé : il est déjà gardé." : "Vise un coffre fermé.");
       m = { a: "mimic", id: m.id, x: pk.x, y: pk.y };
     }
 
@@ -1189,7 +1373,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const s = this.state;
     if (!isChamp(k)) return;
     let n = 0;
-    s.monsters.forEach((m) => { if (isChamp(m.kind)) n++; });
+    s.monsters.forEach((m, id) => { if (isChamp(m.kind) && !this.ms.get(id)?.native) n++; });
     const max = champMax(s.dmLevel) + (s.doctrine === "warlord" ? 1 : 0);
     if (n >= max) return err(`Pas plus de ${max} champion${max > 1 ? "s" : ""} à la fois${max < 3 ? " (monte de niveau pour en avoir plus)" : ""}.`);
     if (!isPrep && s.cdChamp > 0) return err(`Prochain champion dans ${Math.ceil(s.cdChamp)} s.`);
@@ -1543,6 +1727,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.updateProjectiles(dt);
         this.updateZones(dt);
         this.updateFeatures(dt);
+        this.updateNatives(dt);
         this.updateTraps(dt);
         this.updateTerrain(dt);
         this.updateMimics(dt);
@@ -2187,7 +2372,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
     const killerP = this.state.players.get(killer);
     if (m.kind === "lair") this.broadcast("fx", { t: "lairdown", x: m.x, y: m.y, k: m.sub });
-    if (this.state.phase === "run") this.stats.dm.lost += m.kind === "lair" || isBoss(m.kind) ? 0 : 1;
+    if (this.state.phase === "run") this.stats.dm.lost += m.kind === "lair" || isBoss(m.kind) || sc.native ? 0 : 1;
     if (killerP?.role === "hero" && m.kind === "lair") heroStat(this.stats, killer).lairs++;
     if (sc.champ) {
       this.broadcast("fx", { t: "champdown", x: m.x, y: m.y, k: m.kind });
@@ -2746,6 +2931,22 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   updateFeatures(dt: number) {
     const s = this.state;
     s.features.forEach((f, fid) => {
+      if (f.kind === "lever" && f.lock) {
+        // porte scellée : un héros qui la touche l'ouvre avec une clé, sinon on lui dit où en trouver
+        const doors = this.leverDoors.get(fid);
+        if (!doors) { f.lock = 0; return; }
+        const W = this.grid!.w;
+        s.players.forEach((p, hid) => {
+          if (!f.lock || p.role !== "hero" || !p.alive) return;
+          const near = doors.some((x) => Math.hypot(p.x - (x.i % W + 0.5) * TILE, p.y - (Math.floor(x.i / W) + 0.5) * TILE) < KEYS.door);
+          if (!near) return;
+          if (s.rg.keys <= 0) { this.hint(hid, "door", "Porte scellée : il faut une clé. Les coffres à clé sont gardés par des champions."); return; }
+          s.rg.keys--;
+          this.unseal(fid);
+          this.tell(`${p.name} ouvre la porte scellée d'un levier.`, "unlock");
+        });
+        return;
+      }
       if (f.kind === "lever" && f.v >= 2) this.leverAfter(f, fid, dt);
       else if (f.kind === "lever" && f.v < 2) {
         // Levier : un héros (ou plusieurs, plus vite) reste à côté ; la progression retombe s'il s'en va
@@ -2941,6 +3142,16 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           this.broadcast("fx", { t: "heal", id: hid, x: h.x, y: h.y - 20, v, src: "orb" });
         } else if (this.mimics.has(pid)) {
           this.wakeMimic(pid, pk, hid, h);
+          continue;
+        } else if (pk.kind === "chest_key") {
+          // coffre à clé : scellé tant que ses gardiens sont debout
+          const guards = this.vaults.get(pid);
+          if (guards && [...guards].some((id) => s.monsters.has(id))) { this.hint(hid, "vault", "Coffre scellé : abattez d'abord ses gardiens."); continue; }
+          s.pickups.delete(pid); this.vaults.delete(pid);
+          s.rg.keys++;
+          heroStat(this.stats, hid).chests++;
+          this.broadcast("fx", { t: "key", id: hid, x: pk.x, y: pk.y, n: s.rg.keys });
+          this.tell(`${h.name} arrache une clé à ses gardiens.`, "key");
           continue;
         } else {
           if (pk.kind === "item") {
