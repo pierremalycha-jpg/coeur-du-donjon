@@ -97,12 +97,14 @@ export function installMinimap(scene: GameScene) {
   const seenAt = (x: number, y: number) => role !== "hero" || !!explored[Math.floor(y / TILE) * w + Math.floor(x / TILE)];
 
   function setBig(on: boolean) {
+    // héros : en refermant la fiche au clavier, la vue FPS reprend la souris sans clic de plus
+    if (big && !on && role === "hero" && scene.fps.active) scene.fps.requestLock();
     big = on;
     box.classList.toggle("big", on);
     body.classList.toggle("mm-big", on);
     legend.innerHTML = !on ? "" : role === "dm"
       ? `<span><i class="lg hero"></i>Héros</span><span><i class="lg mon"></i>Monstres</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg mimic"></i>Mimiques</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg scout"></i>Pillards</span><span class="hint">Clic : y aller · Tab : fermer</span>`
-      : `<span><i class="lg me"></i>Toi</span><span><i class="lg hero"></i>Équipe</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg scout"></i>Pillards</span><span><i class="lg exit"></i>Sortie</span><span class="hint">Tab : fermer</span>`;
+      : `<span><i class="lg me"></i>Toi</span><span><i class="lg hero"></i>Équipe</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg scout"></i>Pillards</span><span><i class="lg exit"></i>Sortie</span><span class="hint">Tab : fermer la fiche</span>`;
   }
 
   // Tab : agrandir / réduire ; Échap ferme la grande carte avant le menu de pause
