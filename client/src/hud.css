@@ -292,3 +292,19 @@ body #minimap.big { border: 18px solid transparent; border-image: url(/ui/velvet
 /* barre du Maître (beaucoup d'emplacements) : cadre plus fin, emplacements un peu plus petits */
 .dm-bars { border-width: 18px; border-image: url(/ui/velvet/panel.png) 52 fill / 18px / 6px stretch; }
 #palette .slot, #dm-orders .slot { width: 52px; height: 52px; }
+
+/* ─────────────────────────────────────────────────────────────
+   Vue FPS épurée (08/12) : l'essentiel seulement. Le cœur et le
+   gardien n'ont de barre qu'à proximité ; l'invasion n'apparaît
+   que quand des pillards fuient ; équipe et mini-carte discrètes.
+   ───────────────────────────────────────────────────────────── */
+body.fps:not(.near-heart) #top .bar.heart, body.fps:not(.near-heart) #boss-bar { display: none; }
+body.fps:not(.inv-live) #invasion { display: none; }
+body.fps #timer { transform: scale(.82); transform-origin: top center; margin-bottom: -6px; }
+body.fps #objective { padding: 0 8px; font-size: 12px; background: none; border: none; box-shadow: none; }
+body.fps #hh-gear { display: none; }
+body.fps #team { top: 10px; left: 10px; gap: 3px; opacity: .85; }
+body.fps #team li { width: 150px; padding: 2px 6px; font-size: 11px; background: rgba(10, 8, 12, .45); }
+body.fps #team li .bar { height: 4px; margin-top: 2px; }
+body.fps #team li.dmline { display: none; }
+body.fps #minimap:not(.big) { width: 168px; opacity: .88; }

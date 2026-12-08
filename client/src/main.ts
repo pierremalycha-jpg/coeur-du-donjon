@@ -954,6 +954,11 @@ function updateHud() {
     : `Cœur du donjon — ${Math.ceil(s.heart.hp)} / ${s.heart.maxHp}`;
   renderObjective(s, !!boss, me?.role);
   renderInvasion(s, me?.role);
+  // Interface épurée en FPS : la vie du cœur (et du gardien) n'apparaît qu'aux abords du cœur,
+  // l'invasion seulement quand des pillards ont fui ou courent vers la sortie
+  const nearHeart = me?.role === "dm" || (!!me && Math.hypot(me.x - s.heart.x, me.y - s.heart.y) < 12 * 32);
+  body.classList.toggle("near-heart", nearHeart || (!!boss && Math.hypot((me?.x ?? 0) - boss.x, (me?.y ?? 0) - boss.y) < 12 * 32));
+  body.classList.toggle("inv-live", s.invasion > 0 || $("invasion").classList.contains("alert"));
   renderSiege(s, me);
   const bb = $("boss-bar");
   bb.classList.toggle("show", !!boss);
