@@ -30,7 +30,9 @@ import { preloadFx, makeFxAnims, playFx, hasFx } from "./vfx";
 /** Durée du geste d'attaque des héros (pixel art). */
 const HERO_ATK_T = 0.32;
 /** Hauteur du pixel art dans la vue du Maître, rapportée à l'ancien dessin. */
-const ART_DM_K = 1.15;
+const ART_DM_K = 1.35;
+/** Le cœur trône sur son piédestal (08/12) : décalage vers le haut dans la vue de dessus (px). */
+const HEART_LIFT = 26;
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
 export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave" | "champ" | "throw" | "annex" | "herse"; k: string; label: string; key: string; id?: string }
@@ -125,6 +127,8 @@ interface HeroView {
   body: Phaser.GameObjects.Image;
   sword: Phaser.GameObjects.Image;
   aura: Phaser.GameObjects.Graphics;
+  /** Anneau au sol à la couleur du joueur : on repère les héros d'un coup d'œil, surtout dans la vue du Maître. */
+  ring: Phaser.GameObjects.Graphics;
   auraR: number;
   cls: string;
   label: Phaser.GameObjects.Text;
@@ -228,6 +232,7 @@ export class GameScene extends Phaser.Scene {
   /** Coffres piégés (Mimiques) : seul le Maître en reçoit la liste. */
   mimicIds = new Set<string>();
   heartRing!: Phaser.GameObjects.Graphics;
+  heartRoomG?: Phaser.GameObjects.Graphics;
   heartLastHp = 0;
   heartFlash = 0;
   lightImg!: Phaser.GameObjects.Image;
@@ -620,9 +625,10 @@ export class GameScene extends Phaser.Scene {
     const W = s.mapW * TILE, H = s.mapH * TILE;
     this.textures.get("map").setFilter(Phaser.Textures.FilterMode.NEAREST); // tuiles nettes au zoom
     this.mapImg = this.add.image(0, 0, "map").setOrigin(0).setDepth(0);
-    this.heartGlow = this.add.image(s.heart.x, s.heart.y - 14, "glow").setDepth(9).setBlendMode(Phaser.BlendModes.ADD).setTint(0xff3050).setScale(2.4);
-    this.heartImg = this.add.image(s.heart.x, s.heart.y - 10, "heart").setDepth(10);
+    this.heartGlow = this.add.image(s.heart.x, s.heart.y - HEART_LIFT - 4, "glow").setDepth(9).setBlendMode(Phaser.BlendModes.ADD).setTint(0xff3050).setScale(2.4);
+    this.heartImg = this.add.image(s.heart.x, s.heart.y - HEART_LIFT, "heart").setDepth(10);
     this.heartLastHp = s.heart.hp;
+    this.buildHeartRoom(s);
     this.lastTiles = s.tiles;
     if (!this.textures.exists("gate")) {
       // herse : barreaux de fer sur fond sombre
@@ -833,8 +839,63 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.setZoom(this.heroZoom());
   }
 
+  /**
+   * Chambre du cœur (08/12, « à la Dungeon Keeper ») : piédestal sous le cœur, cercle de runes au sol,
+   * flammes rouges sur les quatre piliers. Visible dans les deux vues (les images passent aussi en FPS).
+   */
+  buildHeartRoom(s: any) {
+    if (!this.textures.exists("pedestal")) {
+      const c = document.createElement("canvas"); c.width = 72; c.height = 52;
+      const g = c.getContext("2d")!;
+      const R = (x: number, y: number, w: number, h: number, col: string) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+      // marche basse
+      R(2, 34, 68, 16, "#140c14"); R(4, 34, 64, 14, "#2c1c2c"); R(4, 30, 64, 6, "#4e3348"); R(4, 30, 64, 1, "#7a5470");
+      R(4, 46, 64, 2, "#0a060a"); for (let x = 10; x < 66; x += 12) R(x, 37, 1, 10, "#1a101a");
+      R(4, 36, 64, 1, "#b8864a");
+      // fût
+      R(14, 16, 44, 20, "#120a12"); R(16, 16, 40, 18, "#38223a"); R(16, 12, 40, 6, "#64405c"); R(16, 12, 40, 1, "#9a6a88");
+      R(16, 22, 40, 2, "#8a1830"); R(16, 23, 40, 1, "#ff5070");
+      for (const x of [22, 34, 46]) { R(x, 26, 4, 6, "#1c101c"); R(x + 1, 27, 2, 4, "#b02040"); }
+      // coupe où repose le cœur
+      R(22, 6, 28, 8, "#140c14"); R(24, 6, 24, 6, "#7a5470"); R(24, 6, 24, 1, "#c89ab8"); R(26, 10, 20, 2, "#3a2238");
+      this.textures.addCanvas("pedestal", c);
+    }
+    const hx = s.heart.x, hy = s.heart.y, ct = { tx: Math.floor(hx / TILE), ty: Math.floor(hy / TILE) };
+    // cercle de runes
+    const g = this.add.graphics().setDepth(1.2);
+    g.fillStyle(0x3a0812, 0.35).fillCircle(hx, hy, 3.3 * TILE);
+    g.lineStyle(4, 0x5a0c1c, 0.95).strokeCircle(hx, hy, 3.3 * TILE);
+    g.lineStyle(2, 0xff5070, 0.75).strokeCircle(hx, hy, 3.3 * TILE);
+    g.lineStyle(1.5, 0xff5070, 0.5).strokeCircle(hx, hy, 2.7 * TILE);
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4, x = hx + Math.cos(a) * 3 * TILE, y = hy + Math.sin(a) * 3 * TILE;
+      g.fillStyle(0xff6080, 0.85).fillTriangle(x - 5, y, x, y - 7, x + 5, y).fillTriangle(x - 5, y, x, y + 7, x + 5, y);
+    }
+    this.heartRoomG = g;
+    // piédestal (aussi dans la vue FPS, le cœur flotte juste au-dessus)
+    const ped = this.add.image(hx, hy + 16, "pedestal").setOrigin(0.5, 1).setDepth(9.5);
+    this.decoImgs.push(ped);
+    this.fpsExtras.push({ img: ped, gx: hx, gy: hy + 1, size: 0.55, shadow: 30 });
+    // flammes rouges sur les piliers de la chambre
+    for (const [dx, dy] of [[-4, -3], [4, -3], [-4, 3], [4, 3]]) {
+      const tx = ct.tx + dx, ty = ct.ty + dy;
+      if (this.grid!.tileAt(tx, ty) !== WALL || !this.grid!.isFloor(tx, ty + 1)) continue;
+      const x = tx * TILE + TILE / 2, y = ty * TILE + 22;
+      const gl = this.add.image(x, y - 10, "glow_w").setDepth(1).setBlendMode(Phaser.BlendModes.ADD).setTint(0xff3050).setScale(2.2).setAlpha(0.8);
+      this.tweens.add({ targets: gl, alpha: { from: 0.55, to: 0.85 }, scale: { from: 2, to: 2.4 }, duration: 180 + Math.random() * 160, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+      this.torchGlows.push(gl);
+      if (this.textures.exists("torch_a0")) {
+        const img = this.add.image(x, y, "torch_a0").setOrigin(0.5, 1).setDepth(1.5).setTint(0xff7090);
+        (img as any).animT = Math.random() * 7;
+        this.torchImgs.push(img);
+        this.fpsExtras.push({ img, gx: x, gy: ty * TILE + TILE + 3, z: () => 0.3, size: 0.42 });
+      }
+    }
+  }
+
   /** keepLock : reconstruction pour un nouveau niveau, la vue FPS garde la souris capturée. */
   clearWorld(keepLock = false) {
+    this.heartRoomG?.destroy(); this.heartRoomG = undefined;
     this.fps.deactivate(keepLock);
     this.mapImg?.destroy(); this.mapImg = undefined;
     this.fog?.destroy(); this.fog = undefined;
@@ -1133,8 +1194,11 @@ export class GameScene extends Phaser.Scene {
         const label = this.add.text(0, -31, p.name, { fontFamily: PIXEL_FONT, fontSize: "12px", color: "#fff", stroke: "#000", strokeThickness: 3, resolution: 2 }).setOrigin(0.5);
         if (ally) aura.fillStyle(0x70e090, 0.18).fillEllipse(0, 12, 30, 10).lineStyle(1.5, 0x80f0a0, 0.6).strokeEllipse(0, 12, 30, 10);
         const bar = this.add.graphics();
-        const c = this.add.container(p.x, p.y, [aura, sword, body, bar, label]).setDepth(20);
-        v = { c, body, sword, aura, auraR: 0, cls: p.cls, label, bar, rx: p.x, ry: p.y, swingT: 0, swingDir: 1, swingAim: 0, finisher: false, lastHp: p.hp, flashUntil: 0, key, px: p.x, py: p.y, walkT: 0, front: false, hurtT: 0, ghostT: 0, stepT: 0, dashing: false,
+        const ring = this.add.graphics();
+        const rc = ally ? 0x80f0a0 : HERO_COLORS[p.color % HERO_COLORS.length];
+        ring.fillStyle(rc, 0.22).fillEllipse(0, 13, 34, 12).lineStyle(2.5, 0x000000, 0.7).strokeEllipse(0, 13, 37, 14).lineStyle(2, rc, 1).strokeEllipse(0, 13, 34, 12);
+        const c = this.add.container(p.x, p.y, [ring, aura, sword, body, bar, label]).setDepth(20);
+        v = { c, body, sword, aura, ring, auraR: 0, cls: p.cls, label, bar, rx: p.x, ry: p.y, swingT: 0, swingDir: 1, swingAim: 0, finisher: false, lastHp: p.hp, flashUntil: 0, key, px: p.x, py: p.y, walkT: 0, front: false, hurtT: 0, ghostT: 0, stepT: 0, dashing: false,
           dir: "down", faceX: 1, aimHold: 0, mvx: 0, mvy: 0, wAng: Math.PI / 2, turnT: 0, spawnT: 0, wasAlive: p.alive };
         this.heroes.set(id, v);
         if (id === this.me) this.cameras.main.startFollow(c, true, 0.18, 0.18);
@@ -1276,6 +1340,7 @@ export class GameScene extends Phaser.Scene {
         }
       }
       v.aura.setVisible(p.alive);
+      v.ring.setVisible(p.alive);
 
       // états visuels
       const dashing = id === this.me && this.role === "hero" ? this.pred.dashT > 0 : p.dashT > 0;
@@ -1773,6 +1838,7 @@ export class GameScene extends Phaser.Scene {
         const img = this.add.image(p.x, p.y, p.kind === "potion" || orb ? "potion" : "chest").setDepth(4);
         if (orb) img.setTint(0xff3048).setScale(0.75);   // orbe de vie : petite fiole rouge vif
         if (p.kind === "chest_gold") img.setTint(0xffe080).setScale(1.12);   // coffre de la salle au trésor : objet rare
+        if (p.kind === "chest_key") img.setTint(0x8fe6ff).setScale(1.35);   // coffre à clé (gardé) : il ouvre la porte d'un levier
         return img;
       },
       (img, p, id) => {
@@ -1783,6 +1849,7 @@ export class GameScene extends Phaser.Scene {
           if (mim !== (img.texture.key === "mon_mimic_1")) img.setTexture(mim ? "mon_mimic_1" : "chest");
           if (mim) img.setTint(0xe0b0ff).setScale(1 + 0.05 * Math.sin(this.time.now / 300));
           else if (p.kind === "chest_gold") img.setTint(0xffe080).setScale(1.12);
+          else if (p.kind === "chest_key") img.setTint(0x8fe6ff).setScale(1.35);
           else img.clearTint().setScale(1);
         }
         const vis = this.heroCanSee(p.x, p.y);
@@ -1790,6 +1857,7 @@ export class GameScene extends Phaser.Scene {
         if (vis && p.kind === "item" && ((img as any).rar ?? 0) >= 2 && Math.random() < dt * 1.5) this.ember(p.x, p.y - 2, RARITY_COLORS[(img as any).rar], 22);
         if (vis && p.kind === "orb" && Math.random() < dt * 5) this.ember(p.x, p.y - 2, 0xff4060, 18);
         if (vis && p.kind === "chest_gold" && Math.random() < dt * 4) this.ember(p.x, p.y - 4, 0xffe080, 26);
+        if (vis && p.kind === "chest_key" && Math.random() < dt * 7) this.ember(p.x, p.y - 4, 0x8fe6ff, 34);
       });
   }
 

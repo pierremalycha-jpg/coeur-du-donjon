@@ -7,10 +7,10 @@
 //  reste juste dans les dédales.
 // ─────────────────────────────────────────────────────────────
 import { TILE } from "../../shared/constants";
-import { GATE, LAVA, WATER, lineOfSight, type Grid } from "../../shared/dungeon";
+import { LAVA, WATER, lineOfSight, type Grid } from "../../shared/dungeon";
 
 export interface GuideTarget {
-  kind: "lever" | "heart";
+  kind: "lever" | "heart" | "key" | "door";
   id: string;
   x: number; y: number;       // px du jeu
   /** Distance à pied (tuiles) ; Infinity si aucun chemin. */
@@ -89,17 +89,26 @@ export class FpsGuide {
   /** Objectif du moment pour un héros en (x, y). */
   update(g: Grid, state: any, x: number, y: number): GuideInfo {
     const levers: { id: string; x: number; y: number }[] = [];
+    const doors: { id: string; x: number; y: number }[] = [];
     let of = 0, done = 0;
     state.features?.forEach((f: any, id: string) => {
       if (f.kind !== "lever") return;
       of++;
-      if (f.v >= 2) done++; else levers.push({ id, x: f.x, y: f.y });
+      if (f.v >= 2) done++;
+      else if (f.lock) doors.push({ id, x: f.kx, y: f.ky });
+      else levers.push({ id, x: f.x, y: f.y });
     });
-    // grilles encore fermées : on cherche les leviers ; sinon (ou tous actionnés), le cœur
-    let gates = false;
-    for (let i = 0; i < g.tiles.length; i++) if (g.tiles[i] === GATE) { gates = true; break; }
-    const cands = gates && levers.length ? levers.map((l) => ({ kind: "lever" as const, ...l }))
-      : state.heart ? [{ kind: "heart" as const, id: "heart", x: state.heart.x, y: state.heart.y }] : [];
+    const keys: { id: string; x: number; y: number }[] = [];
+    state.pickups?.forEach((p: any, id: string) => { if (p.kind === "chest_key") keys.push({ id, x: p.x, y: p.y }); });
+    // portes scellées (08/12) : levier ouvert d'abord ; sinon, avec une clé, la porte ; sans clé, un coffre à clé
+    const left = levers.length + doors.length;
+    type C = { kind: GuideTarget["kind"]; id: string; x: number; y: number };
+    let cands: C[] = left === 0 || !(done < of)
+      ? (state.heart ? [{ kind: "heart", id: "heart", x: state.heart.x, y: state.heart.y }] : [])
+      : levers.length ? levers.map((l) => ({ kind: "lever" as const, ...l }))
+      : (state.rg?.keys ?? 0) > 0 ? doors.map((l) => ({ kind: "door" as const, ...l }))
+      : keys.map((k) => ({ kind: "key" as const, ...k }));
+    if (!cands.length && state.heart) cands = [{ kind: "heart", id: "heart", x: state.heart.x, y: state.heart.y }];
     const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE), here = ty * g.w + tx;
     let main: GuideTarget | null = null, bestF: Float32Array | null = null;
     for (const c of cands) {
@@ -107,7 +116,7 @@ export class FpsGuide {
       const walk = here >= 0 && here < f.length ? f[here] : INF;
       if (!main || walk < main.walk) { main = { ...c, walk: walk >= INF ? Infinity : walk, bearing: 0, trail: [] }; bestF = f; }
     }
-    const others = main?.kind === "heart" ? [] : levers.filter((l) => !main || l.id !== main.id).map((l) => ({ x: l.x, y: l.y, bearing: Math.atan2(l.y - y, l.x - x) }));
+    const others = main?.kind === "heart" ? [] : [...levers, ...doors].filter((l) => !main || l.id !== main.id).map((l) => ({ x: l.x, y: l.y, bearing: Math.atan2(l.y - y, l.x - x) }));
     if (!main) return { main, others, done, of };
     main.bearing = Math.atan2(main.y - y, main.x - x);
     if (bestF && Number.isFinite(main.walk)) {

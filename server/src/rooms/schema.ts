@@ -118,6 +118,8 @@ export const Feature = schema({
   rx: t.uint16().default(0), ry: t.uint16().default(0), rw: t.uint16().default(0), rh: t.uint16().default(0),
   chain: t.float32().default(0),          // levier : chaînes posées par les héros 0–1 (1 = enchaîné, insabotable)
   sab: t.float32().default(0),            // levier : sabotage du Maître en cours 0–1
+  lock: t.uint8().default(0),             // levier : 1 = arène fermée par une porte scellée (il faut une clé)
+  kx: t.float32().default(0), ky: t.float32().default(0),   // levier scellé : porte principale (px), pour la boussole
 }, "Feature");
 export type Feature = SchemaType<typeof Feature>;
 
@@ -185,6 +187,7 @@ export const Reign = schema({
   ranks: t.map("uint8"),                   // rang de chaque pouvoir (absent = I)
   cdSab: t.float32().default(0),           // recharge du Sabotage
   go: t.float32().default(0),              // salon : s avant le lancement (tout le monde est prêt), 0 = pas de compte à rebours
+  keys: t.uint8().default(0),              // clés en poche des héros (une ouvre la porte scellée d'un levier)
   chokes: t.string().default(""),          // seuils à herse « tx,ty;… » (milieux, en tuiles), désignés par le générateur
 }, "Reign");
 export type Reign = SchemaType<typeof Reign>;

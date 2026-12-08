@@ -140,7 +140,7 @@ body #minimap.big { border: 3px solid var(--rim); box-shadow: 0 0 0 1px #000, 0 
 body #minimap.big { width: min(80vw, calc(64vh * var(--ratio))); transform: translate(-50%, -60%); }
 
 /* Repaires : compteur et rang au-dessus du premier repaire */
-body #palette .slot > span.lair-badge { display: block; max-width: none; overflow: visible; position: absolute; left: 0; bottom: calc(100% + 4px); white-space: nowrap; z-index: 4; pointer-events: none;
+body #palette .slot > span.lair-badge, body #palette .fold > span.lair-badge { display: block; max-width: none; overflow: visible; position: absolute; left: 0; bottom: calc(100% + 4px); white-space: nowrap; z-index: 4; pointer-events: none;
   font: 700 11px/1 var(--font); color: #ecd3e0; text-shadow: 0 1px 2px #000, 0 0 3px #000; letter-spacing: .02em; }
 
 /* Récapitulatif du héros à côté du menu de pause */
@@ -300,11 +300,25 @@ body #minimap.big { border: 18px solid transparent; border-image: url(/ui/velvet
    ───────────────────────────────────────────────────────────── */
 body.fps:not(.near-heart) #top .bar.heart, body.fps:not(.near-heart) #boss-bar { display: none; }
 body.fps:not(.inv-live) #invasion { display: none; }
-body.fps #timer { transform: scale(.82); transform-origin: top center; margin-bottom: -6px; }
-body.fps #objective { padding: 0 8px; font-size: 12px; background: none; border: none; box-shadow: none; }
+/* FPS épuré (08/12) : chrono, puis la boussole (dessinée sous le chrono, elle porte l'objectif « Levier 2/3 · 24 m »),
+   puis seulement ce qui compte en ce moment : cœur et gardien aux abords du cœur, invasion quand elle est en cours */
+body.fps #timer { transform: scale(.78); transform-origin: top center; margin-bottom: 40px; }
+body.fps #objective { display: none; }
+
 body.fps #hh-gear { display: none; }
 body.fps #team { top: 10px; left: 10px; gap: 3px; opacity: .85; }
 body.fps #team li { width: 150px; padding: 2px 6px; font-size: 11px; background: rgba(10, 8, 12, .45); }
 body.fps #team li .bar { height: 4px; margin-top: 2px; }
 body.fps #team li.dmline { display: none; }
 body.fps #minimap:not(.big) { width: 168px; opacity: .88; }
+
+/* ── Barre du Maître allégée (08/12) : tiroirs Repaires et Pièges ── */
+#palette .fold { position: relative; display: flex; gap: 5px; align-items: flex-end; flex: none; }
+#palette .fold.grp { margin-left: 12px; }
+#palette .fold.grp::before { content: ""; position: absolute; left: -9px; top: 8px; bottom: 8px; width: 1px; background: var(--rim); }
+#palette .fold > .slot:not(.cur) { display: none; }
+#palette .fold:hover > .slot { display: flex; }
+#palette .fold > .slot.cur::before { content: "▴"; position: absolute; right: 3px; top: 0; z-index: 3; font-size: 11px; color: #d8c0ff; text-shadow: 0 1px 2px #000; }
+#palette .fold:hover > .slot.cur::before { content: none; }
+#palette .fold-tag { position: absolute; left: 0; bottom: calc(100% + 4px); white-space: nowrap; font: 600 10.5px/1 var(--font); color: #cdb9e6; text-shadow: 0 1px 2px #000; pointer-events: none; }
+#objective .keyc { margin-left: 8px; color: #9fe8ff; font-weight: 700; text-shadow: 0 0 6px rgba(120, 220, 255, .7), 0 1px 2px #000; }

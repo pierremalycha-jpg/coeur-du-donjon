@@ -2,7 +2,7 @@
 //  Génération procédurale du donjon + utilitaires de grille.
 //  Déterministe à partir d'une graine (seed).
 // ─────────────────────────────────────────────────────────────
-import { ARENA, BIOME_IDS, LAYOUT, MAP_H, MAP_W, ROOMS, TILE, SHAPE, type Biome, type FeatureKind } from "./constants";
+import { ARENA, BIOME_IDS, HEART_ROOM, LAYOUT, MAP_H, MAP_W, ROOMS, TILE, SHAPE, type Biome, type FeatureKind } from "./constants";
 
 export const WALL = 0;
 export const FLOOR = 1;
@@ -370,6 +370,35 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
     const d = dist[c.ty * w + c.tx];
     if (d > far) { far = d; heartRoom = i; }
   });
+  // Chambre du cœur (08/12) : on l'agrandit vers HEART_ROOM (centrée sur l'ancienne salle, sans toucher les autres),
+  // pour une vraie pièce où le cœur trône au centre, sur son piédestal, entre quatre piliers.
+  {
+    const r0 = rooms[heartRoom], c0 = roomCenter(r0);
+    let best = r0;
+    // la plus grande salle possible qui contient l'ancienne (centrée de préférence), loin des autres salles
+    const fits = (r: Rect) => r.x >= 2 && r.y >= 2 && r.x + r.w <= w - 2 && r.y + r.h <= h - 2
+      && !rooms.some((o, i) => i !== heartRoom && o.x - 2 < r.x + r.w && o.x + o.w + 2 > r.x && o.y - 2 < r.y + r.h && o.y + o.h + 2 > r.y);
+    search: for (let rw = Math.max(HEART_ROOM.w, r0.w); rw >= r0.w; rw--) {
+      for (let rh = Math.max(HEART_ROOM.h, r0.h); rh >= r0.h; rh--) {
+        const xs: number[] = [], ys: number[] = [];
+        for (let x = r0.x + r0.w - rw; x <= r0.x; x++) xs.push(x);
+        for (let y = r0.y + r0.h - rh; y <= r0.y; y++) ys.push(y);
+        const cx = c0.tx - (rw >> 1), cy = c0.ty - (rh >> 1);
+        xs.sort((a, b) => Math.abs(a - cx) - Math.abs(b - cx)); ys.sort((a, b) => Math.abs(a - cy) - Math.abs(b - cy));
+        for (const y of ys) for (const x of xs) {
+          const r = { x, y, w: rw, h: rh };
+          if (fits(r)) { best = r; break search; }
+        }
+      }
+    }
+    if (best !== r0) {
+      for (let y = best.y; y < best.y + best.h; y++) for (let x = best.x; x < best.x + best.w; x++) tiles[y * w + x] = FLOOR;
+      rooms[heartRoom] = best;
+    }
+    const hc = roomCenter(rooms[heartRoom]);
+    if (rooms[heartRoom].w >= 13 && rooms[heartRoom].h >= 11)
+      for (const [dx, dy] of [[-4, -3], [4, -3], [-4, 3], [4, 3]]) tiles[(hc.ty + dy) * w + hc.tx + dx] = WALL;
+  }
 
   // 4) Salles spéciales : trésor loin de l'entrée, fontaine à mi-chemin, autel ailleurs
   const others = rooms.map((r, i) => ({ i, d: dist[roomCenter(r).ty * w + roomCenter(r).tx] }))
@@ -749,7 +778,7 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
     return true;
   };
   const candRooms = rooms.map((_, i) => i).filter((i) => i !== entrance && i !== heartRoom && !isSpecial(i));
-  for (let k = 0, tries = 0; k < SHAPE.secrets && tries < 80; tries++) {
+  for (let k = 0, tries = 0; k < SHAPE.secrets && tries < 80 && candRooms.length; tries++) {
     const i = candRooms[ri(0, candRooms.length - 1)], r = rooms[i];
     const [dx, dy] = DIRS[ri(0, 3)];
     // porte au milieu du côté choisi, niche 3×3 à 2 tuiles derrière

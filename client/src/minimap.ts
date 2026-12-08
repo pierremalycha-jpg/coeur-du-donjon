@@ -103,7 +103,7 @@ export function installMinimap(scene: GameScene) {
     box.classList.toggle("big", on);
     body.classList.toggle("mm-big", on);
     legend.innerHTML = !on ? "" : role === "dm"
-      ? `<span><i class="lg hero"></i>Héros</span><span><i class="lg mon"></i>Monstres</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg mimic"></i>Mimiques</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg scout"></i>Pillards</span><span class="hint">Clic : y aller · Tab : fermer</span>`
+      ? `<span><i class="lg hero"></i>Héros</span><span><i class="lg mon"></i>Monstres</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg mimic"></i>Mimiques</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg key"></i>Clés et portes</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg scout"></i>Pillards</span><span class="hint">Clic : y aller · Tab : fermer</span>`
       : `<span><i class="lg me"></i>Toi</span><span><i class="lg hero"></i>Équipe</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg scout"></i>Pillards</span><span><i class="lg exit"></i>Sortie</span><span class="hint">Tab : fermer la fiche</span>`;
   }
 
@@ -172,7 +172,9 @@ export function installMinimap(scene: GameScene) {
     s.pickups.forEach((pk: any, id: string) => {
       if (pk.kind === "potion" || pk.kind === "orb") { if (seenAt(pk.x, pk.y)) dot(pk.x, pk.y, 3, "#e05a6a"); return; }
       const mimic = role === "dm" && scene.mimicIds.has(id);
-      square(pk.x, pk.y, pk.kind === "chest_gold" ? 6 : 5, mimic ? "#b06bff" : pk.kind === "chest_gold" ? "#ffe27a" : "#e8b65a");
+      // coffres en rose (comme la légende), coffre doré en or, coffre à clé en cyan et plus gros
+      if (pk.kind === "chest_key") { square(pk.x, pk.y, 7, "#8fe6ff"); return; }
+      square(pk.x, pk.y, pk.kind === "chest_gold" ? 6 : 5, mimic ? "#b06bff" : pk.kind === "chest_gold" ? "#ffe27a" : "#e3a3bd");
     });
     // leviers, salle au trésor
     s.features.forEach((f: any) => {
@@ -183,6 +185,8 @@ export function installMinimap(scene: GameScene) {
       ctx.lineWidth = 2.5 * K; ctx.strokeStyle = done ? "#7a7a7a" : `rgba(255, 214, 90, ${0.6 + 0.4 * blink})`; ctx.stroke();
       ctx.fillStyle = done ? "#7a7a7a" : "#ffd65a";
       ctx.fillRect(P(f.x) - 1.5 * K, P(f.y) - 6 * K, 3 * K, 9 * K);
+      // levier scellé : sa porte en cyan (il faut une clé)
+      if (f.lock && f.kx > 0) { ctx.fillStyle = "#000"; ctx.fillRect(P(f.kx) - 4.5 * K, P(f.ky) - 4.5 * K, 9 * K, 9 * K); ctx.fillStyle = "#8fe6ff"; ctx.fillRect(P(f.kx) - 3 * K, P(f.ky) - 3 * K, 6 * K, 6 * K); }
       if (!done && f.v > 0) { ctx.beginPath(); ctx.moveTo(P(f.x), P(f.y)); ctx.arc(P(f.x), P(f.y), 9 * K, -Math.PI / 2, -Math.PI / 2 + f.v * Math.PI * 2); ctx.closePath(); ctx.fillStyle = "rgba(255,214,90,.55)"; ctx.fill(); }
     });
     // cœur
