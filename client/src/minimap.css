@@ -40,3 +40,38 @@
 .lg.scout { border-radius: 50%; background: #ff783c; }
 .lg.exit { background: #f6e8ef; width: 6px; }
 .lg.lair { background: #ecd3e0; clip-path: polygon(50% 0, 100% 85%, 0 85%); border: 0; }
+
+/* Fiche du héros (Tab, 08/12) : la carte à gauche, le build à droite */
+body[data-role="hero"] #minimap.big { left: 4vw; transform: translate(0, -52%); width: min(54vw, calc(74vh * var(--ratio))); }
+#hero-sheet {
+  display: none; position: absolute; z-index: 61; right: 3vw; top: 50%; transform: translateY(-52%);
+  width: min(400px, 36vw); max-height: 84vh; overflow-y: auto; pointer-events: auto;
+  flex-direction: column; gap: 10px; padding: 14px 16px; text-align: left;
+  background: rgba(14, 10, 20, .94); border: 2px solid #6a4fb0; border-radius: 8px; box-shadow: 0 8px 30px rgba(0, 0, 0, .7);
+}
+#hero-sheet.show { display: flex; }
+#hero-sheet h3 { margin: 0; font: 700 20px/1.1 var(--font-title, serif); color: #c9a0ff; }
+#hero-sheet h3 small { font: 500 13px/1 var(--font, sans-serif); color: #a88aa8; margin-left: 6px; }
+#hero-sheet .hs-where { margin: 4px 0 6px; font-size: 12px; color: #cbbfd4; }
+#hero-sheet .hs-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+#hero-sheet .perk { padding: 4px 8px; }
+#hero-sheet .perk b { font-size: 13px; }
+#hero-sheet .perk span { font-size: 11px; }
+#hero-sheet .perk.off { opacity: .55; cursor: default; filter: none; }
+#hero-sheet .perk.max { opacity: .35; }
+#hero-sheet .hs-recap h3 { margin-top: 4px; color: #ffd98a; }
+#hero-sheet .hs-recap h3 small { display: block; margin: 3px 0 0; }
+#hero-sheet .hs-recap h4 { margin: 10px 0 4px; font: 700 12px/1 var(--font, sans-serif); letter-spacing: .12em; text-transform: uppercase; color: #a88aa8; }
+#hero-sheet .hs-recap ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+#hero-sheet .hs-recap li { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; }
+#hero-sheet .hs-recap li img { width: 28px; height: 28px; image-rendering: pixelated; flex: none; }
+#hero-sheet .hs-recap li .dot { width: 7px; height: 7px; margin: 6px 10px 0; flex: none; transform: rotate(45deg); background: #e3a3bd; }
+#hero-sheet .hs-recap li.bad .dot { background: #ff5a5a; }
+#hero-sheet .hs-recap li div { display: flex; flex-direction: column; }
+#hero-sheet .hs-recap li b { color: #efe3e8; font-size: 13px; }
+#hero-sheet .hs-recap li em { font-style: normal; color: #a88aa8; font-size: 11px; }
+#hero-sheet .hs-recap li span { color: #b8acc4; }
+#hero-sheet .hs-recap li.none { color: #8a7a98; font-style: italic; }
+#hero-sheet .recap-stats { display: flex; gap: 14px; font-size: 13px; color: #cbbfd4; margin-top: 4px; }
+#hero-sheet .recap-stats b { color: #fff; }
+#hh-perks.camp { color: #ffd98a; }

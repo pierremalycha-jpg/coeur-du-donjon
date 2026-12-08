@@ -137,7 +137,8 @@ Toutes les valeurs sont dans `shared/constants.ts` (`CLASSES`, `SKILLS`, `HERO_P
 Chaque niveau (et chaque levier actionné) donne un **point de compétence**. Comme
 dans un MOBA, on le dépense **au camp** : la salle d'entrée, les abords d'un levier
 actionné (là où l'on réapparaît), ou pendant les secondes de réapparition. Au camp,
-un panneau liste toutes les compétences de ta classe : clic ou touches **1 à 9**.
+la fiche (touche **Tab** : carte, compétences, effets actifs, équipement ; la souris
+y est libre) liste toutes les compétences de ta classe : clic ou touches **1 à 9**.
 Les points non dépensés restent.
 
 **Leviers enchaînés.** Rester 6 s près d'un levier actionné l'enchaîne : le Maître ne

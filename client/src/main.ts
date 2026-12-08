@@ -88,8 +88,10 @@ scene.fps.onLockLost = () => {
   if (body.dataset.screen === "game" && !overlayOpen()) openOverlay("pause");
 };
 // les améliorations se choisissent au clavier (1, 2, 3) : la souris reste capturée pendant le combat
+// la fiche du héros (Tab : carte + build) libère aussi la souris, pour cliquer sur ses choix
 scene.fps.isBlocked = () => overlayOpen() || body.dataset.screen !== "game"
-  || document.body.dataset.phase === "end" || document.body.dataset.phase === "lobby";
+  || document.body.dataset.phase === "end" || document.body.dataset.phase === "lobby"
+  || (body.classList.contains("mm-big") && body.dataset.role === "hero");
 scene.onHand = (ev) => hand.act(ev);
 
 // ── Barres avec « traînée » : la partie perdue reste visible un instant ──
@@ -719,7 +721,7 @@ function onFx(m: any) {
   }
   if (m.t === "nemdown") banner(meRole === "dm" ? `${m.n} est tombé…<small>Ta Némésis n'est plus</small>` : `${m.n} est vaincu !<small>Vengeance : triple expérience et butin</small>`, 2400, "ic-boss");
   if (m.t === "savings" && meRole === "dm" && m.v > 0) toast(`Or non dépensé : +${m.v} mana pour commencer.`);
-  if (m.t === "lvl" && m.id === room?.sessionId) banner(`Niveau ${m.l} !<small>Un point de compétence : dépense-le au camp (entrée ou levier actionné)</small>`, 1600);
+  if (m.t === "lvl" && m.id === room?.sessionId) banner(`Niveau ${m.l} !<small>Un point de compétence : Tab pour le dépenser, au camp (entrée ou levier actionné)</small>`, 1600);
   // Sabotage des leviers et chaînes (08/12)
   if (m.t === "sabwarn") {
     if (meRole === "hero") { banner(`Le Maître sabote un levier !<small>Revenez-y dans les ${SPELLS.sabotage.time} s pour l'en empêcher</small>`, 2400, "ic-boss"); play("roar", undefined, 0.3); }
@@ -802,34 +804,44 @@ function inCamp(s: any, me: any) {
   s.features?.forEach((f: any) => { if (f.kind === "lever" && f.v >= 2 && Math.hypot(me.x - f.x, me.y - f.y) < CAMP.leverRadius) ok = true; });
   return ok;
 }
-/** Points de compétence : toutes les compétences de la classe, dépensées au camp. */
+/**
+ * Fiche du héros (Tab, 08/12) : la grande carte à gauche, le build à droite — points de compétence à dépenser,
+ * effets actifs, équipement et améliorations acquises. Elle libère la souris (en vue FPS, la souris tourne la vue).
+ */
+const sheet = document.createElement("div");
+sheet.id = "hero-sheet";
+sheet.innerHTML = `<section class="hs-skills"><h3>Points de compétence <small></small></h3><p class="hs-where"></p><div class="hs-cards"></div></section><section class="hs-recap"></section>`;
+$("hud").append(sheet);
 function renderPerks(me: any) {
   const s = room?.state;
+  const open = !!me && body.classList.contains("mm-big") && (body.dataset.phase === "run" || body.dataset.phase === "prep");
+  sheet.classList.toggle("show", open);
   const live = !!me && me.picks > 0 && (body.dataset.phase === "run" || body.dataset.phase === "prep");
   const camp = live && !!s && inCamp(s, me);
-  const choices: string[] = camp ? Object.keys(PERKS).filter((id) => (!PERKS[id].cls || PERKS[id].cls === me.cls) && perkCount(me.perks, id) < PERKS[id].max) : [];
-  const key = choices.join(",") + "|" + (me?.picks ?? 0) + "|" + live + "|" + (choices.map((id) => perkCount(me.perks, id)).join());
+  // rappel discret hors de la fiche
+  const hint = live && !open ? `${me.picks} point${me.picks > 1 ? "s" : ""} de compétence · Tab${camp ? "" : " (au camp : entrée, levier actionné, ou en réapparition)"}` : "";
+  if ($("hh-perks").textContent !== hint) $("hh-perks").textContent = hint;
+  $("hh-perks").classList.toggle("camp", camp);
+  if (!me) { perkChoices = []; return; }
+  const all = Object.keys(PERKS).filter((id) => !PERKS[id].cls || PERKS[id].cls === me.cls)
+    .sort((a, b) => (PERKS[b].cls ? 1 : 0) - (PERKS[a].cls ? 1 : 0));   // classe propre en premier
+  perkChoices = camp ? all.filter((id) => perkCount(me.perks, id) < PERKS[id].max) : [];
+  if (open) renderSheetRecap(me);
+  const key = all.map((id) => perkCount(me.perks, id)).join() + "|" + (me.picks ?? 0) + "|" + camp + "|" + open;
   if (key === perkKey) return;
   perkKey = key;
-  perkChoices = choices;
-  // classe propre en premier
-  choices.sort((a, b) => (PERKS[b].cls ? 1 : 0) - (PERKS[a].cls ? 1 : 0));
-  $("perk-pick").classList.toggle("show", choices.length > 0);
-  $("perk-pick").classList.toggle("camp", choices.length > 0);
-  $("perk-pick").querySelector("h3")!.firstChild!.textContent = "Points de compétence ";
-  $("perk-left").textContent = me?.picks ? `(${me.picks} à dépenser)` : "";
-  $("perk-help").textContent = choices.length ? "Touches 1 à 9 ou clic. Repartez quand vous voulez : les points restent." : "";
-  // hors du camp : un simple rappel au-dessus de la barre d'action
-  const hint = live && !camp ? `${me.picks} point${me.picks > 1 ? "s" : ""} de compétence : dépense-les au camp (entrée, levier actionné) ou pendant ta réapparition` : "";
-  if ($("hh-perks").textContent !== hint) $("hh-perks").textContent = hint;
-  const box = $("perk-cards");
+  sheet.querySelector(".hs-skills small")!.textContent = me.picks ? `${me.picks} à dépenser` : "aucun en attente";
+  sheet.querySelector(".hs-where")!.textContent = !me.picks ? "Chaque niveau et chaque levier en donnent un."
+    : camp ? "Tu es au camp : clique (ou touches 1 à 9). Les points non dépensés restent."
+    : "Retourne au camp pour les dépenser : salle d'entrée, abords d'un levier actionné, ou pendant ta réapparition.";
+  const box = sheet.querySelector(".hs-cards")!;
   box.replaceChildren();
-  choices.forEach((id, i) => {
-    const d = PERKS[id];
-    const n = perkCount(me.perks, id);
+  all.forEach((id) => {
+    const d = PERKS[id], n = perkCount(me.perks, id), i = perkChoices.indexOf(id);
     const el = document.createElement("button");
-    el.className = "perk" + (d.cls ? " own" : "");
-    el.innerHTML = `<b><kbd>${i + 1}</kbd>${d.name} <em>${n}/${d.max}</em></b><span>${d.desc}</span>`;
+    el.className = "perk" + (d.cls ? " own" : "") + (i < 0 ? " off" : "") + (n >= d.max ? " max" : "");
+    el.disabled = i < 0;
+    el.innerHTML = `<b>${i >= 0 ? `<kbd>${i + 1}</kbd>` : ""}${d.name} <em>${n}/${d.max}</em></b><span>${d.desc}</span>`;
     el.onclick = () => pickPerk(i);
     box.append(el);
   });
@@ -1224,12 +1236,36 @@ function renderRecap(me: any) {
   const show = me?.role === "hero" && $("pause").classList.contains("show");
   box.hidden = !show;
   if (!show) return;
+  const html = recapHtml(me, true);
+  if (html !== null) box.innerHTML = html;
+}
+/** Fiche (Tab) : effets actifs, statistiques, équipement, améliorations. */
+let sheetKey = "";
+function renderSheetRecap(me: any) {
+  const fx: string[] = [];
+  if (me.cursed > 0) fx.push(`<li class="bad"><i class="dot"></i><div><b>Proie marquée</b> <em>${Math.ceil(me.cursed)} s</em><span>+50 % de dégâts subis, plus de soins, les monstres te chassent</span></div></li>`);
+  if (me.frozen > 0) fx.push(`<li class="bad"><i class="dot"></i><div><b>Gelé</b> <em>${me.frozen.toFixed(1)} s</em><span>Ni déplacement ni attaque</span></div></li>`);
+  if (me.slow > 0) fx.push(`<li class="bad"><i class="dot"></i><div><b>Englué</b> <em>${me.slow.toFixed(1)} s</em><span>Déplacement ralenti</span></div></li>`);
+  if (me.invuln > 0.3) fx.push(`<li><i class="dot"></i><div><b>Invulnérable</b> <em>${me.invuln.toFixed(1)} s</em><span>Aucun dégât subi</span></div></li>`);
+  if (me.relics?.includes?.("aegis")) fx.push(`<li><i class="dot"></i><div><b>Égide</b> <em>${me.ward > 0 ? `${Math.ceil(me.ward)} s` : "prête"}</em><span>Bloque entièrement le prochain coup</span></div></li>`);
+  const fxHtml = `<h4>Effets actifs</h4><ul>${fx.join("") || `<li class="none">Aucun pour l'instant.</li>`}</ul>`;
+  const k = fxHtml + recapKeyOf(me);
+  if (k === sheetKey) return;
+  sheetKey = k;
+  sheet.querySelector(".hs-recap")!.innerHTML = fxHtml + (recapHtml(me, false) ?? "");
+}
+function recapKeyOf(me: any) {
   const perks: [string, number][] = [];
   me.perks.forEach((n: number, id: string) => { if (PERKS[id]) perks.push([id, n]); });
-  const relics: string[] = [...me.relics];
-  const key = `${me.cls}|${me.level}|${me.maxHp}|${Math.round(me.hp)}|${me.dmgBonus}|${me.dmgMult}|${me.speed}|${[...(me.gear ?? [])].join()}|${me.wl}|${relics}|${perks}`;
-  if (key === recapKey) return;
-  recapKey = key;
+  return `${me.cls}|${me.level}|${me.maxHp}|${Math.round(me.hp)}|${me.dmgBonus}|${me.dmgMult}|${me.speed}|${[...(me.gear ?? [])].join()}|${me.wl}|${[...me.relics]}|${perks}`;
+}
+/** Récapitulatif du héros (pause : avec cache ; fiche : toujours). */
+function recapHtml(me: any, cached: boolean): string | null {
+  const perks: [string, number][] = [];
+  me.perks.forEach((n: number, id: string) => { if (PERKS[id]) perks.push([id, n]); });
+  const key = recapKeyOf(me);
+  if (cached && key === recapKey) return null;
+  if (cached) recapKey = key;
   const C = classOf(me.cls);
   const dmg = Math.round(heroDamage(me.cls, me.level, me.dmgBonus + (me.weapon ? WEAPON.flatDmg : 0) + WEAPON.forgeDmg * me.wl) * me.dmgMult);
   const row = (icon: string, name: string, desc: string, tag = "") =>
@@ -1240,7 +1276,7 @@ function renderRecap(me: any) {
     if (g) gear.push(row(GEAR_ICON(g), gearName(g) + (sl === "weapon" && me.wl ? ` +${me.wl}` : ""), gearLines(g).join(" · "), `${SLOT_NAMES[sl]} ${RARITY_NAMES[g.r].toLowerCase()}`));
   });
   const pk = perks.map(([id, n]) => { const d = PERKS[id]; return row("", d.name, d.desc, `${n}/${d.max}`); });
-  box.innerHTML = `
+  return `
     <h3>${esc(me.name)} <small>${esc(C.name)} · niveau ${me.level}</small></h3>
     <div class="recap-stats"><span><b>${Math.ceil(me.hp)}</b>/${me.maxHp} PV</span><span><b>${dmg}</b> dégâts</span><span><b>${Math.round(me.speed)}</b> vitesse</span></div>
     <h4>Compétence</h4>
