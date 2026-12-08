@@ -356,8 +356,7 @@ export class GameScene extends Phaser.Scene {
 
     this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
       if (this.role === "hero" && p.leftButtonDown()) this.wantAtk = true;
-      if (this.role === "hero" && p.rightButtonDown()) this.wantSkill = true;
-      if (this.role === "hero" && p.middleButtonDown()) this.wantKick = true;
+      if (this.role === "hero" && p.rightButtonDown()) this.wantKick = true;
       if (this.role === "dm" && this.possessed) return;   // clic = attaque du boss (voir updatePossess)
       if (this.role === "dm" || this.role === "none") {
         if (p.rightButtonDown()) { if (this.tool) this.onHand("cancel"); this.setTool(null); }

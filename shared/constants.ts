@@ -141,7 +141,7 @@ export const FALL = { minKnock: 300, dmg: 0.3, stun: 1.5 };
  * Sur la Main du Maître : elle recule et lâche le héros qu'elle tenait.
  */
 export const KICK = {
-  cd: 3.5, reach: 40, halfArc: 0.95, dmg: 4, knock: 600,
+  cd: 20, reach: 40, halfArc: 0.95, dmg: 4, knock: 600,
   down: 1.6, downBrute: 0.8, downScout: 1.1,
   bigKnock: 0.35, bossKnock: 0.12,   // part du recul pour les champions / les boss (jamais renversés)
   handKnock: 0.6, handStun: 0.5,

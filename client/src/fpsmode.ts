@@ -140,7 +140,7 @@ export class FpsMode {
     canvas.addEventListener("mousedown", () => {
       if (!this.active || this.locked || this.isBlocked()) return;
       // ce clic sert à reprendre la souris : il ne frappe pas
-      if (!this.lockFailed) { sc.wantAtk = false; sc.wantSkill = false; }
+      if (!this.lockFailed) { sc.wantAtk = false; sc.wantSkill = false; sc.wantKick = false; }
       this.requestLock();
     });
     // bouton gauche suivi à part : Phaser ne voit pas toujours le relâchement quand la souris est capturée
