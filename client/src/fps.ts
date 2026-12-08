@@ -5,6 +5,7 @@
 //  de Phaser : la scène lui passe la caméra et les sprites à dessiner.
 //  Monde : 1 unité = 1 tuile (TILE px). Coordonnées du jeu (y vers le bas).
 // ─────────────────────────────────────────────────────────────
+import { artTiles } from "./art";
 import { TILE, type Biome } from "../../shared/constants";
 import { CHASM, GATE, LAVA, WALL, WATER, type Grid } from "../../shared/dungeon";
 import { biomeFloor, biomeWallFace, biomeWallTop, terrainFrames, LOOKS } from "./biomes";
@@ -120,6 +121,10 @@ export class FpsView {
   private rim = 0;
   private bars?: Tex;
   private fog = 0xff000000;
+  /** Couleur des lumières (« Nuit de Velours ») : lanterne du héros et torches du lieu, en facteurs par canal. */
+  private lantern: [number, number, number] = [1, 1, 1];
+  private torchCol: [number, number, number] = [1, 1, 1];
+  private tR = 1; private tG = 1; private tB = 1;
   /** Lumière fixe par tuile (lave, torches) : 0..1. */
   private lightMap?: Float32Array;
   private dynLight?: Float32Array;
@@ -175,11 +180,24 @@ export class FpsView {
     this.walls = [0, 1, 2, 3].map((i) => texFromPix(biomeWallFace(biome, seed + i * 17)));
     this.floors = [0, 1, 2, 3].map((i) => texFromPix(biomeFloor(biome, seed + i * 31)));
     this.ceil = texFromPix(biomeWallTop(biome, seed + 7));
+    // tuiles « Nuit de Velours » (PixelLab) quand ce lieu en a
+    const art = artTiles(biome);
+    if (art && art.length >= 16) {
+      this.walls = [0, 0, 1, 2, 3, 0, 4, 5, 15, 3].map((i) => art[i]);
+      this.floors = [6, 6, 11, 11, 9, 7].map((i) => art[i]);
+      this.ceil = art[13];
+    }
     this.water = terrainFrames(biome, false).map(texFromPix);
     this.lava = terrainFrames(biome, true).map(texFromPix);
     this.bars = makeBars();
     this.doors = [];
     for (let alarm = 0; alarm < 2; alarm++) for (let n = 0; n <= 4; n++) this.doors.push(makeDoor(n, !!alarm));
+    const norm = (c: number): [number, number, number] => {
+      const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, m = Math.max(r, g, b, 1);
+      return [r / m, g / m, b / m];
+    };
+    this.lantern = norm(LOOKS[biome].heroLight);
+    this.torchCol = norm(LOOKS[biome].torch.tint);
     const far = parseHex(LOOKS[biome].far.bands[0]);
     this.fog = (255 << 24) | (far[2] << 16) | (far[1] << 8) | far[0];
     // carte de lumière : la lave éclaire autour d'elle, les torches aussi
@@ -237,13 +255,19 @@ export class FpsView {
       return lm[i] + dl[i];
     };
     // luminosité selon la distance (lanterne du héros) + lumière locale
+    const LA = this.lantern, TO = this.torchCol;
     const shade = (d: number, tx: number, ty: number) => {
       let k = 1 - d / vis;
       k = k > 0 ? Math.pow(k, 1.3) * 1.35 : 0;
       // lumières fixes (torches, braseros des arènes, lave) : elles portent loin, on voit une salle éclairée de l'autre bout
-      k += lightAt(tx, ty) * Math.max(0, 1 - d / (vis * 3.6));
+      const kt = lightAt(tx, ty) * Math.max(0, 1 - d / (vis * 3.6));
+      // teinte : lanterne près du héros, couleur des torches du lieu là où elles dominent
+      const w = k + kt > 0.001 ? kt / (k + kt) : 0;
+      this.tR = LA[0] + (TO[0] - LA[0]) * w; this.tG = LA[1] + (TO[1] - LA[1]) * w; this.tB = LA[2] + (TO[2] - LA[2]) * w;
+      k += kt;
       return k > 1.25 ? 1.25 : k;
     };
+    const tinted = (c: number) => this.tint(c);
 
     depth.fill(1e9);
     const fog = this.fog;
@@ -292,7 +316,7 @@ export class FpsView {
         let col = c;
         if (below && nDec) col = this.decalAt(decs, fx, fy, col, t);
         const k = bright ? 1 : shade(rowDist, tx, ty) * (below ? 1 : 0.55);
-        buf[o] = mix(col, k, fog);
+        buf[o] = mix(bright ? col : tinted(col), k, fog);
       }
     }
 
@@ -384,7 +408,7 @@ export class FpsView {
           let r = (c & 255) * tr, gg = ((c >> 8) & 255) * tg, b = ((c >> 16) & 255) * tb;
           if (s.fill !== undefined) { r = (s.fill >> 16) & 255; gg = (s.fill >> 8) & 255; b = s.fill & 255; }
           if (fl > 0) { r += (255 - r) * fl; gg += (255 - gg) * fl; b += (255 - b) * fl; }
-          const col = mix(rgb(r, gg, b), fl > 0 ? Math.max(k, fl) : k, fog);
+          const col = mix(s.bright ? rgb(r, gg, b) : tinted(rgb(r, gg, b)), fl > 0 ? Math.max(k, fl) : k, fog);
           buf[o2] = a >= 1 ? col : blend(buf[o2], col, a);
           if (a >= 0.5) depth[o2] = d;
           any = true;
@@ -449,6 +473,11 @@ export class FpsView {
     return col;
   }
 
+  /** Couleur multipliée par la teinte de la dernière lumière calculée. */
+  private tint(c: number) {
+    return rgb(((c & 255) * this.tR) | 0, (((c >> 8) & 255) * this.tG) | 0, (((c >> 16) & 255) * this.tB) | 0);
+  }
+
   /** Une colonne de mur (ou de grille ajourée) à la distance donnée. */
   private drawColumn(x: number, dist: number, side: number, rx: number, ry: number, px: number, py: number,
     tex: Tex, cut: boolean, hor: number, k: number, fog: number) {
@@ -468,7 +497,7 @@ export class FpsView {
       const v = Math.floor(((y - top) / span * reps % 1) * tex.h);
       const c = tex.px[v * tex.w + u];
       if (cut && (c >>> 24) < 128) continue;
-      buf[o] = mix(c, k, fog);
+      buf[o] = mix(this.tint(c), k, fog);
       depth[o] = dist;
     }
   }

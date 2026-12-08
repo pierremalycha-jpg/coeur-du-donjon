@@ -25,6 +25,7 @@ import { classIcon, paletteIcon } from "./textures";
 import { Hand, type HandPose } from "./hand";
 import { startMenuFx } from "./menufx";
 import { closeAll, initNav, openOverlay, overlayOpen } from "./nav";
+import { preloadArt } from "./art";
 import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Settings } from "./settings";
 import { addRenown, profile, toggleStart, heroProfile, addHeroRenown } from "./profile";
 import { renderEndStats, type EndStats } from "./endstats";
@@ -1256,6 +1257,7 @@ applyHandHue();
 setInterval(applyHandHue, 2000);
 
 // Accès de débogage depuis la console du navigateur : cdd.scene, cdd.room
+preloadArt();
 (window as any).cdd = { scene, get room() { return room; } };
 
 // ── Démarrage : intro du studio puis menu ; lien « auto » = on rejoint tout de suite ──
