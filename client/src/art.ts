@@ -216,13 +216,40 @@ export function artTexKey(scene: Phaser.Scene, key: string, rel: number, walk = 
 }
 
 // ── Armes en vue FPS (images fp-<classe>.png et fp-<classe>-off.png) ──
-const fpImages = new Map<string, HTMLImageElement>();
+const fpImages = new Map<string, HTMLCanvasElement>();
 export function preloadFpArt() {
   for (const c of ["warrior", "ranger", "mage", "priest"]) for (const n of [`fp-${c}`, `fp-${c}-off`])
-    loadImage(`art/${n}.png`).then((im) => fpImages.set(n, im)).catch(() => {});
+    loadImage(`art/${n}.png`).then((im) => fpImages.set(n, fadeCutEdges(im))).catch(() => {});
+}
+/**
+ * Les bras sont coupés net au bord de l'image : sur chaque bord que le dessin touche,
+ * on l'assombrit puis on le dissout en trame (pixel art, pas de flou) sur ~22 % de la taille.
+ */
+function fadeCutEdges(im: HTMLImageElement): HTMLCanvasElement {
+  const g = pixels(im), W = im.width, H = im.height, img = g.getImageData(0, 0, W, H), d = img.data;
+  const touches = (pts: [number, number][]) => pts.filter(([x, y]) => d[(y * W + x) * 4 + 3] > 0).length > 3;
+  const edges = {
+    l: touches(Array.from({ length: H }, (_, y) => [0, y])), r: touches(Array.from({ length: H }, (_, y) => [W - 1, y])),
+    t: touches(Array.from({ length: W }, (_, x) => [x, 0])), b: touches(Array.from({ length: W }, (_, x) => [x, H - 1])),
+  };
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  const fw = Math.max(6, Math.round(W * 0.22)), fh = Math.max(6, Math.round(H * 0.22));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let k = 1;
+    if (edges.l) k = Math.min(k, x / fw);
+    if (edges.r) k = Math.min(k, (W - 1 - x) / fw);
+    if (edges.t) k = Math.min(k, y / fh);
+    if (edges.b) k = Math.min(k, (H - 1 - y) / fh);
+    if (k >= 1) continue;
+    const o = (y * W + x) * 4, dark = 0.3 + 0.7 * k;
+    d[o] *= dark; d[o + 1] *= dark; d[o + 2] *= dark;
+    if (k * 2 * 16 <= BAYER[(y & 3) * 4 + (x & 3)]) d[o + 3] = 0;
+  }
+  g.putImageData(img, 0, 0);
+  return g.canvas;
 }
 /** Arme au premier plan (main droite) ou objet de la main gauche (« off »), ou null. */
-export function artFp(cls: string, off = false): HTMLImageElement | null {
+export function artFp(cls: string, off = false): HTMLCanvasElement | null {
   return fpImages.get(off ? `fp-${cls}-off` : `fp-${cls}`) ?? null;
 }
 /** Main (pivot) et pointe de chaque arme, en fraction de l'image. */

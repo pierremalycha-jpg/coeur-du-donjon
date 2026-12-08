@@ -945,6 +945,8 @@ export class FpsMode {
 
   // ── Arme au premier plan ─────────────────────────────────────
   private drawWeapon(dt: number, meP: any, bob: number) {
+    // armes un peu plus basses : la coupe du dessin reste hors de l'écran
+    const DROP = 12;
     const view = this.view!, g = view.ctx;
     if (!meP) return;
     const cls = (meP.cls ?? "warrior") as HeroClass;
@@ -980,7 +982,7 @@ export class FpsMode {
     const pivot: [number, number] = artMain ? [fa.pivot[0] * artMain.width * mainK, fa.pivot[1] * artMain.height * mainK] : wp.pivot;
     const tip: [number, number] = artMain ? [fa.tip[0] * artMain.width * mainK, fa.tip[1] * artMain.height * mainK] : wp.tip;
     const melee = CLASSES[cls].attack === "melee";
-    let px = W / 2 + 88 + bx, py = H - 24 + by, rot = bobRot, sc = 1;
+    let px = W / 2 + 88 + bx, py = H - 24 + DROP + by, rot = bobRot, sc = 1;
     if (melee) {
       // coup : l'arme part de l'épaule et balaie vers la gauche
       if (sw > 0) {
@@ -990,7 +992,7 @@ export class FpsMode {
       if (this.skillT > 0 && cls === "warrior") { const k = 1 - this.skillT / 0.6; rot = -k * Math.PI * 2.2; px -= Math.sin(k * Math.PI) * 120; }
       if (this.skillT > 0 && cls === "priest") { py += Math.sin((1 - this.skillT / 0.6) * Math.PI) * 30; }
     } else if (cls === "ranger") {
-      px = W / 2 + 112 + bx; py = H / 2 + 92 + by;
+      px = W / 2 + 112 + bx; py = H / 2 + 92 + DROP + by;
       if (sw > 0) { px += Math.sin(sw * Math.PI) * 6; py += Math.sin(sw * Math.PI) * 5; }
     } else {
       // bâton : poussée vers l'avant au lancer
@@ -1009,7 +1011,7 @@ export class FpsMode {
       // main gauche en contretemps : elle descend quand la droite monte
       const oStep = (Math.abs(Math.cos(this.bobT)) * 8 - 3) * this.bobK + Math.sin(this.idleT * 1.9 + 0.8) * 2.5 * (1 - this.bobK);
       const ox = W / 2 - 150 - stepX * 6 * this.bobK + this.swayX * 0.8 + this.lean * 8;
-      const oy = H - (cls === "warrior" ? 70 : 64) + oStep + this.swayY * 0.8 + drop;
+      const oy = H - (cls === "warrior" ? 70 : 64) + DROP + 4 + oStep + this.swayY * 0.8 + drop;
       if (artOff) g.drawImage(off, Math.round(ox), Math.round(oy), Math.round(artOff.width * offK), Math.round(artOff.height * offK));
       else g.drawImage(off, Math.round(ox), Math.round(oy));
       if (cls === "priest") {
