@@ -3,6 +3,8 @@
 //  ×2 sans lissage, plus quelques effets lumineux dessinés par code
 //  (feu, étincelles, halo de vision).
 // ─────────────────────────────────────────────────────────────
+import { artTiles } from "./art";
+import type { Tex } from "./fps";
 import Phaser from "phaser";
 import { CHAMP_IDS, CHAMP_INFO, CLASS_IDS, GAME, HERO_COLORS, TILE, type Biome, type ChampKind, type HeroClass } from "../../shared/constants";
 import { CHASM, FLOOR, Grid, LAVA, WATER, mulberry32, nearChasm, tileInRect, type Rect } from "../../shared/dungeon";
@@ -291,6 +293,20 @@ export interface MapDecor {
   terrain: { x: number; y: number; lava: boolean }[];
 }
 
+/** Tuiles PixelLab (voir art.ts) : sols et faces de mur utilisés dans la vue du Maître. */
+const ART_FLOORS = [6, 6, 6, 7, 11, 11, 10];
+const ART_WALLS = [0, 0, 0, 1, 3, 5, 15];
+const texCanvasCache = new WeakMap<Tex, HTMLCanvasElement>();
+function drawTex(c: CanvasRenderingContext2D, t: Tex, x: number, y: number) {
+  let cv = texCanvasCache.get(t);
+  if (!cv) {
+    cv = document.createElement("canvas"); cv.width = t.w; cv.height = t.h;
+    cv.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(t.px.buffer.slice(0) as ArrayBuffer), t.w, t.h), 0, 0);
+    texCanvasCache.set(t, cv);
+  }
+  c.drawImage(cv, x, y, TILE, TILE);
+}
+
 /**
  * Dessine la carte complète du donjon dans une texture unique (tuiles
  * 16×16 agrandies ×2). Le vide reste transparent : on voit au travers les
@@ -301,6 +317,7 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
   const rnd = mulberry32(seed ^ 0x9e3779b9);
   const W = g.w * TILE, H = g.h * TILE;
   const ts = tileSet(biome), L = LOOKS[biome];
+  const art = artTiles(biome);
   const out: MapDecor = { lights: [], emitters: [], terrain: [] };
   const torches: { x: number; y: number }[] = [];
   /** Mur dessiné : il touche le sol (les murs enfouis ne sont pas dessinés). */
@@ -356,7 +373,12 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
             if (dry(tx - 1, ty)) c.fillRect(x, y, 2, TILE);
             if (dry(tx + 1, ty)) c.fillRect(x + TILE - 2, y, 2, TILE);
             out.terrain.push({ x, y, lava: t === LAVA });
-          } else c.drawImage(pick(ts.floors[styleOf(tx, ty)]), x, y, TILE, TILE);
+          } else {
+            const st = styleOf(tx, ty);
+            // sol ordinaire : tuiles « Nuit de Velours » de PixelLab quand elles sont chargées
+            if (art && st === "stone") drawTex(c, art[pick(ART_FLOORS)], x, y);
+            else c.drawImage(pick(ts.floors[st]), x, y, TILE, TILE);
+          }
           // ombre portée des murs (en haut et sur les côtés)
           const solid = (ax: number, ay: number) => !g.isFloor(ax, ay) && g.tileAt(ax, ay) !== CHASM;
           c.fillStyle = "rgba(0,0,0,.38)";
@@ -372,7 +394,8 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
           if (pit(tx + 1, ty)) c.fillRect(x + TILE - 3, y, 3, TILE);
         } else if (nearWall(tx, ty)) {
           if (g.isFloor(tx, ty + 1)) {
-            c.drawImage(pick(ts.faces), x, y, TILE, TILE);
+            if (art) drawTex(c, art[pick(ART_WALLS)], x, y);
+            else c.drawImage(pick(ts.faces), x, y, TILE, TILE);
             const r = rnd();
             // torche de temps en temps sur les faces de mur ; dans les égouts, des bouches qui gouttent
             if (r < L.torch.rate && !torches.some((t) => Math.abs(t.x - x) < TILE * 4 && Math.abs(t.y - y) < TILE * 2)) {
