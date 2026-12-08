@@ -24,7 +24,7 @@ import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbien
 import type { FloorStyle } from "./pixelart";
 import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
-import { applyObjArt, artAttackK, artSpecial, objAnimKey, artTexKey } from "./art";
+import { applyObjArt, artAttackK, artSpecial, objAnimKey, artTexKey, seedOf } from "./art";
 /** Durée du geste d'attaque des héros (pixel art). */
 const HERO_ATK_T = 0.32;
 /** Hauteur du pixel art dans la vue du Maître, rapportée à l'ancien dessin. */
@@ -563,6 +563,13 @@ export class GameScene extends Phaser.Scene {
     for (const t of decor.terrain) {
       const img = this.add.image(t.x, t.y, `${t.lava ? "lava" : "water"}_f0`).setOrigin(0).setDepth(0.5);
       const glow = t.lava ? this.add.image(t.x + TILE / 2, t.y + TILE / 2, "glow_w").setDepth(1).setBlendMode(Phaser.BlendModes.ADD).setTint(0xff5a1a).setScale(1.5) : undefined;
+      if (t.dry) {
+        // berge Wang : le reflet reste sur le liquide (en coordonnées du cadre de la texture)
+        const fw = img.frame.width, k = fw / 4, d = t.dry;
+        const l = d & 4 ? k : 0, r = d & 8 ? k : 0, u = d & 1 ? k * 1.3 : 0, b = d & 2 ? k : 0;
+        img.setCrop(l, u, fw - l - r, img.frame.height - u - b);
+        glow?.setScale(1.1);
+      }
       this.terrainFx.push({ img, glow, lava: t.lava });
     }
     this.decorFx = decor.emitters;
@@ -1193,7 +1200,7 @@ export class GameScene extends Phaser.Scene {
       v.body.setTexture(heroTexKey(v.key, v.dir, fr));
       // vue du Maître : pixel art « Nuit de Velours » (le héros tient déjà son arme : l'arme dessinée n'apparaît qu'en frappant)
       const heroAtk = v.atkT ? 1 - v.atkT / HERO_ATK_T : -1;
-      const heroArt = this.role === "dm" ? artTexKey(this, p.cls, v.wAng - Math.PI / 2, walking ? v.walkT : -1, heroAtk) : null;
+      const heroArt = this.role === "dm" ? artTexKey(this, p.cls, v.wAng - Math.PI / 2, walking ? v.walkT : -1, heroAtk, seedOf(id)) : null;
       if (heroArt) {
         const h0 = v.body.height, ka = heroAtk >= 0 ? artAttackK(p.cls) : 1;
         v.body.setTexture(heroArt).setFlipX(false).setOrigin(0.5, 1 - 0.5 / ka);
@@ -1396,7 +1403,7 @@ export class GameScene extends Phaser.Scene {
         const w = this.windupOf(m, def), pr = m.st === MST.WINDUP ? Phaser.Math.Clamp(1 - Math.max(0, m.stT) / w, 0, 1) : -1;
         v.atkP = pr >= 0 ? pr * 0.6 : v.lunge > 0 ? 0.6 + (1 - v.lunge) * 0.4 : -1;
       }
-      const artKey = this.role === "dm" && !isChamp(m.kind) ? artTexKey(this, m.kind, m.dir - Math.PI / 2, msp > 20 ? v.walkT : -1, v.atkP ?? -1) : null;
+      const artKey = this.role === "dm" && !isChamp(m.kind) ? artTexKey(this, m.kind, m.dir - Math.PI / 2, msp > 20 ? v.walkT : -1, v.atkP ?? -1, seedOf(id)) : null;
       if (artKey) {
         const h0 = v.img.height, ka = (v.atkP ?? -1) >= 0 ? artAttackK(m.kind) : 1;
         v.img.setTexture(artKey).setFlipX(false).setOrigin(0.5, 1 - 0.5 / ka);

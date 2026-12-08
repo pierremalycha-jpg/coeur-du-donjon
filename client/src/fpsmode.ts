@@ -14,7 +14,7 @@ import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITE
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
-import { FP_ART, artAttack, artDir, artFp } from "./art";
+import { FP_ART, artAttack, artDir, seedOf, artFp } from "./art";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
 import { PIXEL_FONT } from "./fonts";
 import { settings } from "./settings";
@@ -68,6 +68,9 @@ export class FpsMode {
   private gridRef: unknown = null;
   private expectUnlock = false;
   private bobT = 0; private bobK = 0;
+  /** Mouvement de l'arme : respiration à l'arrêt, balancement en 8 à la marche, inertie quand on tourne. */
+  private idleT = 0; private lastYaw = 0; private lastPitch = 0;
+  private swayX = 0; private swayY = 0; private lean = 0;
   private swingT = 0; private swingDur = 0.25; private fin = false;
   private skillT = 0; private skillCls = "";
   private hurts: { a: number; t: number }[] = [];
@@ -399,6 +402,16 @@ export class FpsMode {
     this.bobK += ((moving ? 1 : 0) - this.bobK) * Math.min(1, dt * 8);
     this.bobT += dt * 9.5 * (meP?.speed ?? 160) / 160;
     const bob = Math.abs(Math.sin(this.bobT)) * 2.2 * this.bobK;
+    // inertie de l'arme : elle traîne derrière le regard puis revient (ressort amorti)
+    this.idleT += dt;
+    const dYaw = wrap(this.yaw - this.lastYaw), dPitch = this.pitch - this.lastPitch;
+    this.lastYaw = this.yaw; this.lastPitch = this.pitch;
+    const kS = Math.min(1, dt * 10);
+    this.swayX += (Phaser.Math.Clamp(-dYaw / Math.max(dt, 1e-3) * 9, -26, 26) - this.swayX) * kS;
+    this.swayY += (Phaser.Math.Clamp(dPitch / Math.max(dt, 1e-3) * 7, -18, 18) - this.swayY) * kS;
+    // pas chassé : l'arme penche du côté où l'on glisse
+    const lat = moving ? -sc.localMove.x * Math.sin(this.yaw) + sc.localMove.y * Math.cos(this.yaw) : 0;
+    this.lean += (lat - this.lean) * Math.min(1, dt * 6);
     // secousses de la scène (coups, explosions)
     let shx = 0, shy = 0;
     if (sc.time.now < sc.shakeEnd && settings.shake > 0) {
@@ -529,7 +542,7 @@ export class FpsMode {
       const base = `hero_${p.cls}_${p.color % 4}`;
       const atk = v.swingT > 0;
       const ha = v.atkT ? artAttack(p.cls, d, 1 - v.atkT / 0.32) : null;
-      const hd = ha?.tex ?? artDir(p.cls, d, this.walkTime("h" + id, v.rx, v.ry));
+      const hd = ha?.tex ?? artDir(p.cls, d, this.walkTime("h" + id, v.rx, v.ry), seedOf(id));
       const tex = hd ?? this.heroTex(base, p.cls, dir, f, atk);
       if (!tex) return;
       // un allié collé à la caméra devient translucide (il ne bouche pas la vue)
@@ -558,7 +571,7 @@ export class FpsMode {
         // pixel art en 8 orientations : l'image dépend de l'angle sous lequel on voit le monstre
         const mrel = wrap(m.dir - Math.atan2(cy - m.y, cx - m.x));
         const ma = (v.atkP ?? -1) >= 0 ? artAttack(m.kind, mrel, v.atkP!) : null;
-        const hd = ma?.tex ?? artDir(m.kind, mrel, this.walkTime("m" + id, m.x, m.y));
+        const hd = ma?.tex ?? artDir(m.kind, mrel, this.walkTime("m" + id, m.x, m.y), seedOf(id));
         if (hd) { sp.tex = hd; sp.flip = false; if (ma) sp.size = (sp.size ?? hd.h * SPRITE_K) * ma.k; }
         if (m.hp > 0 && m.hp < m.maxHp && m.kind !== "lair") sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030 };
         if (isBoss(m.kind)) sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030, boss: true };
@@ -946,7 +959,13 @@ export class FpsMode {
     const sw = this.swingT > 0 ? 1 - this.swingT / this.swingDur : 0;   // 0 → 1 pendant le coup
     const alive = !!meP.alive;
     const drop = alive ? 0 : Math.min(1, this.deadT * 2) * 160;
-    const bx = Math.sin(this.bobT * 0.5) * 3 * this.bobK, by = bob * 1.4 + drop;
+    // marche : l'arme décrit un 8 (un creux à chaque pas, un aller-retour latéral tous les deux pas) ;
+    // à l'arrêt : lente respiration. Les deux se fondent selon bobK.
+    const still = 1 - this.bobK, breath = Math.sin(this.idleT * 1.9);
+    const stepY = Math.abs(Math.sin(this.bobT)), stepX = Math.cos(this.bobT);
+    const bx = stepX * 9 * this.bobK + Math.sin(this.idleT * 0.95) * 1.5 * still + this.swayX + this.lean * 10;
+    const by = (stepY * 8 - 3) * this.bobK + breath * 3 * still + this.swayY + drop;
+    const bobRot = stepX * 0.04 * this.bobK + breath * 0.012 * still + this.lean * 0.07 + this.swayX * 0.002;
     const t = this.sc.time.now / 1000;
     g.save();
     g.imageSmoothingEnabled = false;
@@ -961,7 +980,7 @@ export class FpsMode {
     const pivot: [number, number] = artMain ? [fa.pivot[0] * artMain.width * mainK, fa.pivot[1] * artMain.height * mainK] : wp.pivot;
     const tip: [number, number] = artMain ? [fa.tip[0] * artMain.width * mainK, fa.tip[1] * artMain.height * mainK] : wp.tip;
     const melee = CLASSES[cls].attack === "melee";
-    let px = W / 2 + 88 + bx, py = H - 24 + by, rot = 0, sc = 1;
+    let px = W / 2 + 88 + bx, py = H - 24 + by, rot = bobRot, sc = 1;
     if (melee) {
       // coup : l'arme part de l'épaule et balaie vers la gauche
       if (sw > 0) {
@@ -987,7 +1006,10 @@ export class FpsMode {
     }
     // main gauche : bouclier du guerrier, lumière du prêtre
     if (off) {
-      const ox = W / 2 - 150 - bx * 0.6, oy = H - (cls === "warrior" ? 70 : 64) + by * 0.8;
+      // main gauche en contretemps : elle descend quand la droite monte
+      const oStep = (Math.abs(Math.cos(this.bobT)) * 8 - 3) * this.bobK + Math.sin(this.idleT * 1.9 + 0.8) * 2.5 * (1 - this.bobK);
+      const ox = W / 2 - 150 - stepX * 6 * this.bobK + this.swayX * 0.8 + this.lean * 8;
+      const oy = H - (cls === "warrior" ? 70 : 64) + oStep + this.swayY * 0.8 + drop;
       if (artOff) g.drawImage(off, Math.round(ox), Math.round(oy), Math.round(artOff.width * offK), Math.round(artOff.height * offK));
       else g.drawImage(off, Math.round(ox), Math.round(oy));
       if (cls === "priest") {

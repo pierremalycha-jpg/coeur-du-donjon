@@ -20,6 +20,8 @@ const BIOMES = ["crypt", "sewers", "cavern", "furnace"];
 
 interface Sheet {
   still: Tex[]; walk: Tex[][] | null;
+  /** Attente (respiration), une ligne par orientation, ou null. */
+  idle: Tex[][] | null;
   /** Attaque (une ligne par orientation), plus grande que l'image fixe : k = hauteur relative. */
   attack: Tex[][] | null; k: number;
 }
@@ -66,12 +68,20 @@ async function loadSprite(k: string) {
   let box: Box = growBox([cell, cell, -1, -1], g, im.width, im.height, cell);
   let wg: CanvasRenderingContext2D | null = null;
   if (walkIm && walkIm.height === cell * 8) { wg = pixels(walkIm); box = growBox(box, wg, walkIm.width, walkIm.height, cell); }
+  const idleIm = await loadImage(`art/${k}-idle.png`).catch(() => null);
+  let ig: CanvasRenderingContext2D | null = null;
+  if (idleIm && idleIm.height === cell * 8) { ig = pixels(idleIm); box = growBox(box, ig, idleIm.width, idleIm.height, cell); }
   if (box[2] < box[0]) box = [0, 0, cell - 1, cell - 1];
   const still = Array.from({ length: 8 }, (_, i) => cut(g, i * cell, 0, box));
   let walk: Tex[][] | null = null;
   if (wg && walkIm) {
     const n = Math.floor(walkIm.width / cell);
     walk = Array.from({ length: 8 }, (_, r) => Array.from({ length: n }, (_, f) => cut(wg!, f * cell, r * cell, box)));
+  }
+  let idle: Tex[][] | null = null;
+  if (ig && idleIm) {
+    const n = Math.floor(idleIm.width / cell);
+    idle = Array.from({ length: 8 }, (_, r) => Array.from({ length: n }, (_, f) => cut(ig!, f * cell, r * cell, box)));
   }
   // attaque : toile plus grande (le geste déborde), personnage centré au même endroit ;
   // on garde les pieds alignés et le centre horizontal, la boîte grandit vers le haut et les côtés
@@ -87,7 +97,7 @@ async function loadSprite(k: string) {
     attack = Array.from({ length: 8 }, (_, r) => Array.from({ length: n }, (_, f) => cut(ag, f * ca, r * ca, ab)));
     ka = (ab[3] - ab[1] + 1) / (box[3] - box[1] + 1);
   }
-  sheets.set(k, { still, walk, attack, k: ka });
+  sheets.set(k, { still, walk, idle, attack, k: ka });
 }
 
 /** Lance le chargement (sans bloquer le jeu). */
@@ -100,15 +110,19 @@ export function preloadArt() {
     for (let i = 0; i < 16; i++) out.push(cut(g, (i % 8) * 32, Math.floor(i / 8) * 32, [0, 0, 31, 31]));
     tileSheets.set(b, out);
   }).catch(() => {});
-  for (const b of BIOMES) for (const kind of ["walls", "chasm"]) loadImage(`art/${b}-${kind}.png`).then((im) => wangSheets.set(`${b}-${kind}`, loadWang(pixels(im)))).catch(() => {});
+  for (const b of BIOMES) for (const kind of ["walls", "chasm", "liquid"]) loadImage(`art/${b}-${kind}.png`).then((im) => wangSheets.set(`${b}-${kind}`, loadWang(pixels(im), kind === "liquid" ? LIQUID_ORDER : null))).catch(() => {});
 }
 
 // ── Jeux de tuiles « Wang » (PixelLab, raccords par les coins) ─────────
 //  <lieu>-walls.png : sol (bas) → mur (haut) ; <lieu>-chasm.png : vide (bas) → sol (haut).
+//  <lieu>-liquid.png : eau/lave (« haut » dans la clé) → sol, avec berge (ordre fixe LIQUID_ORDER).
 //  16 tuiles de 32 px (4 × 4). Chaque coin est classé « haut »/« bas » par sa luminosité
 //  (le mur et le vide sont bien plus sombres que le sol), d'où une clé « NW NE SW SE ».
 const wangSheets = new Map<string, Map<string, Tex>>();
-function loadWang(g: CanvasRenderingContext2D): Map<string, Tex> {
+// Ordre fixe des jeux « pro » (U = terrain du bas, ici le liquide) : l'eau des égouts est trop
+// proche du sol en couleur pour être classée à la luminosité.
+const LIQUID_ORDER = ["LLUL", "LULU", "ULUU", "LLUU", "ULLU", "LUUU", "UUUU", "UUUL", "LULL", "UULL", "UULU", "ULUL", "LLLL", "LLLU", "LUUL", "ULLL"];
+function loadWang(g: CanvasRenderingContext2D, order: string[] | null = null): Map<string, Tex> {
   const lum = (x0: number, y0: number) => {
     const d = g.getImageData(x0, y0, 5, 5).data; let s = 0;
     for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
@@ -123,7 +137,7 @@ function loadWang(g: CanvasRenderingContext2D): Map<string, Tex> {
     tiles.push({ t: cut(g, ox, oy, [0, 0, 31, 31]), c });
   }
   const mid = (lo + hi) / 2, out = new Map<string, Tex>();
-  for (const { t, c } of tiles) out.set(c.map((v) => (v < mid ? "U" : "L")).join(""), t);
+  tiles.forEach(({ t, c }, i) => out.set(order ? order[i] : c.map((v) => (v < mid ? "U" : "L")).join(""), t));
   return out;
 }
 // Sols des salles clés (special-tiles.png, 16 tuiles de 32 px sur 8 colonnes)
@@ -142,17 +156,20 @@ export function artSpecial(style: string): Tex[] | null {
   return ix && specialTiles.length ? ix.map((i) => specialTiles[i]) : null;
 }
 /** Tuile Wang du lieu pour des coins donnés (« U » = haut : mur ou sol au-dessus du vide), ou null. */
-export function artWang(biome: string, kind: "walls" | "chasm") { return wangSheets.get(`${biome}-${kind}`) ?? null; }
+export function artWang(biome: string, kind: "walls" | "chasm" | "liquid") { return wangSheets.get(`${biome}-${kind}`) ?? null; }
 
 /**
  * Image vue sous un angle : rel = orientation du sujet moins la direction sujet → caméra (0 = de face).
  * walk = temps de marche en secondes (négatif ou absent = immobile).
  */
-export function artDir(key: string, rel: number, walk = -1): Tex | null {
+/** Image d'attente à l'instant présent (≈ 5 images/s), décalée par sujet (seed) pour ne pas respirer en chœur. */
+function idleFrame(n: number, seed: number) { return Math.floor(performance.now() / 200 + seed * 7.3) % n; }
+export function artDir(key: string, rel: number, walk = -1, seed = 0): Tex | null {
   const s = sheets.get(key);
   if (!s) return null;
   const i = ((Math.round(-rel / (Math.PI / 4)) % 8) + 8) % 8;
   if (walk >= 0 && s.walk) { const row = s.walk[i]; return row[Math.floor(walk * 9) % row.length] ?? s.still[i]; }
+  if (s.idle) { const row = s.idle[i]; return row[idleFrame(row.length, seed)] ?? s.still[i]; }
   return s.still[i] ?? null;
 }
 
@@ -176,7 +193,7 @@ export function artTiles(biome: string): Tex[] | null { return tileSheets.get(bi
  * Même image, sous forme de texture Phaser (vue du Maître, vue de dessus) :
  * la clé est créée à la demande. Renvoie null tant que l'image n'est pas chargée.
  */
-export function artTexKey(scene: Phaser.Scene, key: string, rel: number, walk = -1, atk = -1): string | null {
+export function artTexKey(scene: Phaser.Scene, key: string, rel: number, walk = -1, atk = -1, seed = 0): string | null {
   const s = sheets.get(key);
   if (!s) return null;
   const i = ((Math.round(-rel / (Math.PI / 4)) % 8) + 8) % 8;
@@ -188,9 +205,11 @@ export function artTexKey(scene: Phaser.Scene, key: string, rel: number, walk = 
   }
   const row = walk >= 0 && s.walk ? s.walk[i] : null;
   const f = row ? Math.floor(walk * 9) % row.length : -1;
-  const name = `art:${key}:${i}:${f}`;
+  const irow = !row && s.idle ? s.idle[i] : null;
+  const fi = irow ? idleFrame(irow.length, seed) : -1;
+  const name = irow ? `art:${key}:${i}:i${fi}` : `art:${key}:${i}:${f}`;
   if (!scene.textures.exists(name)) {
-    const t = row ? row[f] : s.still[i];
+    const t = row ? row[f] : irow ? irow[fi] : s.still[i];
     scene.textures.addCanvas(name, texCanvas(t));
   }
   return name;
@@ -341,3 +360,5 @@ export function objAnimKey(scene: Phaser.Scene, k: "heart" | "torch" | "lever", 
   const key = `${k}_a${i}`;
   return scene.textures.exists(key) ? key : null;
 }
+/** Petit nombre stable tiré d'un identifiant (décalage de l'animation d'attente). */
+export function seedOf(id: string) { let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return (h >>> 0) % 97; }

@@ -290,7 +290,7 @@ function tileSet(biome: Biome) {
 export interface MapDecor {
   lights: { x: number; y: number; tint: number; scale: number; alpha: number; flicker: boolean }[];
   emitters: { x: number; y: number; kind: "drip" | "ember" | "spore" }[];
-  terrain: { x: number; y: number; lava: boolean }[];
+  terrain: { x: number; y: number; lava: boolean; dry?: number }[];
   /** Torches animées (PixelLab) posées sur les faces de mur : position du pied. */
   torches: { x: number; y: number }[];
   /** Décors debout (PixelLab) : clé de texture et position du pied. */
@@ -367,9 +367,25 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
         const t = chasmW.get(cs.map(([a, b]) => (g.tileAt(a, b) === CHASM ? "U" : "L")).join(""));
         if (t) drawTex(c, t, tx * TILE - TILE / 2, ty * TILE - TILE / 2);
       }
+    // Eau et lave « Wang » : vraie berge (bordure de pierre, rive de basalte) entre le sol et le liquide
+    const liqW = artWang(biome, "liquid");
+    const liq = (ax: number, ay: number) => { const t = g.tileAt(ax, ay); return t === WATER || t === LAVA; };
+    if (liqW) for (let ty = 0; ty <= g.h; ty++)
+      for (let tx = 0; tx <= g.w; tx++) {
+        const cs: [number, number][] = [[tx - 1, ty - 1], [tx, ty - 1], [tx - 1, ty], [tx, ty]];
+        if (!cs.some(([a, b]) => liq(a, b)) || cs.some(([a, b]) => solidW(a, b) || g.tileAt(a, b) === CHASM)) continue;
+        const t = liqW.get(cs.map(([a, b]) => (liq(a, b) ? "U" : "L")).join(""));
+        if (t) drawTex(c, t, tx * TILE - TILE / 2, ty * TILE - TILE / 2);
+      }
     for (let ty = 0; ty < g.h; ty++)
       for (let tx = 0; tx < g.w; tx++) {
         const x = tx * TILE, y = ty * TILE;
+        if (liqW && liq(tx, ty)) {
+          // reflets animés seulement sur le liquide : on rogne les côtés qui touchent la berge (bits h, b, g, d)
+          const dry = (liq(tx, ty - 1) ? 0 : 1) | (liq(tx, ty + 1) ? 0 : 2) | (liq(tx - 1, ty) ? 0 : 4) | (liq(tx + 1, ty) ? 0 : 8);
+          out.terrain.push({ x, y, lava: g.tileAt(tx, ty) === LAVA, dry });
+          continue;
+        }
         if (g.tileAt(tx, ty) === CHASM && chasmW) {
           if (biome === "furnace" && rnd() < 0.15) out.emitters.push({ x: x + TILE / 2, y: y + TILE / 2, kind: "ember" });
           continue;
