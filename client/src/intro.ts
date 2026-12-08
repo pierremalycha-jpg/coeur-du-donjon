@@ -1,32 +1,33 @@
 // ─────────────────────────────────────────────────────────────
-//  Intro du studio « La brochette production » : une brochette
-//  glisse à l'écran, les morceaux tombent dessus un par un, le gril
-//  s'enflamme, puis le nom du studio s'imprime. ~5 s, passable
-//  d'un clic ou d'une touche. Dessinée en basse résolution
-//  (pixels visibles), comme le reste du jeu.
+//  Intro du studio « La Brochette production » (images PixelLab) :
+//  le gril monte dans la nuit, braises animées ; la pique glisse
+//  au-dessus ; viande, poivron, oignon, tomate et champignon tombent
+//  un par un et s'embrochent ; le feu prend (flammes, fumée), la
+//  brochette tourne en grillant, un éclat de lumière la parcourt et
+//  le nom du studio s'imprime. ~5,5 s, passable d'un clic ou d'une touche.
 // ─────────────────────────────────────────────────────────────
 import { play, unlockAudio } from "./sfx";
 
-const W = 192, H = 108;
-interface P { x: number; y: number; vx: number; vy: number; life: number; max: number; smoke: boolean }
+const W = 320, H = 180;
+interface P { x: number; y: number; vx: number; vy: number; life: number; max: number; kind: "fire" | "smoke" | "spark" }
 
-// Les morceaux : [couleur, ombre, reflet, forme]
-const PIECES: [string, string, string, "cube" | "round" | "ring"][] = [
-  ["#8a4a2a", "#5a2c18", "#b86a3e", "cube"],   // viande
-  ["#3f9a3a", "#25661f", "#7ccd5c", "cube"],   // poivron
-  ["#d8c0d8", "#9a7a9a", "#f4e8f4", "ring"],   // oignon
-  ["#8a4a2a", "#5a2c18", "#b86a3e", "cube"],   // viande
-  ["#d8382c", "#8c1e18", "#ff7a5a", "round"],  // tomate
-];
-const ROD_Y = 34, X0 = 52, STEP = 22;
-const T_SLIDE = 0.25, T_DROP = 0.75, DROP_GAP = 0.24, T_FIRE = 2.0, T_TEXT = 2.35, T_END = 5.0;
+// skewer.png : ligne 1 = la pique seule, ligne 2 = la brochette garnie (150 × 23 chacune)
+const SK_W = 150, SK_H = 23;
+const PIECES = [{ x: 33, w: 24 }, { x: 60, w: 15 }, { x: 77, w: 15 }, { x: 95, w: 17 }, { x: 114, w: 20 }];
+const GRILL_W = 81, GRILL_H = 70, GRILL_N = 8;
+
+const T_GRILL = 0.15, T_ROD = 0.7, T_DROP = 1.1, DROP_GAP = 0.2, T_FIRE = 2.3, T_TEXT = 2.9, T_GLINT = 3.6, T_END = 5.6;
+const ROD_X = Math.round((W - SK_W) / 2), ROD_Y = 58;
+const GRILL_X = Math.round((W - GRILL_W) / 2), GRILL_Y = 62;
 
 const ease = (k: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3);
 function bounce(k: number) {   // chute avec un petit rebond
   if (k >= 1) return 1;
   if (k < 0.7) { const u = k / 0.7; return u * u; }
-  const u = (k - 0.7) / 0.3; return 1 - Math.sin(u * Math.PI) * 0.12;
+  const u = (k - 0.7) / 0.3; return 1 - Math.sin(u * Math.PI) * 0.14;
 }
+const load = (src: string) => { const im = new Image(); im.src = src; return im; };
+const skewer = load("/ui/menu/skewer.png"), grill = load("/ui/menu/grill-fire.png");
 
 /** Joue l'intro dans #intro, puis appelle done(). */
 export function playIntro(done: () => void) {
@@ -34,8 +35,9 @@ export function playIntro(done: () => void) {
   const cv = box.querySelector("canvas")!;
   const c = cv.getContext("2d")!;
   cv.width = W; cv.height = H;
+  c.imageSmoothingEnabled = false;
   const parts: P[] = [];
-  let start = 0, raf = 0, finished = false;
+  let start = 0, raf = 0, finished = false, last = 0;
   const fired = new Set<string>();
   const once = (k: string, f: () => void) => { if (!fired.has(k)) { fired.add(k); f(); } };
 
@@ -52,89 +54,93 @@ export function playIntro(done: () => void) {
   const skip = () => { if (performance.now() - start > 300) finish(); };
   window.addEventListener("keydown", skip); box.addEventListener("pointerdown", skip);
 
-  function cube(x: number, y: number, col: string, dark: string, lite: string, s = 6) {
-    c.fillStyle = dark; c.fillRect(x - s, y - s, s * 2, s * 2);
-    c.fillStyle = col; c.fillRect(x - s, y - s, s * 2 - 1, s * 2 - 1);
-    c.fillStyle = lite; c.fillRect(x - s, y - s, s * 2 - 1, 2); c.fillRect(x - s, y - s, 2, s * 2 - 1);
-  }
-  function round(x: number, y: number, col: string, dark: string, lite: string) {
-    for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) {
-      const d = dx * dx + dy * dy;
-      if (d > 40) continue;
-      c.fillStyle = d > 26 && dx + dy > 0 ? dark : (dx + dy < -5 && d < 24 ? lite : col);
-      c.fillRect(x + dx, y + dy, 1, 1);
-    }
-    c.fillStyle = "#3a8a2a"; c.fillRect(x - 1, y - 7, 3, 2);
-  }
-  function ring(x: number, y: number, col: string, dark: string, lite: string) {
-    for (let k = 0; k < 3; k++) { c.fillStyle = [dark, col, lite][k]; c.fillRect(x - 6 + k * 4, y - 7 + k, 3, 14 - k * 2); }
-  }
+  const glow = (x: number, y: number, r: number, col: string, a: number) => {
+    const g = c.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, col); g.addColorStop(1, "rgba(0,0,0,0)");
+    c.globalAlpha = a; c.fillStyle = g; c.fillRect(x - r, y - r, r * 2, r * 2); c.globalAlpha = 1;
+  };
 
   function frame(now: number) {
-    if (!start) start = now;
-    const t = (now - start) / 1000;
+    if (!start) { start = now; last = now; }
+    const t = (now - start) / 1000, dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    c.globalCompositeOperation = "source-over";
     c.fillStyle = "#07060a"; c.fillRect(0, 0, W, H);
+    const ready = skewer.complete && skewer.naturalWidth > 0 && grill.complete && grill.naturalWidth > 0;
 
-    // lueur du gril (monte quand le feu prend)
-    const heat = t < T_FIRE ? 0.25 : Math.min(1, 0.25 + (t - T_FIRE) * 1.5);
-    const g = c.createRadialGradient(W / 2, 60, 4, W / 2, 60, 80);
-    g.addColorStop(0, `rgba(255,120,40,${0.55 * heat})`); g.addColorStop(1, "rgba(0,0,0,0)");
-    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    // chaleur : la lueur du gril monte quand le feu prend
+    const heat = t < T_FIRE ? Math.min(0.35, t * 0.3) : Math.min(1, 0.35 + (t - T_FIRE) * 1.4);
+    glow(W / 2, GRILL_Y + 20, 120, "rgba(255,110,40,1)", 0.35 * heat);
 
-    // braises et grille
-    for (let i = 0; i < 26; i++) {
-      const fl = 0.5 + 0.5 * Math.sin(t * 7 + i * 2.3);
-      c.fillStyle = `rgba(${200 + 55 * fl | 0},${60 + 80 * fl * heat | 0},20,${0.5 + 0.5 * heat})`;
-      c.fillRect(44 + i * 4 + (i % 2), 56 + (i % 3), 3, 2);
+    // le gril monte du bas
+    const gy = Math.round(GRILL_Y + (1 - ease((t - T_GRILL) / 0.55)) * 140);
+    if (ready) {
+      const gf = Math.floor(t * (t > T_FIRE ? 14 : 9)) % GRILL_N;
+      c.drawImage(grill, gf * GRILL_W, 0, GRILL_W, GRILL_H, GRILL_X, gy, GRILL_W, GRILL_H);
     }
-    c.fillStyle = "#2a2428"; c.fillRect(38, 52, 116, 2);
-    for (let x = 40; x < 154; x += 8) c.fillRect(x, 50, 2, 6);
-    c.fillStyle = "#4a4048"; c.fillRect(38, 52, 116, 1);
 
-    // flammes et fumée
+    // flammes, étincelles et fumée au-dessus des braises
     if (t > T_FIRE && t < T_END - 0.3) {
       once("fire", () => play("sizzle"));
-      for (let k = 0; k < 4; k++) parts.push({ x: 46 + Math.random() * 100, y: 52, vx: (Math.random() - 0.5) * 6, vy: -(16 + Math.random() * 22), life: 0, max: 0.5 + Math.random() * 0.6, smoke: false });
-      if (Math.random() < 0.4) parts.push({ x: 50 + Math.random() * 92, y: ROD_Y, vx: (Math.random() - 0.5) * 4, vy: -(6 + Math.random() * 8), life: 0, max: 1.6, smoke: true });
+      for (let k = 0; k < 3; k++) parts.push({ x: GRILL_X + 14 + Math.random() * (GRILL_W - 28), y: gy + 16, vx: (Math.random() - 0.5) * 8, vy: -(22 + Math.random() * 26), life: 0, max: 0.35 + Math.random() * 0.4, kind: "fire" });
+      if (Math.random() < 0.5) parts.push({ x: ROD_X + 30 + Math.random() * 100, y: ROD_Y + 4, vx: (Math.random() - 0.5) * 5, vy: -(8 + Math.random() * 9), life: 0, max: 1.8, kind: "smoke" });
+      if (Math.random() < 0.3) parts.push({ x: GRILL_X + Math.random() * GRILL_W, y: gy + 14, vx: (Math.random() - 0.5) * 30, vy: -(40 + Math.random() * 40), life: 0, max: 0.9, kind: "spark" });
     }
+
+    // la pique glisse depuis la gauche ; elle tourne doucement quand elle grille (écrasement vertical)
+    if (ready && t > T_ROD) {
+      once("rod", () => play("skewer"));
+      const off = Math.round((1 - ease((t - T_ROD) / 0.4)) * -(W + 20));
+      // un tour rapide quand le feu prend, puis un léger roulis
+      const u = t - T_FIRE;
+      const sy = u < 0 ? 1 : u < 0.5 ? Math.max(0.2, Math.abs(Math.cos(u / 0.5 * Math.PI))) : 0.92 + 0.08 * Math.cos((u - 0.5) * 3);
+      const ry = ROD_Y + Math.round(SK_H * (1 - sy) / 2);
+      const roast = t > T_FIRE ? Math.min(0.4, (t - T_FIRE) * 0.22) : 0;
+      // la pique seule
+      c.drawImage(skewer, 0, 0, SK_W, SK_H, ROD_X + off, ry, SK_W, Math.round(SK_H * sy));
+      // les morceaux tombent un par un et s'embrochent
+      PIECES.forEach((p, i) => {
+        const t0 = T_DROP + i * DROP_GAP;
+        if (t < t0) return;
+        const k = bounce((t - t0) / 0.3);
+        once(`p${i}`, () => window.setTimeout(() => play("plop", undefined, 0.9), 200));
+        const y = Math.round(-SK_H + (ry + SK_H) * k);
+        c.save();
+        if (roast) c.filter = `brightness(${1 - roast * 0.6}) sepia(${roast})`;
+        c.drawImage(skewer, p.x, SK_H, p.w, SK_H, ROD_X + off + p.x, t - t0 < 0.3 ? y : ry, p.w, t - t0 < 0.3 ? SK_H : Math.round(SK_H * sy));
+        c.restore();
+        // petit choc à l'arrivée
+        if (t - t0 > 0.21 && t - t0 < 0.3) for (let s = 0; s < 3; s++) parts.push({ x: ROD_X + p.x + p.w / 2, y: ROD_Y + 10, vx: (Math.random() - 0.5) * 40, vy: -(10 + Math.random() * 25), life: 0, max: 0.35, kind: "spark" });
+      });
+      // éclat de lumière qui parcourt la brochette
+      if (t > T_GLINT && t < T_GLINT + 0.6) {
+        const gx = ROD_X + ((t - T_GLINT) / 0.6) * (SK_W + 40) - 20;
+        c.save(); c.globalCompositeOperation = "lighter";
+        const g = c.createLinearGradient(gx - 10, 0, gx + 10, 0);
+        g.addColorStop(0, "rgba(255,255,255,0)"); g.addColorStop(0.5, "rgba(255,240,220,.7)"); g.addColorStop(1, "rgba(255,255,255,0)");
+        c.fillStyle = g; c.fillRect(gx - 10, ry - 2, 20, SK_H + 4);
+        c.restore();
+        once("glint", () => play("skewer", undefined, 0.5));
+      }
+    }
+
     for (let i = parts.length - 1; i >= 0; i--) {
       const p = parts[i];
-      p.life += 1 / 60; p.x += p.vx / 60; p.y += p.vy / 60;
+      p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt;
+      if (p.kind === "spark") p.vy += 90 * dt;
       if (p.life > p.max) { parts.splice(i, 1); continue; }
       const k = p.life / p.max;
-      if (p.smoke) { c.fillStyle = `rgba(150,140,150,${0.25 * (1 - k)})`; c.fillRect(p.x | 0, p.y | 0, 3, 3); continue; }
+      if (p.kind === "smoke") { c.fillStyle = `rgba(150,140,160,${0.22 * (1 - k)})`; c.fillRect(p.x | 0, p.y | 0, 3, 3); continue; }
+      if (p.kind === "spark") { c.fillStyle = k < 0.5 ? "#fff2c0" : "#ff9040"; c.fillRect(p.x | 0, p.y | 0, 1, 1); continue; }
       c.fillStyle = k < 0.3 ? "#fff2a0" : k < 0.6 ? "#ffb030" : "#d8401c";
       const s = k < 0.5 ? 2 : 1;
       c.fillRect(p.x | 0, p.y | 0, s, s + 1);
     }
 
-    // la brochette glisse depuis la gauche
-    const off = (1 - ease((t - T_SLIDE) / 0.5)) * -170;
-    if (t > T_SLIDE + 0.05) once("skewer", () => play("skewer"));
-    const bob = t > T_TEXT ? Math.sin((t - T_TEXT) * 3) * 0.6 : 0;
-    const ry = Math.round(ROD_Y + bob);
-    c.fillStyle = "#6a6a74"; c.fillRect(30 + off, ry, 136, 2);
-    c.fillStyle = "#c8c8d4"; c.fillRect(30 + off, ry, 136, 1);
-    c.fillStyle = "#c8c8d4"; c.fillRect(166 + off, ry, 3, 1); c.fillRect(169 + off, ry + 1, 2, 0.6);   // pointe
-    // anneau de la poignée
-    c.strokeStyle = "#a8a8b4"; c.lineWidth = 2; c.beginPath(); c.arc(26 + off, ry + 1, 5, 0, Math.PI * 2); c.stroke();
-
-    // les morceaux tombent un par un
-    PIECES.forEach(([col, dark, lite, shape], i) => {
-      const t0 = T_DROP + i * DROP_GAP;
-      if (t < t0) return;
-      const k = bounce((t - t0) / 0.32);
-      once(`p${i}`, () => window.setTimeout(() => play("plop", undefined, 0.9), 200));
-      const x = X0 + i * STEP, y = Math.round(-14 + (ry + 1 + 14) * k);
-      // grillé : les morceaux brunissent quand le feu prend
-      const roast = t > T_FIRE ? Math.min(0.35, (t - T_FIRE) * 0.2) : 0;
-      c.save(); c.filter = roast ? `brightness(${1 - roast}) sepia(${roast})` : "none";
-      if (shape === "cube") cube(x, y, col, dark, lite);
-      else if (shape === "round") round(x, y, col, dark, lite);
-      else ring(x, y, col, dark, lite);
-      c.restore();
-      if (roast > 0.15 && shape === "cube") { c.fillStyle = "rgba(30,15,10,.7)"; c.fillRect(x - 5, y - 2, 10, 1); c.fillRect(x - 5, y + 2, 10, 1); }
-    });
+    // vignette
+    const vg = c.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, W * 0.62);
+    vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,0.85)");
+    c.fillStyle = vg; c.fillRect(0, 0, W, H);
 
     if (t > T_TEXT) once("text", () => { box.classList.add("text"); play("fanfare"); });
     if (t > T_END) finish();

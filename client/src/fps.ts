@@ -5,6 +5,7 @@
 //  de Phaser : la scène lui passe la caméra et les sprites à dessiner.
 //  Monde : 1 unité = 1 tuile (TILE px). Coordonnées du jeu (y vers le bas).
 // ─────────────────────────────────────────────────────────────
+import { artSpecial, artTiles, artWang } from "./art";
 import { TILE, type Biome } from "../../shared/constants";
 import { CHASM, GATE, LAVA, WALL, WATER, type Grid } from "../../shared/dungeon";
 import { biomeFloor, biomeWallFace, biomeWallTop, terrainFrames, LOOKS } from "./biomes";
@@ -118,8 +119,14 @@ export class FpsView {
   private hasChasm = false;
   private abyss = 0;
   private rim = 0;
+  private hasLiquid = false;
+  private bank = 0;
   private bars?: Tex;
   private fog = 0xff000000;
+  /** Couleur des lumières (« Nuit de Velours ») : lanterne du héros et torches du lieu, en facteurs par canal. */
+  private lantern: [number, number, number] = [1, 1, 1];
+  private torchCol: [number, number, number] = [1, 1, 1];
+  private tR = 1; private tG = 1; private tB = 1;
   /** Lumière fixe par tuile (lave, torches) : 0..1. */
   private lightMap?: Float32Array;
   private dynLight?: Float32Array;
@@ -170,16 +177,66 @@ export class FpsView {
   }
 
   /** Prépare les textures du lieu et la carte de lumière fixe. */
-  setLevel(grid: Grid, biome: Biome, seed: number, torches: { x: number; y: number }[] = []) {
+  /** Sol propre à certaines cases (salles clés, sol « Wang » du lieu), ou null. */
+  private cellFloor: (Tex | null)[] | null = null;
+  setLevel(grid: Grid, biome: Biome, seed: number, torches: { x: number; y: number }[] = [],
+    special: { style: string; rect: { x: number; y: number; w: number; h: number } }[] = []) {
     this.grid = grid;
     this.walls = [0, 1, 2, 3].map((i) => texFromPix(biomeWallFace(biome, seed + i * 17)));
     this.floors = [0, 1, 2, 3].map((i) => texFromPix(biomeFloor(biome, seed + i * 31)));
     this.ceil = texFromPix(biomeWallTop(biome, seed + 7));
-    this.water = terrainFrames(biome, false).map(texFromPix);
-    this.lava = terrainFrames(biome, true).map(texFromPix);
+    // tuiles « Nuit de Velours » (PixelLab) quand ce lieu en a
+    const art = artTiles(biome);
+    if (art && art.length >= 16) {
+      this.walls = [0, 0, 1, 2, 3, 0, 4, 5, 15, 3].map((i) => art[i]);
+      this.floors = [6, 6, 11, 11, 9, 7].map((i) => art[i]);
+      this.ceil = art[13];
+    }
+    // même sol que la vue du Maître : dalle pleine du jeu Wang, et sols des salles clés
+    const wang = artWang(biome, "walls")?.get("LLLL");
+    if (wang) this.floors = [wang];
+    this.cellFloor = null;
+    if (special.length) {
+      const cf: (Tex | null)[] = new Array(grid.w * grid.h).fill(null);
+      let h = seed >>> 0;
+      for (const sp of special) {
+        const set = artSpecial(sp.style);
+        if (!set) continue;
+        for (let y = sp.rect.y; y < sp.rect.y + sp.rect.h; y++) for (let x = sp.rect.x; x < sp.rect.x + sp.rect.w; x++) {
+          if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) continue;
+          // le sanctuaire du cœur est un disque de 5,5 cases (comme dans la vue du Maître)
+          if (sp.style === "heart" && Math.hypot(x - (sp.rect.x + 5), y - (sp.rect.y + 5)) >= 5.5) continue;
+          h = (h * 1103515245 + 12345) >>> 0;
+          cf[y * grid.w + x] = set[(h >>> 16) % set.length];
+        }
+      }
+      this.cellFloor = cf;
+    }
+    // eau / lave : fond peint (tuile « tout liquide » du jeu Wang) + reflets animés par-dessus
+    const liqBase = artWang(biome, "liquid")?.get("UUUU") ?? null;
+    const over = (o: Tex): Tex => {
+      if (!liqBase) return o;
+      const out = new Uint32Array(liqBase.px);
+      for (let y = 0; y < liqBase.h; y++) for (let x = 0; x < liqBase.w; x++) {
+        const c = o.px[Math.floor(y * o.h / liqBase.h) * o.w + Math.floor(x * o.w / liqBase.w)], a = (c >>> 24) / 255;
+        if (a <= 0) continue;
+        const b = out[y * liqBase.w + x], k = a * 0.7;
+        const ch = (sh: number) => Math.round(((b >>> sh) & 255) * (1 - k) + ((c >>> sh) & 255) * k);
+        out[y * liqBase.w + x] = (255 << 24 | ch(16) << 16 | ch(8) << 8 | ch(0)) >>> 0;
+      }
+      return { w: liqBase.w, h: liqBase.h, px: out };
+    };
+    this.water = terrainFrames(biome, false).map(texFromPix).map(over);
+    this.lava = terrainFrames(biome, true).map(texFromPix).map(over);
     this.bars = makeBars();
     this.doors = [];
     for (let alarm = 0; alarm < 2; alarm++) for (let n = 0; n <= 4; n++) this.doors.push(makeDoor(n, !!alarm));
+    const norm = (c: number): [number, number, number] => {
+      const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, m = Math.max(r, g, b, 1);
+      return [r / m, g / m, b / m];
+    };
+    this.lantern = norm(LOOKS[biome].heroLight);
+    this.torchCol = norm(LOOKS[biome].torch.tint);
     const far = parseHex(LOOKS[biome].far.bands[0]);
     this.fog = (255 << 24) | (far[2] << 16) | (far[1] << 8) | far[0];
     // carte de lumière : la lave éclaire autour d'elle, les torches aussi
@@ -196,6 +253,9 @@ export class FpsView {
       if (grid.tiles[ty * grid.w + tx] === LAVA) glow(tx + 0.5, ty + 0.5, 2.2, 0.35);
     for (const t of torches) glow(t.x / TILE, t.y / TILE, 3.5, 0.55);
     this.hasChasm = grid.tiles.includes(CHASM);
+    this.hasLiquid = grid.tiles.includes(WATER) || grid.tiles.includes(LAVA);
+    // berge : bordure de pierre (eau) ou rive de basalte (lave), comme dans la vue du Maître
+    this.bank = biome === "furnace" ? rgb(34, 22, 24) : biome === "sewers" ? rgb(92, 132, 128) : rgb(150, 140, 175);
     this.abyss = biome === "furnace" ? rgb(78, 18, 8) : rgb(26, 16, 40);   // plus clair que le brouillard : on devine le vide et la rive d'en face
     this.rim = biome === "furnace" ? rgb(255, 140, 60) : rgb(214, 198, 160);
     if (biome === "furnace") for (let ty = 0; ty < grid.h; ty++) for (let tx = 0; tx < grid.w; tx++)
@@ -237,13 +297,19 @@ export class FpsView {
       return lm[i] + dl[i];
     };
     // luminosité selon la distance (lanterne du héros) + lumière locale
+    const LA = this.lantern, TO = this.torchCol;
     const shade = (d: number, tx: number, ty: number) => {
       let k = 1 - d / vis;
       k = k > 0 ? Math.pow(k, 1.3) * 1.35 : 0;
       // lumières fixes (torches, braseros des arènes, lave) : elles portent loin, on voit une salle éclairée de l'autre bout
-      k += lightAt(tx, ty) * Math.max(0, 1 - d / (vis * 3.6));
+      const kt = lightAt(tx, ty) * Math.max(0, 1 - d / (vis * 3.6));
+      // teinte : lanterne près du héros, couleur des torches du lieu là où elles dominent
+      const w = k + kt > 0.001 ? kt / (k + kt) : 0;
+      this.tR = LA[0] + (TO[0] - LA[0]) * w; this.tG = LA[1] + (TO[1] - LA[1]) * w; this.tB = LA[2] + (TO[2] - LA[2]) * w;
+      k += kt;
       return k > 1.25 ? 1.25 : k;
     };
+    const tinted = (c: number) => this.tint(c);
 
     depth.fill(1e9);
     const fog = this.fog;
@@ -276,7 +342,16 @@ export class FpsView {
           if (tt === CHASM) { buf[o] = mix(this.abyss, 1, fog); continue; }
           if (tt === WATER && wFrame) tex = wFrame;
           else if (tt === LAVA && lFrame) { tex = lFrame; bright = true; }
-          else tex = floors[((tx * 7 + ty * 13) & 0x7fffffff) % floors.length];
+          else tex = this.cellFloor?.[ty * gw + tx] ?? floors[((tx * 7 + ty * 13) & 0x7fffffff) % floors.length];
+          // berge : bordure sur le sol qui touche l'eau ou la lave
+          if (this.hasLiquid && tt !== WATER && tt !== LAVA) {
+            const ex = fx - tx, ey = fy - ty, E = Math.min(0.26, 0.14 + rowDist * 0.02);
+            const lq = (i: number) => tiles[i] === WATER || tiles[i] === LAVA;
+            if ((ex < E && tx > 0 && lq(ty * gw + tx - 1)) || (ex > 1 - E && tx < gw - 1 && lq(ty * gw + tx + 1))
+              || (ey < E && ty > 0 && lq((ty - 1) * gw + tx)) || (ey > 1 - E && ty < gh - 1 && lq((ty + 1) * gw + tx))) {
+              buf[o] = mix(this.bank, shade(rowDist, tx, ty), fog); continue;
+            }
+          }
           // bord d'un gouffre : liseré clair sur la dernière bande de sol
           if (this.hasChasm) {
             // le liseré s'élargit avec la distance : on lit le bord du gouffre de loin (vision du 07/12)
@@ -292,7 +367,7 @@ export class FpsView {
         let col = c;
         if (below && nDec) col = this.decalAt(decs, fx, fy, col, t);
         const k = bright ? 1 : shade(rowDist, tx, ty) * (below ? 1 : 0.55);
-        buf[o] = mix(col, k, fog);
+        buf[o] = mix(bright ? col : tinted(col), k, fog);
       }
     }
 
@@ -384,7 +459,7 @@ export class FpsView {
           let r = (c & 255) * tr, gg = ((c >> 8) & 255) * tg, b = ((c >> 16) & 255) * tb;
           if (s.fill !== undefined) { r = (s.fill >> 16) & 255; gg = (s.fill >> 8) & 255; b = s.fill & 255; }
           if (fl > 0) { r += (255 - r) * fl; gg += (255 - gg) * fl; b += (255 - b) * fl; }
-          const col = mix(rgb(r, gg, b), fl > 0 ? Math.max(k, fl) : k, fog);
+          const col = mix(s.bright ? rgb(r, gg, b) : tinted(rgb(r, gg, b)), fl > 0 ? Math.max(k, fl) : k, fog);
           buf[o2] = a >= 1 ? col : blend(buf[o2], col, a);
           if (a >= 0.5) depth[o2] = d;
           any = true;
@@ -449,6 +524,11 @@ export class FpsView {
     return col;
   }
 
+  /** Couleur multipliée par la teinte de la dernière lumière calculée. */
+  private tint(c: number) {
+    return rgb(((c & 255) * this.tR) | 0, (((c >> 8) & 255) * this.tG) | 0, (((c >> 16) & 255) * this.tB) | 0);
+  }
+
   /** Une colonne de mur (ou de grille ajourée) à la distance donnée. */
   private drawColumn(x: number, dist: number, side: number, rx: number, ry: number, px: number, py: number,
     tex: Tex, cut: boolean, hor: number, k: number, fog: number) {
@@ -468,7 +548,7 @@ export class FpsView {
       const v = Math.floor(((y - top) / span * reps % 1) * tex.h);
       const c = tex.px[v * tex.w + u];
       if (cut && (c >>> 24) < 128) continue;
-      buf[o] = mix(c, k, fog);
+      buf[o] = mix(this.tint(c), k, fog);
       depth[o] = dist;
     }
   }

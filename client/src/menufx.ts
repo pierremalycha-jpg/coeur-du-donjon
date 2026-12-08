@@ -14,7 +14,15 @@
 // ─────────────────────────────────────────────────────────────
 interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; hot: boolean; blue: boolean }
 
-const SCALE = 3;
+let SCALE = 3;
+/** Salle du menu peinte avec PixelLab (256 × 144), et le cœur flottant sur l'autel (images animées). */
+const HW = 256, HH = 144;
+const hall = new Image(); hall.src = "/ui/menu/hall.png";
+const heartIm = new Image(); heartIm.src = "/ui/menu/heart-float.png";
+/** Points de la salle (coordonnées de l'image) : flammes cyan des torchères, lustres, autel. */
+const FLAMES: [number, number][] = [[36, 69], [61, 77], [87, 79], [168, 79], [194, 77], [220, 69]];
+const CANDLES: [number, number][] = [[51, 14], [205, 14], [89, 42], [167, 42]];
+const ALTAR: [number, number] = [128, 70];
 /** Distance de la descente, en hauteurs d'écran (doit valoir le 160vh de menus.css). */
 export const DESCENT = 1.6;
 const DUR = 1.25;           // durée de la descente (s)
@@ -61,7 +69,7 @@ export function startMenuFx(cv: HTMLCanvasElement, active: () => boolean) {
     const g = world.getContext("2d")!;
     const img = g.createImageData(w, H);
     const d = img.data;
-    const floor = Math.round(h * 0.93);            // sol de la salle du menu
+    const floor = h;                               // bas de la salle du menu (l'image)
     const caveTop = Math.round(h * (DESCENT + 0.08)); // plafond de la caverne
     const caveBot = Math.round(h * (DESCENT + 0.86)); // sol de la caverne
     const set = (i: number, r: number, gg: number, b: number) => { d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = 255; };
@@ -100,6 +108,8 @@ export function startMenuFx(cv: HTMLCanvasElement, active: () => boolean) {
       }
     }
     g.putImageData(img, 0, 0);
+    // la salle (image PixelLab), calée en bas de l'écran du haut, centrée
+    if (hall.complete && hall.naturalWidth) g.drawImage(hall, Math.round((w - HW) / 2), h - HH);
 
     // racines qui pendent sous le sol
     g.fillStyle = "#1a120e";
@@ -145,7 +155,12 @@ export function startMenuFx(cv: HTMLCanvasElement, active: () => boolean) {
     }
   };
 
-  const resize = () => { w = cv.width = Math.ceil(window.innerWidth / SCALE); h = cv.height = Math.ceil(window.innerHeight / SCALE); paint(); };
+  const resize = () => {
+    // une case de l'image = SCALE pixels d'écran : la salle couvre tout l'écran, sans pixels inégaux
+    SCALE = Math.max(window.innerWidth / HW, window.innerHeight / HH);
+    w = cv.width = Math.min(HW, Math.ceil(window.innerWidth / SCALE)); h = cv.height = Math.min(HH, Math.ceil(window.innerHeight / SCALE)); paint();
+  };
+  hall.onload = () => paint();
   resize();
   window.addEventListener("resize", resize);
 
@@ -164,11 +179,17 @@ export function startMenuFx(cv: HTMLCanvasElement, active: () => boolean) {
         vy: -(3 + Math.random() * 7), life: 0, max: 5 + Math.random() * 6, hot: Math.random() < 0.3, blue: true });
       return;
     }
-    const r = Math.random();
-    const x = r < 0.3 ? w * 0.1 + (Math.random() - 0.5) * 14 : r < 0.6 ? w * 0.9 + (Math.random() - 0.5) * 14 : Math.random() * w;
-    const y = r < 0.6 ? h * 0.42 : h * 0.93;
-    parts.push({ x, y: anywhere ? Math.random() * h : y, vx: (Math.random() - 0.5) * 6, vy: -(8 + Math.random() * 16),
-      life: 0, max: 3 + Math.random() * 5, hot: Math.random() < 0.3, blue: false });
+    const ox = (w - HW) / 2, oy0 = h - HH;
+    if (Math.random() < 0.45) {
+      // étincelles cyan qui montent des torchères
+      const [fx, fy] = FLAMES[Math.floor(Math.random() * FLAMES.length)];
+      parts.push({ x: ox + fx + (Math.random() - 0.5) * 3, y: oy0 + fy - 3, vx: (Math.random() - 0.5) * 3, vy: -(5 + Math.random() * 9),
+        life: 0, max: 1.2 + Math.random() * 1.6, hot: Math.random() < 0.4, blue: true });
+      return;
+    }
+    // poussière rose qui flotte dans la lumière du vitrail
+    parts.push({ x: Math.random() * w, y: anywhere ? Math.random() * h : h * (0.55 + Math.random() * 0.4), vx: (Math.random() - 0.5) * 3,
+      vy: -(1.5 + Math.random() * 4), life: 0, max: 4 + Math.random() * 5, hot: Math.random() < 0.25, blue: false });
   };
   for (let i = 0; i < 50; i++) spawn(true);
   burstAt = (sx, sy) => {
@@ -203,28 +224,38 @@ export function startMenuFx(cv: HTMLCanvasElement, active: () => boolean) {
     c.drawImage(world, 0, -oy);
     const Y = (wy: number) => wy - oy;
 
+    const hx0 = (w - HW) / 2, hy0 = h - HH - oy;
     // lueur du cœur : double battement (toutes les 1,6 s, comme le logo)
     const ph = (t % 1.6) / 1.6;
     const beat = Math.exp(-((ph - 0.08) ** 2) / 0.003) + 0.6 * Math.exp(-((ph - 0.26) ** 2) / 0.004);
-    glow(w / 2, Y(h * 0.45), h * (0.5 + 0.05 * beat), "rgba(200,30,50,1)", 0.16 + 0.12 * beat);
+    const ax = hx0 + ALTAR[0], ay = hy0 + ALTAR[1];
+    // vitrail : rayon de lumière rose qui respire, du haut de l'ogive vers l'autel
+    c.save(); c.globalCompositeOperation = "lighter";
+    const ray = c.createLinearGradient(0, hy0 + 8, 0, hy0 + 120);
+    ray.addColorStop(0, `rgba(217,120,160,${0.10 + 0.04 * Math.sin(t * 0.7)})`); ray.addColorStop(1, "rgba(217,120,160,0)");
+    c.fillStyle = ray; c.beginPath();
+    c.moveTo(hx0 + 116, hy0 + 8); c.lineTo(hx0 + 140, hy0 + 8); c.lineTo(hx0 + 168, hy0 + 124); c.lineTo(hx0 + 88, hy0 + 124); c.closePath(); c.fill();
+    c.restore();
+    glow(ax, ay, 46 + 6 * beat, "rgba(220,40,70,1)", 0.22 + 0.2 * beat);
+    // le cœur flotte au-dessus de l'autel
+    if (heartIm.complete && heartIm.naturalWidth) {
+      const n = Math.max(1, Math.round(heartIm.naturalWidth / heartIm.naturalHeight));
+      const fw = heartIm.naturalWidth / n, f = Math.min(n - 1, Math.floor(ph * n * 1.6) % n);
+      const bob = Math.round(Math.sin(t * 1.3) * 2);
+      c.drawImage(heartIm, f * fw, 0, fw, heartIm.naturalHeight, Math.round(ax - fw / 2), Math.round(ay - heartIm.naturalHeight - 2 + bob), fw, heartIm.naturalHeight);
+    }
 
-    // brume qui dérive dans la salle
+    // brume qui dérive au pied des marches
     for (let i = 0; i < 4; i++) {
       const x = ((t * (4 + i * 1.5) + i * w * 0.31) % (w + 160)) - 80;
-      glow(x, Y(h * (0.78 + 0.07 * Math.sin(t * 0.3 + i * 2))), 70 + i * 12, "rgba(120,90,140,1)", 0.07);
+      glow(x, hy0 + HH * (0.82 + 0.06 * Math.sin(t * 0.3 + i * 2)), 50 + i * 10, "rgba(120,90,160,1)", 0.09);
     }
-
-    // torches murales : halo vacillant + flamme
-    for (const tx of [0.1, 0.9]) {
-      const fl = 0.8 + 0.2 * Math.sin(t * 13 + tx * 40) * Math.sin(t * 7.3 + tx * 9);
-      const x = Math.round(w * tx), y = Math.round(Y(h * 0.42));
-      if (y < -80) continue;
-      glow(x, y, 62 * fl, "rgba(255,140,50,1)", 0.3);
-      c.fillStyle = "#2a2028"; c.fillRect(x - 1, y + 2, 3, 12);
-      c.fillStyle = "#4a3a30"; c.fillRect(x - 3, y, 7, 3);
-      c.fillStyle = "#ff8a30"; c.fillRect(x - 2, y - 5 - Math.round(fl * 2), 5, 5 + Math.round(fl * 2));
-      c.fillStyle = "#ffe08a"; c.fillRect(x - 1, y - 3, 3, 3);
-    }
+    // torchères à flamme cyan et bougies des lustres : halos vacillants
+    FLAMES.forEach(([fx, fy], i) => {
+      const fl = 0.8 + 0.2 * Math.sin(t * 11 + i * 3.1) * Math.sin(t * 6.7 + i);
+      glow(hx0 + fx, hy0 + fy - 2, 20 * fl, "rgba(95,200,215,1)", 0.32);
+    });
+    CANDLES.forEach(([fx, fy], i) => glow(hx0 + fx, hy0 + fy, 18 + 2 * Math.sin(t * 9 + i), "rgba(255,150,170,1)", 0.18));
 
     // cristaux : lueur qui respire
     for (let i = 0; i < crystals.length; i++) {
@@ -243,8 +274,8 @@ export function startMenuFx(cv: HTMLCanvasElement, active: () => boolean) {
       if (sy < -4 || sy > h + 4) continue;
       const k = 1 - e.life / e.max;
       c.globalAlpha = Math.min(1, k * 1.6) * (0.55 + 0.45 * Math.sin(t * 9 + i));
-      c.fillStyle = e.blue ? (e.hot ? "#d8f4ff" : "#6ad6ff") : e.hot ? "#ffd27a" : "#ff6a2a";
-      c.fillRect(Math.round(e.x), Math.round(sy), e.hot ? 2 : 1, e.hot ? 2 : 1);
+      c.fillStyle = e.blue ? (e.hot ? "#d8f4ff" : "#6ad6ff") : e.hot ? "#ffd6e6" : "#c25a74";
+      c.fillRect(Math.round(e.x), Math.round(sy), 1, 1);
     }
     c.globalAlpha = 1;
 

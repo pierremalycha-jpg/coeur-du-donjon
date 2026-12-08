@@ -27,58 +27,60 @@ export interface BiomeLook {
   heroLight: number;
 }
 
+// Palette « Nuit de Velours » (identité visuelle choisie le 08/12) : fonds encre, bleu-nuit et bordeaux,
+// jamais noirs ; lampes pastel (rose, cyan, lilas, corail) qui teintent la lumière en vue FPS.
 export const LOOKS: Record<Biome, BiomeLook> = {
   crypt: {
-    floor: ["#3a3437", "#463f44", "#302a2e", "#221d20"],
-    face: ["#5a4a44", "#6e5c54", "#463832", "#2a201c", "#7c6a60"],
-    top: ["#241e22", "#2e272c", "#1a1518", "#3a3238"], edge: "#4a4048",
+    floor: ["#2e2548", "#3a2d58", "#241d3a", "#1a1530"],
+    face: ["#3a2d58", "#4a3a6c", "#2a2142", "#1a1530", "#5a4a78"],
+    top: ["#1a1530", "#241b3d", "#13102a", "#2a2142"], edge: "#4d3a5e",
     floorPattern: "slab", wallPattern: "brick",
-    torch: { pal: PAL, tint: 0xffb060, rate: 0.09 },
-    water: ["#1c2c48", "#14203a", "#35507a", "#7ab8f0"],
-    grade: { tint: [1.02, 0.99, 1.03], sat: 1.05, contrast: 1.04, heat: 0 },
-    far: { bands: ["#060509", "#08070d", "#0b0912", "#0e0c18", "#120f1f"], vein: "#1c1830", veinCore: "#2c2648", veinW: 0.012, speck: "#8a80c0", speckN: 26 },
-    mid: { fill: "#0e0c12", top: "#17141d", rim: "#3a3446", cut: 0.6 }, mist: 0.1,
-    motes: { tint: [0xb8b0c8, 0x8a8298], n: 26, vy: -5, glow: false },
-    heroLight: 0xffc890,
+    torch: { pal: { ...PAL, a: "#e3a3bd", A: "#a0506e", Z: "#fbe3ec" }, tint: 0xe3a3bd, rate: 0.09 },
+    water: ["#1f2c40", "#141d2e", "#3f4a6e", "#9fd2d6"],
+    grade: { tint: [1.0, 0.97, 1.06], sat: 0.95, contrast: 1.04, heat: 0 },
+    far: { bands: ["#1c1838", "#1a1634", "#171430", "#141128", "#110e22"], vein: "#2a2142", veinCore: "#5a4a78", veinW: 0.012, speck: "#d996b4", speckN: 26 },
+    mid: { fill: "#13102a", top: "#1a1530", rim: "#4d3a5e", cut: 0.6 }, mist: 0.12,
+    motes: { tint: [0xd996b4, 0x8a6a9a], n: 26, vy: -5, glow: false },
+    heroLight: 0xd8cff0,
   },
   sewers: {
-    floor: ["#33403a", "#3f4d45", "#28332e", "#18201c"],
-    face: ["#4a5648", "#5c6a58", "#384236", "#1e261e", "#6c7a66"],
-    top: ["#1c241f", "#262f29", "#141a16", "#323c35"], edge: "#46544a",
+    floor: ["#243048", "#2c3d58", "#1c2638", "#141d2e"],
+    face: ["#2c3d58", "#3a4f70", "#1f2c40", "#141d2e", "#4f6a8a"],
+    top: ["#141d2e", "#1c2638", "#0f1626", "#243048"], edge: "#3f4a6e",
     floorPattern: "brick", wallPattern: "brick",
-    torch: { pal: { ...PAL, a: "#a8e060", A: "#5fa838", Z: "#f0ffc8" }, tint: 0xa8f070, rate: 0.06 },
-    water: ["#1d3a34", "#142a26", "#3c6a5c", "#8fd0a8"],
-    grade: { tint: [0.95, 1.05, 0.98], sat: 1.0, contrast: 1.05, heat: 0 },
-    far: { bands: ["#040807", "#050c0a", "#07110d", "#091611", "#0b1b15"], vein: "#11281f", veinCore: "#1d4634", veinW: 0.012, speck: "#70c090", speckN: 14 },
-    mid: { fill: "#0a100d", top: "#111a15", rim: "#2c4436", cut: 0.58 }, mist: 0.11,
-    motes: { tint: [0x8fd08a, 0x5aa070], n: 30, vy: -9, glow: true },
-    heroLight: 0xe8ffb0,
+    torch: { pal: { ...PAL, a: "#a6dce0", A: "#4f8fa6", Z: "#e8fbfc" }, tint: 0xa6dce0, rate: 0.06 },
+    water: ["#1f3a50", "#142a3a", "#4f8fa6", "#9fd2d6"],
+    grade: { tint: [0.96, 1.0, 1.06], sat: 0.95, contrast: 1.05, heat: 0 },
+    far: { bands: ["#15233a", "#132034", "#111c2e", "#0f1828", "#0d1422"], vein: "#1f2c40", veinCore: "#4f8fa6", veinW: 0.012, speck: "#9fd2d6", speckN: 14 },
+    mid: { fill: "#0f1626", top: "#141d2e", rim: "#3f4a6e", cut: 0.58 }, mist: 0.12,
+    motes: { tint: [0x9fd2d6, 0x4f8fa6], n: 30, vy: -9, glow: true },
+    heroLight: 0xd0e2f0,
   },
   cavern: {
-    floor: ["#3b3440", "#48404d", "#2e2833", "#1d1922"],
-    face: ["#4c4354", "#5e5468", "#3a3342", "#201b26", "#70657a"],
-    top: ["#211d27", "#2a2531", "#17141c", "#39333f"], edge: "#4d4458",
+    floor: ["#2d263a", "#3a3048", "#241e30", "#1b1626"],
+    face: ["#3a3048", "#4a3e5c", "#2a2236", "#1b1626", "#5e5070"],
+    top: ["#1b1626", "#241e30", "#120f1e", "#2a2236"], edge: "#4a3e5c",
     floorPattern: "rock", wallPattern: "rock",
-    torch: { pal: PAL, tint: 0xffb060, rate: 0.02 },
-    water: ["#1c3048", "#14223a", "#35587a", "#8ad0f0"],
-    grade: { tint: [0.97, 1.0, 1.08], sat: 1.12, contrast: 1.05, heat: 0 },
-    far: { bands: ["#05050a", "#070810", "#090b17", "#0c0e1e", "#0f1226"], vein: "#17324c", veinCore: "#3c8aa8", veinW: 0.008, speck: "#c0a0ff", speckN: 34 },
-    mid: { fill: "#0c0b12", top: "#15131d", rim: "#3d3552", cut: 0.57 }, mist: 0.08,
-    motes: { tint: [0x7ff0e0, 0xc0a0ff], n: 22, vy: -3, glow: true },
-    heroLight: 0xd0e8ff,
+    torch: { pal: { ...PAL, a: "#c9a6d4", A: "#7a5a96", Z: "#f0e4f6" }, tint: 0xc9a6d4, rate: 0.02 },
+    water: ["#1c3040", "#142230", "#4f8a8a", "#7fc4b8"],
+    grade: { tint: [0.98, 0.98, 1.06], sat: 1.0, contrast: 1.05, heat: 0 },
+    far: { bands: ["#1d1a30", "#1a172c", "#171427", "#141122", "#110e1d"], vein: "#2a2236", veinCore: "#7fc4b8", veinW: 0.008, speck: "#b7a2dc", speckN: 34 },
+    mid: { fill: "#120f1e", top: "#1b1626", rim: "#4a3e5c", cut: 0.57 }, mist: 0.1,
+    motes: { tint: [0x7fc4b8, 0xb7a2dc], n: 22, vy: -3, glow: true },
+    heroLight: 0xd8d0f0,
   },
   furnace: {
-    floor: ["#3a2c2a", "#493634", "#2b2020", "#170f0e"],
-    face: ["#4e3430", "#633f38", "#3a2623", "#1c100e", "#7a4c40"],
-    top: ["#221614", "#2c1c19", "#170e0c", "#3a2620"], edge: "#5a3a30",
+    floor: ["#3b1b30", "#4a2440", "#2e1424", "#1e0c18"],
+    face: ["#522640", "#663050", "#3a1a2e", "#26121f", "#7a3c5c"],
+    top: ["#26121f", "#2e1424", "#180c18", "#3a1a2e"], edge: "#5a2a44",
     floorPattern: "basalt", wallPattern: "block",
-    torch: { pal: PAL, tint: 0xff9040, rate: 0.11 },
-    water: ["#a8320c", "#6a1808", "#3a0c06", "#ffb040"],   // la lave reprend ces quatre tons
-    grade: { tint: [1.07, 0.98, 0.93], sat: 1.1, contrast: 1.07, heat: 1.1 },
-    far: { bands: ["#090302", "#0e0504", "#140605", "#1a0806", "#200a07"], vein: "#3c140a", veinCore: "#8a3c14", veinW: 0.011, speck: "#ff7a30", speckN: 16 },
-    mid: { fill: "#0f0807", top: "#190d0b", rim: "#4a1c0e", cut: 0.55 }, mist: 0.07,
-    motes: { tint: [0xff8a30, 0xffc060, 0xe04818], n: 40, vy: -34, glow: true },
-    heroLight: 0xffb880,
+    torch: { pal: { ...PAL, a: "#f0b3a0", A: "#c0607a", Z: "#ffe6dc" }, tint: 0xf0b3a0, rate: 0.11 },
+    water: ["#e68a9c", "#a0405e", "#4a1a2e", "#ffc8b0"],   // la lave reprend ces quatre tons
+    grade: { tint: [1.04, 0.97, 1.0], sat: 1.0, contrast: 1.06, heat: 1.1 },
+    far: { bands: ["#2a1228", "#261024", "#210e20", "#1c0c1b", "#170a16"], vein: "#4a1a30", veinCore: "#c0607a", veinW: 0.011, speck: "#ee9fae", speckN: 16 },
+    mid: { fill: "#180c18", top: "#26121f", rim: "#5a2a44", cut: 0.55 }, mist: 0.08,
+    motes: { tint: [0xf0b3a0, 0xee9fae, 0xc0607a], n: 40, vy: -34, glow: true },
+    heroLight: 0xf6d0d0,
   },
 };
 
@@ -131,7 +133,7 @@ export function biomeFloor(biome: Biome, seed: number): PixImage {
     // basalte : plaques fendues, parfois une fissure encore rouge
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++)
       set(x, y, x === 15 || y === 15 ? joint : x === 0 || y === 0 ? light : R() < 0.08 ? dark : base);
-    const hot = R() < 0.16, core = parseHex("#ff9a3c"), rim = parseHex("#a8320c");
+    const hot = R() < 0.16, core = parseHex("#ffb8a0"), rim = parseHex("#c0607a");
     for (let k = 0; k < (hot ? 1 : 2); k++) {
       let x = 1 + Math.floor(R() * 13), y = 1;
       for (let i = 0; i < 13 && y < 15; i++) {

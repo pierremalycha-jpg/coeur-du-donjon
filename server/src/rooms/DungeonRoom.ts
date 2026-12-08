@@ -241,6 +241,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.mana === "number") this.state.mana = m.mana;
       if (m?.wake && !this.bossWoken && this.state.phase === "run") this.wakeBoss();
       if (m?.clear) { this.state.monsters.clear(); this.ms.clear(); }
+      if (typeof m?.hitMons === "number") [...this.state.monsters.entries()].forEach(([mid, mo]) => { if (!isBoss(mo.kind) && mo.kind !== "lair") this.damageMonster(mid, mo, m.hitMons, 0, 1, 0, "", false, false); });
       if (typeof m?.dmxp === "number") this.dmXp(m.dmxp * this.pace);
       if (typeof m?.talent === "string" && m.talent in TALENTS) this.applyTalent(m.talent);
       if (typeof m?.gold === "number") this.state.gold = m.gold;

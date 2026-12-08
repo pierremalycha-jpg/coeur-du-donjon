@@ -181,7 +181,7 @@ export const R = {
   skin: ["#5a2e22", "#9a5640", "#d08a66", "#f2c79a", "#ffe4c4"],
   steel: ["#262a36", "#4c5466", "#7f889c", "#b8c0d0", "#eef2fa"],
   darksteel: ["#18161e", "#2e2c38", "#4a4856", "#6c6a7a", "#9a98a8"],
-  gold: ["#4a2e0c", "#8a5c1a", "#c8922c", "#f5c84c", "#fff2a8"],
+  gold: ["#3a2230", "#6e4a50", "#a8807a", "#e3c3a8", "#f8ecdc"],   // « or » Nuit de Velours : os et rose poudré, pas de doré vif
   leather: ["#22140c", "#432818", "#6e4428", "#9a663a", "#c08c54"],
   wood: ["#2a170c", "#4a2c16", "#74462a", "#9c6a3c", "#c4925a"],
   green: ["#14261a", "#244a2a", "#3a7438", "#5ea24a", "#94d070"],
