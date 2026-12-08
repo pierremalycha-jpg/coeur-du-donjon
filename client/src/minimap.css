@@ -4,7 +4,7 @@
   position: absolute; top: 56px; right: 10px; z-index: 30;
   width: 216px; aspect-ratio: var(--ratio);
   display: none; pointer-events: auto;
-  background: rgba(6, 5, 9, .82); border: 2px solid #3d3242; border-radius: 6px;
+  background: rgba(6, 5, 9, .82); border: 2px solid #4d2a44; border-radius: 6px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, .55);
 }
 #minimap.on { display: block; }
@@ -12,7 +12,7 @@
 #minimap[data-role="dm"] canvas { cursor: crosshair; }
 #minimap .mm-key {
   position: absolute; left: 4px; bottom: 4px; font-size: 10px; line-height: 1; padding: 2px 4px;
-  color: #cfc6bb; background: rgba(0, 0, 0, .6); border: 1px solid #3d3242; border-radius: 3px; pointer-events: none;
+  color: #cfc6d8; background: rgba(0, 0, 0, .6); border: 1px solid #4d2a44; border-radius: 3px; pointer-events: none;
 }
 #minimap.big {
   top: 50%; left: 50%; right: auto; transform: translate(-50%, -52%); z-index: 60;
@@ -24,19 +24,19 @@
 #minimap.big .mm-key { display: none; }
 #minimap .mm-legend {
   position: absolute; left: 0; right: 0; top: 100%; margin-top: 8px; display: none;
-  justify-content: center; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; color: #e8dfd2; text-shadow: 0 1px 2px #000;
+  justify-content: center; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; color: #ebe3ee; text-shadow: 0 1px 2px #000;
 }
 #minimap.big .mm-legend { display: flex; }
-#minimap .mm-legend .hint { color: #a39a8f; }
+#minimap .mm-legend .hint { color: #9a8aa8; }
 #minimap .lg { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; border: 1.5px solid #000; }
 #minimap .lg.me { border-radius: 50%; background: #4fc3f7; border-color: #fff; }
 #minimap .lg.hero { border-radius: 50%; background: #ffb74d; }
 #minimap .lg.mon { border-radius: 50%; background: #a35cff; }
-#minimap .lg.chest { background: #e8b65a; }
+#minimap .lg.chest { background: #e3a3bd; }
 #minimap .lg.mimic { background: #b06bff; }
 #minimap .lg.lever { border-radius: 50%; background: transparent; border: 2.5px solid #ffd65a; }
 #minimap .lg.heart { background: #ff3048; transform: rotate(45deg) scale(.85); }
 @media (max-height: 640px) { #minimap:not(.big) { width: 170px; } }
 .lg.scout { border-radius: 50%; background: #ff783c; }
-.lg.exit { background: #fff0c0; width: 6px; }
-.lg.lair { background: #f0dca8; clip-path: polygon(50% 0, 100% 85%, 0 85%); border: 0; }
+.lg.exit { background: #f6e8ef; width: 6px; }
+.lg.lair { background: #ecd3e0; clip-path: polygon(50% 0, 100% 85%, 0 85%); border: 0; }

@@ -187,12 +187,14 @@ function fpHolyHand(team: Ramp): PixImage {
 }
 
 const fpCache = new Map<string, FpWeapon>();
-/** Arme au premier plan d'une classe (couleur d'équipe pour les manches et le bouclier). */
-export function fpWeapon(cls: HeroClass, color: number): FpWeapon {
-  const key = `${cls}:${color}`;
+/** Bordeaux « Nuit de Velours » des manches et du bouclier (la couleur d'équipe reste sur la carte et les noms). */
+const VELVET = 0x8a3a5e;
+/** Arme au premier plan d'une classe. */
+export function fpWeapon(cls: HeroClass, _color: number): FpWeapon {
+  const key = cls;
   let w = fpCache.get(key);
   if (w) return w;
-  const team = teamRamp(color);
+  const team = teamRamp(VELVET);
   switch (cls) {
     case "warrior": w = fpSword(team); w.off = fpShield(team); break;
     case "ranger": w = fpBow(team); break;

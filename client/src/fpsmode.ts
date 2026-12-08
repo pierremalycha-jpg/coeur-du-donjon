@@ -14,6 +14,8 @@ import { BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITE
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
+import { FP_ART, artAttack, artDir, seedOf, artFp, artDeath, artHurt } from "./art";
+import { fxZ } from "./vfx";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
 import { PIXEL_FONT } from "./fonts";
 import { settings } from "./settings";
@@ -67,6 +69,9 @@ export class FpsMode {
   private gridRef: unknown = null;
   private expectUnlock = false;
   private bobT = 0; private bobK = 0;
+  /** Mouvement de l'arme : respiration à l'arrêt, balancement en 8 à la marche, inertie quand on tourne. */
+  private idleT = 0; private lastYaw = 0; private lastPitch = 0;
+  private swayX = 0; private swayY = 0; private lean = 0;
   private swingT = 0; private swingDur = 0.25; private fin = false;
   private skillT = 0; private skillCls = "";
   private hurts: { a: number; t: number }[] = [];
@@ -312,6 +317,19 @@ export class FpsMode {
     this.kickVP += p * 60 * settings.shake; this.kickVY += y * 60 * settings.shake;
   }
   onSkill(cls: string) { this.skillT = 0.6; this.skillCls = cls; }
+  private walks = new Map<string, { x: number; y: number; t: number; at: number; moved: number }>();
+  /** Temps de marche d'un personnage (s), ou -1 s'il est immobile depuis un instant : choisit l'image de marche. */
+  private walkTime(id: string, x: number, y: number) {
+    const now = performance.now() / 1000;
+    let w = this.walks.get(id);
+    if (!w) { w = { x, y, t: 0, at: now, moved: -9 }; this.walks.set(id, w); }
+    const dt = Math.min(0.1, now - w.at);
+    if (Math.hypot(x - w.x, y - w.y) > 0.2) { w.t += dt; w.moved = now; }
+    w.x = x; w.y = y; w.at = now;
+    if (this.walks.size > 400) this.walks.clear();
+    return now - w.moved < 0.15 ? w.t : -1;
+  }
+
   onFloat(x: number, y: number, text: string, color: string, size: number, dur: number) {
     if (!this.active) return;
     this.floats.push({ x, y, text, color, size, t: 0, dur: dur / 1000, dx: (Math.random() - 0.5) * 0.3 });
@@ -369,7 +387,7 @@ export class FpsMode {
     if (sc.mapKey !== this.seenMap) { this.seenMap = sc.mapKey; this.yaw = this.bestYaw(); }   // nouveau niveau, nouvelle partie
     if (sc.mapKey !== this.levelKey) {
       this.levelKey = sc.mapKey;
-      view.setLevel(sc.grid!, sc.biome, s.seed ?? 1, sc.torchGlows.map((g) => ({ x: g.x, y: g.y })));
+      view.setLevel(sc.grid!, sc.biome, s.seed ?? 1, sc.torchGlows.map((g) => ({ x: g.x, y: g.y })), sc.fpsSpecial);
       view.setExit(this.exitTile());
       this.gridRef = sc.grid;
     } else if (sc.grid !== this.gridRef) { view.setGrid(sc.grid!); this.gridRef = sc.grid; }
@@ -385,6 +403,16 @@ export class FpsMode {
     this.bobK += ((moving ? 1 : 0) - this.bobK) * Math.min(1, dt * 8);
     this.bobT += dt * 9.5 * (meP?.speed ?? 160) / 160;
     const bob = Math.abs(Math.sin(this.bobT)) * 2.2 * this.bobK;
+    // inertie de l'arme : elle traîne derrière le regard puis revient (ressort amorti)
+    this.idleT += dt;
+    const dYaw = wrap(this.yaw - this.lastYaw), dPitch = this.pitch - this.lastPitch;
+    this.lastYaw = this.yaw; this.lastPitch = this.pitch;
+    const kS = Math.min(1, dt * 10);
+    this.swayX += (Phaser.Math.Clamp(-dYaw / Math.max(dt, 1e-3) * 9, -26, 26) - this.swayX) * kS;
+    this.swayY += (Phaser.Math.Clamp(dPitch / Math.max(dt, 1e-3) * 7, -18, 18) - this.swayY) * kS;
+    // pas chassé : l'arme penche du côté où l'on glisse
+    const lat = moving ? -sc.localMove.x * Math.sin(this.yaw) + sc.localMove.y * Math.cos(this.yaw) : 0;
+    this.lean += (lat - this.lean) * Math.min(1, dt * 6);
     // secousses de la scène (coups, explosions)
     let shx = 0, shy = 0;
     if (sc.time.now < sc.shakeEnd && settings.shake > 0) {
@@ -514,13 +542,16 @@ export class FpsMode {
       const f = m ? Number(m[1]) : 0;
       const base = `hero_${p.cls}_${p.color % 4}`;
       const atk = v.swingT > 0;
-      const tex = this.heroTex(base, p.cls, dir, f, atk);
+      const ha = v.atkT ? artAttack(p.cls, d, 1 - v.atkT / 0.32) : null;
+      const hdd = !p.alive ? artDeath(p.cls, d, Math.min(0.999, (sc.time.now - (v.deadAt ?? sc.time.now)) / 600)) : null;
+      const hd = hdd?.tex ?? ha?.tex ?? artDir(p.cls, d, this.walkTime("h" + id, v.rx, v.ry), seedOf(id));
+      const tex = hd ?? this.heroTex(base, p.cls, dir, f, atk);
       if (!tex) return;
       // un allié collé à la caméra devient translucide (il ne bouche pas la vue)
       const close = Math.hypot(v.rx - cx, v.ry - cy) / TILE;
       const sp: Sprite3D = {
-        tex, x: v.rx, y: v.ry, flip, alpha: v.c.alpha * (close < 0.9 ? 0 : close < 1.8 ? 0.2 + 0.8 * (close - 0.9) / 0.9 : 1),
-        size: tex.h * SPRITE_K,
+        tex, x: v.rx, y: v.ry, flip: hdd ? hdd.flip : hd ? false : flip, alpha: v.c.alpha * (close < 0.9 ? 0 : close < 1.8 ? 0.2 + 0.8 * (close - 0.9) / 0.9 : 1),
+        size: hd ? (hdd ? hdd.k : ha ? ha.k : 1.0) : tex.h * SPRITE_K,
         ...(p.alive ? {} : { tint: 0x707070 }),
         ...(v.hurtT > 0.6 ? { flash: (v.hurtT - 0.6) * 2 } : {}),
         label: { name: p.alive ? p.name : `${p.name} — K.O.`, hp: p.alive ? p.hp / Math.max(1, p.maxHp) : -1, color: HERO_COLORS[p.color % 4] },
@@ -539,6 +570,13 @@ export class FpsMode {
       if (m) {
         // regarde à gauche ou à droite de l'écran selon sa direction
         if (m.kind !== "spider" && m.kind !== "spiderling" && m.kind !== "lair") sp.flip = Math.sin(m.dir - this.yaw) < 0;
+        // pixel art en 8 orientations : l'image dépend de l'angle sous lequel on voit le monstre
+        const mrel = wrap(m.dir - Math.atan2(cy - m.y, cx - m.x));
+        const ma = (v.atkP ?? -1) >= 0 ? artAttack(m.kind, mrel, v.atkP!) : null;
+        const hp = !ma && v.hurtAt !== undefined ? (sc.time.now - v.hurtAt) / 320 : 2;
+        const mh = hp < 1 && !isChamp(m.kind) ? artHurt(m.kind, mrel, hp) : null;
+        const hd = ma?.tex ?? mh?.tex ?? artDir(m.kind, mrel, this.walkTime("m" + id, m.x, m.y), seedOf(id));
+        if (hd) { sp.tex = hd; sp.flip = false; this.monSize.set(id, sp.size ?? hd.h * SPRITE_K); const k = ma?.k ?? mh?.k; if (k) sp.size = (sp.size ?? hd.h * SPRITE_K) * k; }
         if (m.hp > 0 && m.hp < m.maxHp && m.kind !== "lair") sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030 };
         if (isBoss(m.kind)) sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030, boss: true };
         const champ = isChamp(m.kind);
@@ -582,6 +620,25 @@ export class FpsMode {
       }
     });
 
+    // Monstres qui tombent : leur chute PixelLab, puis le corps s'efface
+    sc.dying = sc.dying.filter((d) => sc.time.now - d.t0 < 2700);
+    for (const d of sc.dying) {
+      if (!near(d.x, d.y)) continue;
+      const t = (sc.time.now - d.t0) / 1000, big = isBoss(d.kind);
+      const a = artDeath(d.kind, wrap(d.dir - Math.atan2(cy - d.y, cx - d.x)), Math.min(0.999, t / (big ? 0.9 : 0.65)));
+      if (!a) continue;
+      const fade = Math.min(1, Math.max(0, (big ? 2.7 : 2.1) - t) / 0.7);
+      const base = Math.max(d.kind === "brute" ? 1.25 : 0, this.monSize.get(d.id) ?? 0.9);
+      out.push({ tex: a.tex, x: d.x, y: d.y, size: base * a.k, flip: a.flip, alpha: fade, tint: 0xb8a8b0 });
+    }
+    // Effets PixelLab (impacts, explosions, soins, gel…) : sprites lumineux
+    ((sc as any).fxLive as Set<Phaser.GameObjects.Sprite> | undefined)?.forEach((img) => {
+      const sp = add(img);
+      if (!sp) return;
+      sp.z = fxZ(img) ?? 0;
+      // la fumée reste éclairée par la scène (sinon un disque gris plein), le reste brille
+      if (img.texture.key === "fx_smoke") { sp.size = (sp.size ?? 0.5) * 0.6; sp.alpha = (sp.alpha ?? 1) * 0.7; } else sp.bright = true;
+    });
     // Projectiles : le feu et les âmes éclairent
     sc.projs.forEach((img, id) => {
       const sp = add(img);
@@ -591,7 +648,8 @@ export class FpsMode {
       const d = Math.hypot(img.x - cx, img.y - cy);
       const rel = wrap(Math.atan2(img.y - cy, img.x - cx) - this.yaw);
       if (!pk.startsWith("h_") && pk !== "fire" && d < 4 * TILE && Math.abs(rel) > 0.6 && lineOfSight(sc.grid!, cx, cy, img.x, img.y)) this.threats.push({ a: rel, k: 1 - d / (4 * TILE), wind: true });
-      if (sp.bright) { sp.size = Math.max(sp.size ?? 0, 0.35); lights.push({ x: img.x, y: img.y, r: 2.2 * TILE, k: 0.6 }); }
+      if ((img as any).orb) sp.size = 0.32;
+      if (sp.bright) { sp.size = Math.max(sp.size ?? 0, 0.3); lights.push({ x: img.x, y: img.y, r: 2.2 * TILE, k: 0.6 }); }
     });
     // Coffres, potions
     // coffres (comme sur la carte, on sait où ils sont) : reflets dessinés par l'interface, même dans le noir
@@ -652,8 +710,10 @@ export class FpsMode {
         // manette : penchée à gauche (rouge) tant que le levier n'est pas actionné, à droite (verte) ensuite
         const pulled = f.v >= 2;
         const k = pulled ? 1 : Math.min(1, f.v);
-        const tex = this.leverTex(Math.round(k * 4), pulled);
-        out.push({ tex, x: f.x, y: f.y, size: 0.95, flip: false });
+        // levier PixelLab (même image que la vue du Maître) ; sinon, le levier dessiné en code
+        const art = v.img.texture.key.startsWith("lever_a") ? this.texOf(v.img) : null;
+        const tex = art ?? this.leverTex(Math.round(k * 4), pulled);
+        out.push({ tex, x: f.x, y: f.y, size: art ? 0.8 : 0.95, flip: false });
         // éclairé par sa propre lueur, et une colonne de lumière tant qu'il reste à actionner
         lights.push({ x: f.x, y: f.y, r: (pulled ? 2.5 : 4) * TILE, k: pulled ? 0.35 : 0.8 });
         if (!pulled) {
@@ -838,6 +898,8 @@ export class FpsMode {
   }
 
   /** Texture lisible d'une image Phaser (image de l'atlas découpée, en cache). */
+  /** Taille FPS de chaque monstre à la dernière image (pour sa chute). */
+  private monSize = new Map<string, number>();
   texOf(img: Phaser.GameObjects.Image): Tex | null {
     const fr = img.frame;
     if (!fr) return null;
@@ -846,11 +908,13 @@ export class FpsMode {
     if (t) return t;
     const src = fr.source.image as HTMLCanvasElement | HTMLImageElement | undefined;
     if (!src || !(src as any).width) return null;
-    const w = Math.max(1, fr.cutWidth), h = Math.max(1, fr.cutHeight);
+    // image fine (objets PixelLab) : le cadre a une taille logique, l'image entière est lue
+    const hi = (fr.customData as any)?.hi as { w: number; h: number } | undefined;
+    const w = hi ? hi.w : Math.max(1, fr.cutWidth), h = hi ? hi.h : Math.max(1, fr.cutHeight);
     const c = document.createElement("canvas");
     c.width = w; c.height = h;
     const g = c.getContext("2d")!;
-    try { g.drawImage(src, fr.cutX, fr.cutY, w, h, 0, 0, w, h); } catch { return null; }
+    try { g.drawImage(src, hi ? 0 : fr.cutX, hi ? 0 : fr.cutY, w, h, 0, 0, w, h); } catch { return null; }
     t = { w, h, px: new Uint32Array(g.getImageData(0, 0, w, h).data.buffer) };
     this.texCache.set(key, t);
     return t;
@@ -907,6 +971,8 @@ export class FpsMode {
 
   // ── Arme au premier plan ─────────────────────────────────────
   private drawWeapon(dt: number, meP: any, bob: number) {
+    // armes un peu plus basses : la coupe du dessin reste hors de l'écran
+    const DROP = 12;
     const view = this.view!, g = view.ctx;
     if (!meP) return;
     const cls = (meP.cls ?? "warrior") as HeroClass;
@@ -921,15 +987,28 @@ export class FpsMode {
     const sw = this.swingT > 0 ? 1 - this.swingT / this.swingDur : 0;   // 0 → 1 pendant le coup
     const alive = !!meP.alive;
     const drop = alive ? 0 : Math.min(1, this.deadT * 2) * 160;
-    const bx = Math.sin(this.bobT * 0.5) * 3 * this.bobK, by = bob * 1.4 + drop;
+    // marche : l'arme décrit un 8 (un creux à chaque pas, un aller-retour latéral tous les deux pas) ;
+    // à l'arrêt : lente respiration. Les deux se fondent selon bobK.
+    const still = 1 - this.bobK, breath = Math.sin(this.idleT * 1.9);
+    const stepY = Math.abs(Math.sin(this.bobT)), stepX = Math.cos(this.bobT);
+    const bx = stepX * 9 * this.bobK + Math.sin(this.idleT * 0.95) * 1.5 * still + this.swayX + this.lean * 10;
+    const by = (stepY * 8 - 3) * this.bobK + breath * 3 * still + this.swayY + drop;
+    const bobRot = stepX * 0.04 * this.bobK + breath * 0.012 * still + this.lean * 0.07 + this.swayX * 0.002;
     const t = this.sc.time.now / 1000;
     g.save();
     g.imageSmoothingEnabled = false;
 
-    const img = this.pixCanvas(`fp:${cls}:${meP.color}`, wp.main);
-    const off = wp.off ? this.pixCanvas(`fpo:${cls}:${meP.color}`, wp.off) : null;
+    // pixel art « Nuit de Velours » s'il est chargé, à la hauteur de l'ancien dessin
+    const artMain = artFp(cls), artOff = artFp(cls, true);
+    const img: CanvasImageSource = artMain ?? this.pixCanvas(`fp:${cls}:${meP.color}`, wp.main);
+    const off: CanvasImageSource | null = artOff ?? (wp.off ? this.pixCanvas(`fpo:${cls}:${meP.color}`, wp.off) : null);
+    const mainK = artMain ? wp.main.h / artMain.height : 1;
+    const offK = artOff && wp.off ? wp.off.h / artOff.height : 1;
+    const fa = FP_ART[cls];
+    const pivot: [number, number] = artMain ? [fa.pivot[0] * artMain.width * mainK, fa.pivot[1] * artMain.height * mainK] : wp.pivot;
+    const tip: [number, number] = artMain ? [fa.tip[0] * artMain.width * mainK, fa.tip[1] * artMain.height * mainK] : wp.tip;
     const melee = CLASSES[cls].attack === "melee";
-    let px = W / 2 + 88 + bx, py = H - 24 + by, rot = 0, sc = 1;
+    let px = W / 2 + 88 + bx, py = H - 24 + DROP + by, rot = bobRot, sc = 1;
     if (melee) {
       // coup : l'arme part de l'épaule et balaie vers la gauche
       if (sw > 0) {
@@ -939,7 +1018,7 @@ export class FpsMode {
       if (this.skillT > 0 && cls === "warrior") { const k = 1 - this.skillT / 0.6; rot = -k * Math.PI * 2.2; px -= Math.sin(k * Math.PI) * 120; }
       if (this.skillT > 0 && cls === "priest") { py += Math.sin((1 - this.skillT / 0.6) * Math.PI) * 30; }
     } else if (cls === "ranger") {
-      px = W / 2 + 112 + bx; py = H / 2 + 92 + by;
+      px = W / 2 + 112 + bx; py = H / 2 + 92 + DROP + by;
       if (sw > 0) { px += Math.sin(sw * Math.PI) * 6; py += Math.sin(sw * Math.PI) * 5; }
     } else {
       // bâton : poussée vers l'avant au lancer
@@ -955,25 +1034,31 @@ export class FpsMode {
     }
     // main gauche : bouclier du guerrier, lumière du prêtre
     if (off) {
-      const ox = W / 2 - 150 - bx * 0.6, oy = H - (cls === "warrior" ? 70 : 64) + by * 0.8;
-      g.drawImage(off, Math.round(ox), Math.round(oy));
+      // main gauche en contretemps : elle descend quand la droite monte
+      const oStep = (Math.abs(Math.cos(this.bobT)) * 8 - 3) * this.bobK + Math.sin(this.idleT * 1.9 + 0.8) * 2.5 * (1 - this.bobK);
+      const ox = W / 2 - 150 - stepX * 6 * this.bobK + this.swayX * 0.8 + this.lean * 8;
+      const oy = H - (cls === "warrior" ? 70 : 64) + DROP + 4 + oStep + this.swayY * 0.8 + drop;
+      if (artOff) g.drawImage(off, Math.round(ox), Math.round(oy), Math.round(artOff.width * offK), Math.round(artOff.height * offK));
+      else g.drawImage(off, Math.round(ox), Math.round(oy));
       if (cls === "priest") {
         const k = 0.75 + 0.25 * Math.sin(t * 5) + (this.skillT > 0 ? 1.2 * this.skillT : 0);
-        this.glow(g, ox + 26, oy + 14, 16 + 8 * k, `rgba(255,236,150,${0.55 * Math.min(1, k)})`);
-        this.glow(g, ox + 26, oy + 14, 6 + 3 * k, "rgba(255,255,230,0.95)");
+        const lx = artOff ? ox + 0.66 * artOff.width * offK : ox + 26, ly = artOff ? oy + 0.7 * artOff.height * offK : oy + 14;
+        this.glow(g, lx, ly, 16 + 8 * k, `rgba(255,170,205,${0.55 * Math.min(1, k)})`);
+        this.glow(g, lx, ly, 6 + 3 * k, "rgba(255,240,245,0.95)");
       }
     }
     g.translate(Math.round(px), Math.round(py));
     g.rotate(rot);
     g.scale(sc, sc);
-    g.drawImage(img, -wp.pivot[0], -wp.pivot[1]);
+    if (artMain) g.drawImage(img, -pivot[0], -pivot[1], artMain.width * mainK, artMain.height * mainK);
+    else g.drawImage(img, -pivot[0], -pivot[1]);
     // pointe du bâton : flamme vivante qui s'embrase au lancer
     if (cls === "mage") {
-      const tx = wp.tip[0] - wp.pivot[0], ty = wp.tip[1] - wp.pivot[1];
+      const tx = tip[0] - pivot[0], ty = tip[1] - pivot[1];
       const k = 0.8 + 0.2 * Math.sin(t * 13) + (sw > 0 ? Math.sin(sw * Math.PI) * 1.2 : 0) + (this.skillT > 0 ? this.skillT * 2 : 0);
       const cold = this.skillT > 0;
-      this.glow(g, tx, ty, 12 + 9 * k, cold ? `rgba(160,220,255,${0.5})` : `rgba(255,140,40,${0.45})`);
-      this.glow(g, tx, ty - 2, 5 + 3 * k, cold ? "rgba(240,250,255,0.95)" : "rgba(255,240,170,0.95)");
+      this.glow(g, tx, ty, 12 + 9 * k, cold ? `rgba(160,220,255,${0.5})` : `rgba(140,225,235,${0.45})`);
+      this.glow(g, tx, ty - 2, 5 + 3 * k, cold ? "rgba(240,250,255,0.95)" : "rgba(225,250,255,0.95)");
     }
     g.restore();
   }

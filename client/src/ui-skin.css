@@ -46,7 +46,7 @@ button.primary.small { border-width: 10px; border-image-width: 10px; padding: 2p
 .slot:hover, .cls:hover, .perk:hover { background: none; filter: brightness(1.25); }
 .slot.sel, .cls.sel, .bcard.sel {
   background: none; box-shadow: none;
-  filter: brightness(1.3) drop-shadow(0 0 6px rgba(240, 190, 90, .9));
+  filter: brightness(1.3) drop-shadow(0 0 6px rgba(227, 163, 189, .9));
 }
 .slot.spell { border-color: transparent; }
 .slot.spell::after { inset: 0; }

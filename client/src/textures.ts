@@ -3,6 +3,8 @@
 //  ×2 sans lissage, plus quelques effets lumineux dessinés par code
 //  (feu, étincelles, halo de vision).
 // ─────────────────────────────────────────────────────────────
+import { DECOS, artSpecial, artTiles, artWang, objArt } from "./art";
+import type { Tex } from "./fps";
 import Phaser from "phaser";
 import { CHAMP_IDS, CHAMP_INFO, CLASS_IDS, GAME, HERO_COLORS, TILE, type Biome, type ChampKind, type HeroClass } from "../../shared/constants";
 import { CHASM, FLOOR, Grid, LAVA, WATER, mulberry32, nearChasm, tileInRect, type Rect } from "../../shared/dungeon";
@@ -288,8 +290,31 @@ function tileSet(biome: Biome) {
 export interface MapDecor {
   lights: { x: number; y: number; tint: number; scale: number; alpha: number; flicker: boolean }[];
   emitters: { x: number; y: number; kind: "drip" | "ember" | "spore" }[];
-  terrain: { x: number; y: number; lava: boolean }[];
+  terrain: { x: number; y: number; lava: boolean; dry?: number }[];
+  /** Torches animées (PixelLab) posées sur les faces de mur : position du pied. */
+  torches: { x: number; y: number }[];
+  /** Décors debout (PixelLab) : clé de texture et position du pied. */
+  props: { key: string; x: number; y: number }[];
 }
+
+/** Tuiles PixelLab (voir art.ts) : sols et faces de mur utilisés dans la vue du Maître. */
+const ART_FLOORS = [6, 6, 6, 7, 11, 11, 10];
+const ART_WALLS = [0, 0, 0, 1, 3, 5, 15];
+const texCanvasCache = new WeakMap<Tex, HTMLCanvasElement>();
+function texCv(t: Tex) {
+  let cv = texCanvasCache.get(t);
+  if (!cv) {
+    cv = document.createElement("canvas"); cv.width = t.w; cv.height = t.h;
+    cv.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(t.px.buffer.slice(0) as ArrayBuffer), t.w, t.h), 0, 0);
+    texCanvasCache.set(t, cv);
+  }
+  return cv;
+}
+function drawTex(c: CanvasRenderingContext2D, t: Tex, x: number, y: number) {
+  c.drawImage(texCv(t), x, y, TILE, TILE);
+}
+/** Hauteur ajoutée aux faces de mur (rendu 2.5D : les murs montent au-dessus de leur case). */
+const WALL_RISE = 16;
 
 /**
  * Dessine la carte complète du donjon dans une texture unique (tuiles
@@ -301,7 +326,10 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
   const rnd = mulberry32(seed ^ 0x9e3779b9);
   const W = g.w * TILE, H = g.h * TILE;
   const ts = tileSet(biome), L = LOOKS[biome];
-  const out: MapDecor = { lights: [], emitters: [], terrain: [] };
+  const art = artTiles(biome);
+  const out: MapDecor = { lights: [], emitters: [], terrain: [], torches: [], props: [] };
+  const animTorch = scene.textures.exists("torch_a0");
+  const pillars: { x: number; y: number }[] = [];
   const torches: { x: number; y: number }[] = [];
   /** Mur dessiné : il touche le sol (les murs enfouis ne sont pas dessinés). */
   const nearWall = (tx: number, ty: number) => {
@@ -318,9 +346,50 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
     c.imageSmoothingEnabled = false;
     const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)];
     const rim = L.water[2], crust = "#3a0c06";
+    // Murs « Wang » (PixelLab) : sol et dessus des murs posés en grille décalée d'une demi-case,
+    // chaque tuile prenant ses 4 coins dans les 4 cases qu'elle chevauche : raccords nets partout
+    const wang = artWang(biome, "walls");
+    const solidW = (ax: number, ay: number) => !g.isFloor(ax, ay) && g.tileAt(ax, ay) !== CHASM;
+    const shown = (ax: number, ay: number) => g.isFloor(ax, ay) || g.tileAt(ax, ay) === CHASM || nearWall(ax, ay);
+    if (wang) for (let ty = 0; ty <= g.h; ty++)
+      for (let tx = 0; tx <= g.w; tx++) {
+        const cs: [number, number][] = [[tx - 1, ty - 1], [tx, ty - 1], [tx - 1, ty], [tx, ty]];
+        if (!cs.some(([a, b]) => shown(a, b))) continue;
+        const t = wang.get(cs.map(([a, b]) => (solidW(a, b) ? "U" : "L")).join(""));
+        if (t) drawTex(c, t, tx * TILE - TILE / 2, ty * TILE - TILE / 2);
+      }
+    // Gouffres « Wang » : falaise nette qui plonge dans le vide (le sol reste celui des murs Wang)
+    const chasmW = artWang(biome, "chasm");
+    if (chasmW) for (let ty = 0; ty <= g.h; ty++)
+      for (let tx = 0; tx <= g.w; tx++) {
+        const cs: [number, number][] = [[tx - 1, ty - 1], [tx, ty - 1], [tx - 1, ty], [tx, ty]];
+        if (!cs.some(([a, b]) => g.tileAt(a, b) === CHASM)) continue;
+        const t = chasmW.get(cs.map(([a, b]) => (g.tileAt(a, b) === CHASM ? "U" : "L")).join(""));
+        if (t) drawTex(c, t, tx * TILE - TILE / 2, ty * TILE - TILE / 2);
+      }
+    // Eau et lave « Wang » : vraie berge (bordure de pierre, rive de basalte) entre le sol et le liquide
+    const liqW = artWang(biome, "liquid");
+    const liq = (ax: number, ay: number) => { const t = g.tileAt(ax, ay); return t === WATER || t === LAVA; };
+    if (liqW) for (let ty = 0; ty <= g.h; ty++)
+      for (let tx = 0; tx <= g.w; tx++) {
+        const cs: [number, number][] = [[tx - 1, ty - 1], [tx, ty - 1], [tx - 1, ty], [tx, ty]];
+        if (!cs.some(([a, b]) => liq(a, b)) || cs.some(([a, b]) => solidW(a, b) || g.tileAt(a, b) === CHASM)) continue;
+        const t = liqW.get(cs.map(([a, b]) => (liq(a, b) ? "U" : "L")).join(""));
+        if (t) drawTex(c, t, tx * TILE - TILE / 2, ty * TILE - TILE / 2);
+      }
     for (let ty = 0; ty < g.h; ty++)
       for (let tx = 0; tx < g.w; tx++) {
         const x = tx * TILE, y = ty * TILE;
+        if (liqW && liq(tx, ty)) {
+          // reflets animés seulement sur le liquide : on rogne les côtés qui touchent la berge (bits h, b, g, d)
+          const dry = (liq(tx, ty - 1) ? 0 : 1) | (liq(tx, ty + 1) ? 0 : 2) | (liq(tx - 1, ty) ? 0 : 4) | (liq(tx + 1, ty) ? 0 : 8);
+          out.terrain.push({ x, y, lava: g.tileAt(tx, ty) === LAVA, dry });
+          continue;
+        }
+        if (g.tileAt(tx, ty) === CHASM && chasmW) {
+          if (biome === "furnace" && rnd() < 0.15) out.emitters.push({ x: x + TILE / 2, y: y + TILE / 2, kind: "ember" });
+          continue;
+        }
         if (g.tileAt(tx, ty) === CHASM) {
           // gouffre : un puits sombre (rougeoyant en Fournaise) ; sous un bord, la paroi plonge et s'efface
           // fond violacé (rougeoyant en Fournaise) : distinct du noir de la roche et des îlots
@@ -356,15 +425,29 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
             if (dry(tx - 1, ty)) c.fillRect(x, y, 2, TILE);
             if (dry(tx + 1, ty)) c.fillRect(x + TILE - 2, y, 2, TILE);
             out.terrain.push({ x, y, lava: t === LAVA });
-          } else c.drawImage(pick(ts.floors[styleOf(tx, ty)]), x, y, TILE, TILE);
+          } else {
+            const st = styleOf(tx, ty);
+            // sol ordinaire : tuiles « Nuit de Velours » de PixelLab quand elles sont chargées
+            const sp = st === "stone" ? null : artSpecial(st);
+            if (wang && st === "stone") { /* déjà posé par la grille Wang */ }
+            else if (sp) drawTex(c, pick(sp), x, y);
+            else if (art && st === "stone") drawTex(c, art[pick(ART_FLOORS)], x, y);
+            else c.drawImage(pick(ts.floors[st]), x, y, TILE, TILE);
+          }
           // ombre portée des murs (en haut et sur les côtés)
           const solid = (ax: number, ay: number) => !g.isFloor(ax, ay) && g.tileAt(ax, ay) !== CHASM;
           c.fillStyle = "rgba(0,0,0,.38)";
-          if (solid(tx, ty - 1)) c.fillRect(x, y, TILE, 8);
+          if (solid(tx, ty - 1)) {
+            // ombre portée plus longue (murs plus hauts en 2.5D)
+            const sh = c.createLinearGradient(0, y, 0, y + 14);
+            sh.addColorStop(0, "rgba(0,0,0,.5)"); sh.addColorStop(1, "rgba(0,0,0,0)");
+            c.fillStyle = sh; c.fillRect(x, y, TILE, 14);
+            c.fillStyle = "rgba(0,0,0,.38)";
+          }
           if (solid(tx - 1, ty)) c.fillRect(x, y, 4, TILE);
           if (solid(tx + 1, ty)) c.fillRect(x + TILE - 4, y, 4, TILE);
           // bord d'un gouffre : arête claire, le sol s'arrête net
-          const pit = (ax: number, ay: number) => g.tileAt(ax, ay) === CHASM;
+          const pit = (ax: number, ay: number) => !chasmW && g.tileAt(ax, ay) === CHASM;
           c.fillStyle = biome === "furnace" ? "rgba(255,150,70,.75)" : "rgba(232,218,184,.6)";
           if (pit(tx, ty - 1)) c.fillRect(x, y, TILE, 3);
           if (pit(tx, ty + 1)) c.fillRect(x, y + TILE - 4, TILE, 4);
@@ -372,18 +455,34 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
           if (pit(tx + 1, ty)) c.fillRect(x + TILE - 3, y, 3, TILE);
         } else if (nearWall(tx, ty)) {
           if (g.isFloor(tx, ty + 1)) {
-            c.drawImage(pick(ts.faces), x, y, TILE, TILE);
+            if (art) {
+              const ft = art[pick(ART_WALLS)];
+              drawTex(c, ft, x, y);
+              // 2.5D : la face monte d'une demi-case sur le dessus du mur (s'il y a un mur derrière), arête éclairée
+              if (!g.isFloor(tx, ty - 1)) {
+                c.drawImage(texCv(ft), 0, 0, 32, WALL_RISE, x, y - WALL_RISE, TILE, WALL_RISE);
+                c.fillStyle = "rgba(0,0,0,.35)"; c.fillRect(x, y - WALL_RISE, TILE, 3);
+                c.fillStyle = L.edge; c.fillRect(x, y - WALL_RISE - 2, TILE, 2);
+              }
+              // pied du mur dans l'ombre
+              const ao = c.createLinearGradient(0, y + TILE - 8, 0, y + TILE);
+              ao.addColorStop(0, "rgba(0,0,0,0)"); ao.addColorStop(1, "rgba(0,0,0,.45)");
+              c.fillStyle = ao; c.fillRect(x, y + TILE - 8, TILE, 8);
+              // colonne isolée (colonnades) : un pilier PixelLab sera dressé par-dessus
+              if (objArt("pillar") && g.isFloor(tx - 1, ty) && g.isFloor(tx + 1, ty)) pillars.push({ x, y });
+            } else c.drawImage(pick(ts.faces), x, y, TILE, TILE);
             const r = rnd();
             // torche de temps en temps sur les faces de mur ; dans les égouts, des bouches qui gouttent
             if (r < L.torch.rate && !torches.some((t) => Math.abs(t.x - x) < TILE * 4 && Math.abs(t.y - y) < TILE * 2)) {
-              c.drawImage(ts.torch, x + 9, y + 6, ts.torch.width * 2, ts.torch.height * 2);
+              if (animTorch) out.torches.push({ x: x + TILE / 2, y: y + 22 });
+              else c.drawImage(ts.torch, x + 9, y + 6, ts.torch.width * 2, ts.torch.height * 2);
               torches.push({ x, y });
               out.lights.push({ x: x + TILE / 2, y: y + 12, tint: L.torch.tint, scale: 1.6, alpha: 1, flicker: true });
             } else if (biome === "sewers" && r > 0.9) {
               blit(c, WALL_PIPE, x + 6, y + 8, 2);
               out.emitters.push({ x: x + TILE / 2, y: y + TILE - 2, kind: "drip" });
             }
-          } else {
+          } else if (!wang) {
             c.drawImage(pick(ts.tops), x, y, TILE, TILE);
             // liseré clair sur les arêtes qui bordent le sol
             c.fillStyle = L.edge;
@@ -408,6 +507,32 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
         const x = tx * TILE, y = ty * TILE;
         const up = !g.isFloor(tx, ty - 1), left = !g.isFloor(tx - 1, ty), right = !g.isFloor(tx + 1, ty);
         const r = rnd();
+        // décors signature PixelLab du lieu (quand ils sont chargés) à la place des petits dessins
+        const decos = DECOS[biome]?.filter((d) => objArt(d.key)) ?? [];
+        if (decos.length) {
+          const wallSide = up || left || right || !g.isFloor(tx, ty + 1);
+          let acc = 0, pickD = null as (typeof decos)[number] | null;
+          for (const d of decos) { if (d.wall && !wallSide) continue; acc += d.p; if (r < acc) { pickD = d; break; } }
+          if (biome === "crypt" && !pickD && up && (left || right) && r > 0.85) {
+            // quelques toiles d'araignée dans les angles (moins qu'avant : le sol reste lisible)
+            c.strokeStyle = "rgba(230,236,250,.22)"; c.lineWidth = 1;
+            const ox = left ? x : x + TILE, sgn = left ? 1 : -1;
+            for (const [ax, ay] of [[22, 2], [16, 10], [8, 18], [2, 22]]) { c.beginPath(); c.moveTo(ox, y); c.lineTo(ox + sgn * ax, y + ay); c.stroke(); }
+          }
+          if (!pickD) continue;
+          const im = objArt(pickD.key)!;
+          const dh = pickD.h, dw = Math.round(dh * im.width / im.height);
+          const fx = x + TILE / 2 + Math.round((rnd() - 0.5) * 6), fy = up ? y + TILE - 2 : y + TILE - 6;
+          if (pickD.flat) c.drawImage(im, Math.round(fx - dw / 2), Math.round(y + (TILE - dh) / 2), dw, dh);
+          else {
+            c.fillStyle = "rgba(0,0,0,.35)";
+            c.beginPath(); c.ellipse(fx, fy - 1, dw * 0.45, 4, 0, 0, Math.PI * 2); c.fill();
+            out.props.push({ key: pickD.key, x: fx, y: fy });
+          }
+          if (pickD.light) out.lights.push({ x: fx, y: fy - dh / 2, ...pickD.light, flicker: false });
+          if (pickD.fx) out.emitters.push({ x: fx, y: fy - dh / 2, kind: pickD.fx });
+          continue;
+        }
         if (biome === "crypt" && up && (left || right) && r < 0.45) {
           // toile d'araignée dans l'angle
           c.strokeStyle = "rgba(230,236,250,.32)"; c.lineWidth = 1;
@@ -426,6 +551,15 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
         if (prop.light) out.lights.push({ x: cx, y: cy, ...prop.light, flicker: false });
         if (prop.fx) out.emitters.push({ x: cx, y: cy, kind: prop.fx });
       }
+    // Piliers PixelLab (2.5D) : dressés sur les colonnes isolées, ils montent au-dessus de leur case
+    const pil = objArt("pillar");
+    if (pil && art) for (const p of pillars) {
+      drawTex(c, art[ART_FLOORS[0]], p.x, p.y);
+      const pw = 30, ph = Math.round(pw * pil.height / pil.width);
+      c.fillStyle = "rgba(0,0,0,.4)";
+      c.beginPath(); c.ellipse(p.x + TILE / 2 + 4, p.y + TILE - 3, 16, 5, 0, 0, Math.PI * 2); c.fill();
+      c.drawImage(pil, p.x + (TILE - pw) / 2, p.y + TILE - ph + 2, pw, ph);
+    }
   });
   return out;
 }
