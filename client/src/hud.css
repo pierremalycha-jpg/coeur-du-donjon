@@ -21,9 +21,9 @@
 .orb > span { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   font: 700 24px/1 var(--font); color: #fff; text-shadow: 0 2px 0 #000, 0 0 6px #000; z-index: 2; }
 .orb > span small { font-size: 11px; font-weight: 400; letter-spacing: .12em; text-transform: uppercase; opacity: .85; }
-.orb.hp .orb-liquid { background: linear-gradient(#e2394a, #8e0f20 70%, #5a0814); }
+.orb.hp .orb-liquid { background: linear-gradient(#e0708e, #8a2a4a 70%, #4a1230); }
 .orb.xp { width: 84px; height: 84px; }
-.orb.xp .orb-liquid { background: linear-gradient(#f0c766, #a9701e); }
+.orb.xp .orb-liquid { background: linear-gradient(#a6dce0, #3f6e86); }
 .orb.xp > span { font-size: 26px; }
 .orb.mana .orb-liquid { background: linear-gradient(#9b7cff, #4a26b8 70%, #2c1478); }
 body[data-phase="prep"] .orb.mana .orb-liquid { background: linear-gradient(#ffd977, #a0506e 70%, #7a5210); }

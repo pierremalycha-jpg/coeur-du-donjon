@@ -313,6 +313,19 @@ export class FpsMode {
     this.kickVP += p * 60 * settings.shake; this.kickVY += y * 60 * settings.shake;
   }
   onSkill(cls: string) { this.skillT = 0.6; this.skillCls = cls; }
+  private walks = new Map<string, { x: number; y: number; t: number; at: number; moved: number }>();
+  /** Temps de marche d'un personnage (s), ou -1 s'il est immobile depuis un instant : choisit l'image de marche. */
+  private walkTime(id: string, x: number, y: number) {
+    const now = performance.now() / 1000;
+    let w = this.walks.get(id);
+    if (!w) { w = { x, y, t: 0, at: now, moved: -9 }; this.walks.set(id, w); }
+    const dt = Math.min(0.1, now - w.at);
+    if (Math.hypot(x - w.x, y - w.y) > 0.2) { w.t += dt; w.moved = now; }
+    w.x = x; w.y = y; w.at = now;
+    if (this.walks.size > 400) this.walks.clear();
+    return now - w.moved < 0.15 ? w.t : -1;
+  }
+
   onFloat(x: number, y: number, text: string, color: string, size: number, dur: number) {
     if (!this.active) return;
     this.floats.push({ x, y, text, color, size, t: 0, dur: dur / 1000, dx: (Math.random() - 0.5) * 0.3 });
@@ -515,7 +528,7 @@ export class FpsMode {
       const f = m ? Number(m[1]) : 0;
       const base = `hero_${p.cls}_${p.color % 4}`;
       const atk = v.swingT > 0;
-      const hd = artDir(p.cls, d);
+      const hd = artDir(p.cls, d, this.walkTime("h" + id, v.rx, v.ry));
       const tex = hd ?? this.heroTex(base, p.cls, dir, f, atk);
       if (!tex) return;
       // un allié collé à la caméra devient translucide (il ne bouche pas la vue)
@@ -542,7 +555,7 @@ export class FpsMode {
         // regarde à gauche ou à droite de l'écran selon sa direction
         if (m.kind !== "spider" && m.kind !== "spiderling" && m.kind !== "lair") sp.flip = Math.sin(m.dir - this.yaw) < 0;
         // pixel art en 8 orientations : l'image dépend de l'angle sous lequel on voit le monstre
-        const hd = artDir(m.kind, wrap(m.dir - Math.atan2(cy - m.y, cx - m.x)));
+        const hd = artDir(m.kind, wrap(m.dir - Math.atan2(cy - m.y, cx - m.x)), this.walkTime("m" + id, m.x, m.y));
         if (hd) { sp.tex = hd; sp.flip = false; }
         if (m.hp > 0 && m.hp < m.maxHp && m.kind !== "lair") sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030 };
         if (isBoss(m.kind)) sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030, boss: true };

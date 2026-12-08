@@ -1,20 +1,25 @@
 // ─────────────────────────────────────────────────────────────
 //  Pixel art « Nuit de Velours » généré avec PixelLab (déc. 2026).
-//  Les images sont dans public/art : planches de 8 orientations
-//  (sud, sud-est, est, nord-est, nord, nord-ouest, ouest, sud-ouest)
-//  et planches de tuiles. Chargées au démarrage ; tant qu'une image
-//  manque, le jeu garde ses dessins faits en code.
+//  Les images sont dans public/art :
+//   - <clé>.png : 8 orientations sur une ligne
+//     (sud, sud-est, est, nord-est, nord, nord-ouest, ouest, sud-ouest) ;
+//   - <clé>-walk.png (facultatif) : la marche, une ligne par orientation
+//     (même ordre), une colonne par image ;
+//   - <lieu>-tiles.png : 16 tuiles de 32 px (murs, sols, plafonds).
+//  Chargées au démarrage ; tant qu'une image manque, le jeu garde ses
+//  dessins faits en code.
 // ─────────────────────────────────────────────────────────────
+import type Phaser from "phaser";
 import type { Tex } from "./fps";
 
-const DIRS: Record<string, string> = Object.fromEntries(
-  ["warrior", "ranger", "mage", "priest", "grunt", "archer", "brute", "necro", "scout", "lich", "boss"].map((k) => [k, `art/${k}.png`]),
-);
-const TILES: Record<string, string> = Object.fromEntries(
-  ["crypt", "sewers", "cavern", "furnace"].map((k) => [k, `art/${k}-tiles.png`]),
-);
+const SPRITES = [
+  "warrior", "ranger", "mage", "priest",
+  "grunt", "archer", "brute", "necro", "scout", "lich", "boss", "spider", "spiderling", "mimic",
+];
+const BIOMES = ["crypt", "sewers", "cavern", "furnace"];
 
-const dirSheets = new Map<string, Tex[]>();
+interface Sheet { still: Tex[]; walk: Tex[][] | null }
+const sheets = new Map<string, Sheet>();
 const tileSheets = new Map<string, Tex[]>();
 
 function loadImage(src: string) {
@@ -24,46 +29,91 @@ function loadImage(src: string) {
   });
 }
 
-/** Découpe une planche en cellules carrées ; crop = recadrer toutes les cellules sur leur boîte commune (pieds alignés). */
-function slice(im: HTMLImageElement, cell: number, crop: boolean): Tex[] {
+function pixels(im: HTMLImageElement) {
   const c = document.createElement("canvas");
   c.width = im.width; c.height = im.height;
-  const g = c.getContext("2d")!;
+  const g = c.getContext("2d", { willReadFrequently: true })!;
   g.drawImage(im, 0, 0);
-  const n = Math.floor(im.width / cell) * Math.floor(im.height / cell);
-  const cols = Math.floor(im.width / cell);
-  let x0 = 0, y0 = 0, x1 = cell - 1, y1 = cell - 1;
-  if (crop) {
-    x0 = cell; y0 = cell; x1 = -1; y1 = -1;
-    const d = g.getImageData(0, 0, im.width, im.height).data;
-    for (let i = 0; i < n; i++) {
-      const ox = (i % cols) * cell, oy = Math.floor(i / cols) * cell;
-      for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++)
-        if (d[((oy + y) * im.width + ox + x) * 4 + 3] > 0) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    }
-    if (x1 < x0) { x0 = 0; y0 = 0; x1 = cell - 1; y1 = cell - 1; }
-  }
-  const w = x1 - x0 + 1, h = y1 - y0 + 1, out: Tex[] = [];
-  for (let i = 0; i < n; i++) {
+  return g;
+}
+
+type Box = [number, number, number, number];
+/** Boîte des pixels opaques, commune à toutes les cellules (les pieds restent alignés). */
+function growBox(b: Box, g: CanvasRenderingContext2D, w: number, h: number, cell: number): Box {
+  const d = g.getImageData(0, 0, w, h).data;
+  const cols = Math.floor(w / cell), rows = Math.floor(h / cell);
+  for (let i = 0; i < cols * rows; i++) {
     const ox = (i % cols) * cell, oy = Math.floor(i / cols) * cell;
-    out.push({ w, h, px: new Uint32Array(g.getImageData(ox + x0, oy + y0, w, h).data.buffer.slice(0)) });
+    for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++)
+      if (d[((oy + y) * w + ox + x) * 4 + 3] > 0) { b[0] = Math.min(b[0], x); b[2] = Math.max(b[2], x); b[1] = Math.min(b[1], y); b[3] = Math.max(b[3], y); }
   }
-  return out;
+  return b;
+}
+
+function cut(g: CanvasRenderingContext2D, ox: number, oy: number, [x0, y0, x1, y1]: Box): Tex {
+  const w = x1 - x0 + 1, h = y1 - y0 + 1;
+  return { w, h, px: new Uint32Array(g.getImageData(ox + x0, oy + y0, w, h).data.buffer.slice(0)) };
+}
+
+async function loadSprite(k: string) {
+  const im = await loadImage(`art/${k}.png`);
+  const walkIm = await loadImage(`art/${k}-walk.png`).catch(() => null);
+  const cell = im.height, g = pixels(im);
+  let box: Box = growBox([cell, cell, -1, -1], g, im.width, im.height, cell);
+  let wg: CanvasRenderingContext2D | null = null;
+  if (walkIm && walkIm.height === cell * 8) { wg = pixels(walkIm); box = growBox(box, wg, walkIm.width, walkIm.height, cell); }
+  if (box[2] < box[0]) box = [0, 0, cell - 1, cell - 1];
+  const still = Array.from({ length: 8 }, (_, i) => cut(g, i * cell, 0, box));
+  let walk: Tex[][] | null = null;
+  if (wg && walkIm) {
+    const n = Math.floor(walkIm.width / cell);
+    walk = Array.from({ length: 8 }, (_, r) => Array.from({ length: n }, (_, f) => cut(wg!, f * cell, r * cell, box)));
+  }
+  sheets.set(k, { still, walk });
 }
 
 /** Lance le chargement (sans bloquer le jeu). */
 export function preloadArt() {
-  for (const [k, src] of Object.entries(DIRS)) loadImage(src).then((im) => dirSheets.set(k, slice(im, im.height, true))).catch(() => {});
-  for (const [k, src] of Object.entries(TILES)) loadImage(src).then((im) => tileSheets.set(k, slice(im, 32, false))).catch(() => {});
+  for (const k of SPRITES) loadSprite(k).catch(() => {});
+  for (const b of BIOMES) loadImage(`art/${b}-tiles.png`).then((im) => {
+    const g = pixels(im), out: Tex[] = [];
+    for (let i = 0; i < 16; i++) out.push(cut(g, (i % 8) * 32, Math.floor(i / 8) * 32, [0, 0, 31, 31]));
+    tileSheets.set(b, out);
+  }).catch(() => {});
 }
 
-/** Image vue sous un angle : rel = orientation du sujet moins la direction sujet → caméra (0 = de face). */
-export function artDir(key: string, rel: number): Tex | null {
-  const s = dirSheets.get(key);
+/**
+ * Image vue sous un angle : rel = orientation du sujet moins la direction sujet → caméra (0 = de face).
+ * walk = temps de marche en secondes (négatif ou absent = immobile).
+ */
+export function artDir(key: string, rel: number, walk = -1): Tex | null {
+  const s = sheets.get(key);
   if (!s) return null;
   const i = ((Math.round(-rel / (Math.PI / 4)) % 8) + 8) % 8;
-  return s[i] ?? null;
+  if (walk >= 0 && s.walk) { const row = s.walk[i]; return row[Math.floor(walk * 9) % row.length] ?? s.still[i]; }
+  return s.still[i] ?? null;
 }
 
 /** Tuiles d'un lieu (murs, sols, plafond), ou null si elles ne sont pas (encore) chargées. */
 export function artTiles(biome: string): Tex[] | null { return tileSheets.get(biome) ?? null; }
+
+/**
+ * Même image, sous forme de texture Phaser (vue du Maître, vue de dessus) :
+ * la clé est créée à la demande. Renvoie null tant que l'image n'est pas chargée.
+ */
+export function artTexKey(scene: Phaser.Scene, key: string, rel: number, walk = -1): string | null {
+  const s = sheets.get(key);
+  if (!s) return null;
+  const i = ((Math.round(-rel / (Math.PI / 4)) % 8) + 8) % 8;
+  const row = walk >= 0 && s.walk ? s.walk[i] : null;
+  const f = row ? Math.floor(walk * 9) % row.length : -1;
+  const name = `art:${key}:${i}:${f}`;
+  if (!scene.textures.exists(name)) {
+    const t = row ? row[f] : s.still[i];
+    const c = document.createElement("canvas");
+    c.width = t.w; c.height = t.h;
+    c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(t.px.buffer.slice(0) as ArrayBuffer), t.w, t.h), 0, 0);
+    scene.textures.addCanvas(name, c);
+  }
+  return name;
+}

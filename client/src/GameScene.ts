@@ -24,6 +24,9 @@ import { play, setListener, setMusicLevel, startAmbience, startMusic, stopAmbien
 import type { FloorStyle } from "./pixelart";
 import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
+import { artTexKey } from "./art";
+/** Hauteur du pixel art dans la vue du Maître, rapportée à l'ancien dessin. */
+const ART_DM_K = 1.15;
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
 export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave" | "champ" | "throw" | "annex" | "herse"; k: string; label: string; key: string; id?: string }
@@ -1151,6 +1154,14 @@ export class GameScene extends Phaser.Scene {
       v.px = v.rx; v.py = v.ry;
       const fr = walking ? WALK[Math.floor(v.walkT * 9) % 4] % HERO_FRAMES : 0;
       v.body.setTexture(heroTexKey(v.key, v.dir, fr));
+      // vue du Maître : pixel art « Nuit de Velours » (le héros tient déjà son arme : l'arme dessinée n'apparaît qu'en frappant)
+      const heroArt = this.role === "dm" ? artTexKey(this, p.cls, v.wAng - Math.PI / 2, walking ? v.walkT : -1) : null;
+      if (heroArt) {
+        const h0 = v.body.height;
+        v.body.setTexture(heroArt).setFlipX(false);
+        const k = (h0 * ART_DM_K) / v.body.height;
+        v.body.setScale(v.body.scaleX * k, v.body.scaleY * k);
+      }
       // l'arme passe derrière le corps quand le héros tourne le dos, devant quand elle pointe vers le bas
       const front = v.dir !== "up" && Math.sin(v.sword.rotation) > -0.35;
       if (front !== v.front) { v.front = front; if (front) v.c.moveAbove(v.sword, v.body); else v.c.moveBelow(v.sword, v.body); }
@@ -1203,7 +1214,7 @@ export class GameScene extends Phaser.Scene {
         v.body.setTint(0x555555); v.sword.setVisible(false); v.c.setAlpha(0.5);
         v.label.setText(ally ? `${p.name} — tombé` : `${p.name} — K.O. ${Math.ceil(p.respawn)}s`);
       } else {
-        v.sword.setVisible(true); v.c.setAlpha(p.invuln > 0 && Math.floor(this.time.now / 70) % 2 ? 0.55 : 1);
+        v.sword.setVisible(!heroArt || v.swingT > 0); v.c.setAlpha(p.invuln > 0 && Math.floor(this.time.now / 70) % 2 ? 0.55 : 1);
         if (p.hp < v.lastHp) v.flashUntil = this.time.now + 80;
         const cursed = p.cursed > 0;
         if (this.time.now < v.flashUntil) v.body.setTintFill(0xffffff);
@@ -1340,6 +1351,10 @@ export class GameScene extends Phaser.Scene {
       if (msp > 20 || m.kind === "lich") v.walkT += dt * gait * (m.kind === "lich" ? 0.35 : 1); else v.walkT = 0;
       const mf = Math.floor(v.walkT * 7) % MON_FRAMES;
       v.img.setTexture(mf ? `mon_${m.kind}_${mf}` : `mon_${m.kind}`);
+      // vue du Maître : pixel art « Nuit de Velours » en 8 orientations, à la hauteur de l'ancien dessin
+      let artK = 1;
+      const artKey = this.role === "dm" && !isChamp(m.kind) ? artTexKey(this, m.kind, m.dir - Math.PI / 2, msp > 20 ? v.walkT : -1) : null;
+      if (artKey) { const h0 = v.img.height; v.img.setTexture(artKey).setFlipX(false); artK = (h0 * ART_DM_K) / v.img.height; }
 
       // ── Animation d'attaque : recul pendant l'incantation, bond en avant à la frappe ──
       const wind = this.windupOf(m, def);
@@ -1374,7 +1389,7 @@ export class GameScene extends Phaser.Scene {
       const es = champ ? CHAMP_INFO[m.kind as ChampKind].scale : m.nem ? 1.3 : m.elite ? 1.22 : 1;
       // la couronne ajoute 9 px en haut de la texture : le corps garde son centre
       if (champ && v.img.originY === 0.5) v.img.setOrigin(0.5, (9 + (v.img.height - 9) / 2) / v.img.height);
-      v.img.setScale(es * grow * (1 + 0.28 * sq + stretch), es * grow * (1 - 0.2 * sq - stretch));
+      v.img.setScale(artK * es * grow * (1 + 0.28 * sq + stretch), artK * es * grow * (1 - 0.2 * sq - stretch));
       const enraged = boss && m.hp < m.maxHp * 0.5;
       if (this.time.now < v.flashUntil) v.img.setTintFill(0xffffff);
       else if (m.burn > 0) v.img.setTint(Math.floor(this.time.now / 110) % 2 ? 0xffa060 : 0xffd0a0);   // en feu (Lame ardente)
