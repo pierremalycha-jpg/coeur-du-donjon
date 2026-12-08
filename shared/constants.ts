@@ -218,16 +218,9 @@ export const TOME = {
 
 export const HERO = {
   radius: 12,               // rayon des coups reçus (inchangé : équilibrage des portées)
-  // Corps contre les murs (retour de Pierre du 08/12 : « le personnage n'est pas assez large, il rase les murs »).
-  // 14 px = 0,44 tuile : l'œil de la vue FPS n'approche plus une paroi à moins de 0,44 tuile (Doom : 16 sur des
-  // couloirs de 64 ; ici les goulets font 2 tuiles = 64 px). Une ouverture d'une tuile (32 px) reste franchissable.
-  wallRadius: 14,
-  // Corps « souple » (revue du 08/12) : 14 px seuls laissaient l'œil à 0,44 tuile des parois, plus près qu'avec
-  // l'ancienne caméra écartée (26 px). Les ouvertures d'une tuile interdisent un corps dur plus large ; on garde
-  // donc 14 px durs, et un mur (pas un gouffre) n'est approché qu'à bodyRadius tant qu'il n'y a de paroi que
-  // d'un côté. Entre deux parois proches (porte, passage d'une tuile) seul le corps dur compte.
-  bodyRadius: 22,
-  bodyEase: 120,            // px/s : vitesse à laquelle on s'écarte d'une paroi trop proche (sortie de porte, poussée)
+  // Corps contre les murs. 08/12 soir, après essai de Pierre : « encore une distance entre le joueur et le mur ». Corps ramené à 10 px
+  // (0,31 tuile, proche de Doom : 16/64 = 0,25) et corps souple supprimé : on peut longer et toucher les murs.
+  wallRadius: 10,
   // Accélération / freinage façon doom-like (taux par seconde, intégration implicite) : pleine vitesse en ~0,15 s,
   // arrêt en ~0,18 s. Assez court pour rester nerveux, assez long pour sentir l'élan (pas de « savonnette »).
   accel: 16,

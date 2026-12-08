@@ -454,7 +454,7 @@ export class FpsMode {
     const pitchPx = Math.tan(Math.max(-PITCH_MAX - 0.1, Math.min(PITCH_MAX + 0.1, this.pitch + this.kickP))) * view.focal;
     // L'œil est au centre du corps (comme Doom et Barony) : plus de caméra écartée des murs, qui décalait la vue
     // de côté le long des parois (impression de marcher de biais et de « garder ses distances »). Le corps,
-    // lui, est plus large contre les murs (HERO.bodyRadius, 22 px) : l'œil reste à 0,7 tuile d'une paroi.
+    // contre les murs, fait 10 px (HERO.wallRadius) : l'œil peut s'approcher à 0,31 tuile d'une paroi, comme dans Doom.
     // inclinaison légère au pas chassé (Quake : cl_rollangle), purement visuelle
     const roll = alive ? -this.lean * 0.9 * Math.min(1, settings.shake) : 0;
     if (Math.abs(roll - this.rollSet) > 0.01) {

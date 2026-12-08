@@ -53,7 +53,7 @@ const speed = (m: HeroMotion) => Math.hypot(m.vx ?? 0, m.vy ?? 0);
   const m = hero(2.5 * TILE, TILE + HERO.wallRadius + 0.5);   // contre le mur du haut
   const x0 = m.x, y0 = m.y;
   run(m, Math.SQRT1_2, -Math.SQRT1_2, 0.5);
-  check(`diagonale contre un mur : glisse de ${(m.x - x0).toFixed(1)} px, se tient à ${(m.y - TILE).toFixed(1)} px de la paroi (corps souple ${HERO.bodyRadius})`, m.x - x0 > 0.5 * SP * Math.SQRT1_2 * 0.8 && Math.abs(m.y - (TILE + HERO.bodyRadius)) < 1);
+  check(`diagonale contre un mur : glisse de ${(m.x - x0).toFixed(1)} px, se tient à ${(m.y - TILE).toFixed(1)} px de la paroi (corps ${HERO.wallRadius})`, m.x - x0 > 0.5 * SP * Math.SQRT1_2 * 0.8 && Math.abs(m.y - (TILE + HERO.wallRadius)) < 1);
   check(`aucune vitesse stockée dans le mur (vy = ${(m.vy ?? 0).toFixed(2)})`, Math.abs(m.vy ?? 0) < 1e-9);
 }
 // 4) Coin de porte : décalé de 6 px de l'axe d'une porte d'une tuile, on y entre en poussant tout droit
@@ -71,23 +71,19 @@ const speed = (m: HeroMotion) => Math.hypot(m.vx ?? 0, m.vy ?? 0);
   run(w, 0, 1, 1.2);
   check(`à 14 px de l'axe : c'est le mur, on reste devant (y ${(w.y / TILE).toFixed(2)})`, w.y < 4 * TILE);
 }
-// 5) Corps plus large mais jamais coincé : un héros poussé à 12,5 px d'un mur repart
+// 5) Jamais coincé : un héros poussé dans un mur (à 8 px) repart
 {
-  const m = hero(3.5 * TILE, TILE + 12.5);
+  const m = hero(3.5 * TILE, TILE + 8);
   run(m, 1, 0, 0.3);
-  check(`collé à 12,5 px d'un mur (rayon ${HERO.wallRadius}) : il avance quand même (${(m.x - 3.5 * TILE).toFixed(1)} px)`, m.x - 3.5 * TILE > 20);
+  check(`collé à 8 px d'un mur (rayon ${HERO.wallRadius}) : il avance quand même (${(m.x - 3.5 * TILE).toFixed(1)} px)`, m.x - 3.5 * TILE > 20);
   run(m, 0, 1, 0.3);
   check(`et s'écarte du mur (${(m.y - TILE).toFixed(1)} px de la paroi)`, m.y - TILE > HERO.wallRadius);
 }
-// 5 bis) Corps souple : pas plus près d'une paroi que HERO.bodyRadius, sauf entre deux parois ; jamais de saut
+// 5 bis) Face à un mur : on le touche (corps de HERO.wallRadius)
 {
   const m = hero(3.5 * TILE, 2.5 * TILE);
   run(m, 0, -1, 1);
-  check(`face à un mur : arrêt à ${(m.y - TILE).toFixed(1)} px de la paroi (corps souple ${HERO.bodyRadius})`, Math.abs(m.y - TILE - HERO.bodyRadius) < 0.5);
-  const e = hero(3.5 * TILE, TILE + HERO.wallRadius + 0.01);
-  let maxJump = 0;
-  for (let i = 0; i < 12; i++) { const y0 = e.y; stepHero(e, inp(0, 0), g); maxJump = Math.max(maxJump, Math.abs(e.y - y0)); }
-  check(`posé à 14 px d'un mur : s'en écarte en douceur (${(e.y - TILE).toFixed(1)} px après 0,2 s, au plus ${maxJump.toFixed(2)} px par pas)`, Math.abs(e.y - TILE - HERO.bodyRadius) < 0.5 && maxJump <= HERO.bodyEase * INPUT_DT + 1e-6);
+  check(`face à un mur : arrêt à ${(m.y - TILE).toFixed(1)} px de la paroi (corps ${HERO.wallRadius})`, Math.abs(m.y - TILE - HERO.wallRadius) < 0.5);
   // gouffre : bord approché au corps dur (les chutes et les ponts n'en dépendent pas)
   const C = Grid.fromString(6, 5, "000000" + "011150" + "011150" + "011150" + "000000");
   const c = hero(1.5 * TILE, 2.5 * TILE);
@@ -98,7 +94,7 @@ const speed = (m: HeroMotion) => Math.hypot(m.vx ?? 0, m.vy ?? 0);
   const st = hero(1.5 * TILE, 1.5 * TILE);
   let jerk = 0, px = st.x, py = st.y;
   for (let i = 0; i < 150; i++) { stepHero(st, inp(Math.SQRT1_2, Math.SQRT1_2), S); jerk = Math.max(jerk, Math.hypot(st.x - px, st.y - py)); px = st.x; py = st.y; }
-  check(`mur en escalier : au plus ${jerk.toFixed(2)} px par pas (vitesse ${(SP * INPUT_DT).toFixed(2)})`, jerk <= SP * INPUT_DT + HERO.bodyEase * INPUT_DT + 0.01 && st.x > 5 * TILE);
+  check(`mur en escalier : au plus ${jerk.toFixed(2)} px par pas (vitesse ${(SP * INPUT_DT).toFixed(2)})`, jerk <= SP * INPUT_DT + 0.01 && st.x > 5 * TILE);
 }
 // 6) Esquive : intacte, et on en ressort lancé (pas d'arrêt sec)
 {
