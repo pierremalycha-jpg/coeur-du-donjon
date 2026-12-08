@@ -5,7 +5,7 @@ import Phaser from "phaser";
 import { Client, type Room } from "@colyseus/sdk";
 import {
   BOSS_INFO, BOSS_KINDS, CLASSES, CLASS_IDS, GAME, HERO_COLORS, HERO, MONSTERS, PERKS, ROOMS, SPELLS, classOf, heroDamage, isBoss,
-  perkCount, skillCdFor, type BossKind, type HeroClass, type SpellKind,
+  perkCount, skillCdFor, KICK, GIANT_HAND, type BossKind, type HeroClass, type SpellKind,
   ITEMS, RELIC, TOMES, WEAPON, BOSS_ORDERS, TALENTS, DM_PROG, DM_RANKS, RENOWN, dmRankOf, dmStartPool, type ItemKind, type TomeKind,
   BIOMES, BIOME_IDS, MIMIC, isBiome, type Biome, INVASION, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   DURATIONS, DEFAULT_MINUTES, isDuration, invasionCd,
@@ -20,7 +20,7 @@ const LAIR_PERKS = ["",
   `Fournées de 3, chasse plus lointaine, des élites, ${LAIR.max[2]} repaires`,
   `La marée : fournées de 4, les rejetons traquent les héros partout, ${LAIR.max[3]} repaires`];
 import { GEAR_SLOTS, SLOT_NAMES, SLOT_MAIN, RARITY_NAMES, RARITY_CSS, decodeGear, gearName, gearLines, gearScore, affixOf, slotIndex, type Gear } from "../../shared/loot";
-import { GameScene, ORDER_TOOLS, TOOLS, bossOf, buildOf, champCount, heroCount, lairCount, orderCd, orderCost, spellCd, spellCost, toolAllowed, toolCost } from "./GameScene";
+import { GameScene, ORDER_TOOLS, TOOLS, handOf, bossOf, buildOf, champCount, heroCount, lairCount, orderCd, orderCost, spellCd, spellCost, toolAllowed, toolCost } from "./GameScene";
 import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
 import { Hand, type HandPose } from "./hand";
@@ -588,7 +588,7 @@ const palette = $("palette");
 const folds = new Map<string, HTMLElement>();
 const slots = TOOLS.map((t) => {
   const el = document.createElement("div");
-  el.className = "slot" + (t.a === "spell" ? " spell" : t.a === "wave" ? " spell wave" : "");
+  el.className = "slot" + (t.a === "spell" || t.a === "hand" ? " spell" : t.a === "wave" ? " spell wave" : "");
   if (t.a === "spell") el.title = SPELLS[t.k as SpellKind].desc;
   if (t.a === "wave") el.title = WAVE_TITLE;
   if (t.a === "mimic") el.title = `Piège un coffre fermé : il mord le héros qui l'ouvre (${MIMIC.bite} dégâts, l'esquive passe au travers) puis se bat. Vaincue, la mimique rend le butin. ${MIMIC.max} à la fois ; elles tressaillent de temps en temps.`;
@@ -597,6 +597,7 @@ const slots = TOOLS.map((t) => {
     el.title = `Repaire : produit un ${name} toutes les ${L.every} s (au plus ${L.cap} vivants), plus vite et en plus grand nombre quand tu montes de niveau. Les héros peuvent le détruire.`;
   }
   if (t.a === "champ") el.title = champTitle(t.k as ChampKind);
+  if (t.a === "hand") el.title = `Fais descendre ta Main dans le donjon (${GIANT_HAND.cost} mana) et pilote-la toi-même ${GIANT_HAND.life} s : ZQSD pour la déplacer, clic gauche pour gifler, clic droit pour saisir un héros (clic gauche le lance, clic droit le repose). Les héros peuvent la repousser : recharge ${GIANT_HAND.cd} s, ${GIANT_HAND.cdDead} s si elle est détruite. E la rappelle.`;
   if (t.a === "annex") el.title = `Annexe une salle. ${ANNEX.info.nest.desc} Les héros la purifient en y restant ${ANNEX.purify} s sans monstre : ils gagnent un coffre. ${ANNEX.max} au plus.`;
   if (t.a === "herse") el.title = `Herse : en préparation, pose-la en travers d'un couloir (${HERSE.maxLen} cases au plus, jamais de quoi couper le donjon). En jeu, clique dessus pour l'abaisser ${HERSE.down} s (recharge ${HERSE.cd} s). ${HERSE.max} au plus.`;
   if (t.a === "spell") {
@@ -604,6 +605,9 @@ const slots = TOOLS.map((t) => {
     const ico = document.createElement("img"); ico.src = `/ui/powers/${t.k}.png`; ico.alt = ""; ico.className = "pw-ico";
     el.append(ico);
     setTip(el, () => powerAbility(t.k as PowerKind, t.key, room ? spellCost(room.state, t.k) : undefined, SPELLS[t.k as SpellKind].cd * powerCdMult(room?.state.rg?.ranks?.get(t.k) ?? 1)));
+  } else if (t.a === "hand") {
+    const ico = document.createElement("img"); ico.src = "/ui/hand/slap.png"; ico.alt = ""; ico.className = "pw-ico";
+    el.append(ico);
   } else el.append(paletteIcon(t.a === "lair" ? `lair_${t.k}` : t.a === "annex" ? "annex" : t.k));
   const name = document.createElement("span"); name.textContent = t.a === "champ" ? CHAMP_INFO[t.k as ChampKind].short : t.label;
   if (t.a !== "spell") { if (!el.title) el.title = t.label; else el.title = `${t.label} — ${el.title}`; }
@@ -613,7 +617,7 @@ const slots = TOOLS.map((t) => {
   el.onclick = () => scene.setTool(scene.tool === t ? null : t);
   // un petit espace entre monstres, pièges et sorts
   const prev = TOOLS[TOOLS.indexOf(t) - 1];
-  const grp = (x: typeof t) => x.a === "spell" ? "spell" : x.a === "lair" ? "lair" : x.a === "wave" ? "wave" : x.a === "champ" ? "champ" : x.a === "annex" || x.a === "herse" ? "build" : "trap";
+  const grp = (x: typeof t) => x.a === "spell" || x.a === "hand" ? "spell" : x.a === "lair" ? "lair" : x.a === "wave" ? "wave" : x.a === "champ" ? "champ" : x.a === "annex" || x.a === "herse" ? "build" : "trap";
   // Barre allégée (08/12) : repaires et pièges sont rangés dans un tiroir qui ne montre que le dernier choisi ;
   // il s'ouvre au survol, et les touches 1-4 / 5-8 restent directes
   const f = foldOf(t);
@@ -689,7 +693,8 @@ scene.onPossess = (on) => {
   if (on) {
     const m = room?.state.possessId ? room.state.monsters.get(room.state.possessId) : null;
     const boss = m && isBoss(m.kind);
-    banner(`Tu incarnes ${boss ? "ton boss" : `ton ${(MONSTERS[m?.kind as keyof typeof MONSTERS]?.name ?? "monstre").toLowerCase()}`} !<small>ZQSD pour bouger, clic pour frapper · E pour relâcher</small>`, 2400, "talents/possess");
+    if (m?.kind === "hand") banner(`Ta Main entre dans le donjon !<small>ZQSD bouger · clic gauche gifler · clic droit saisir un héros (clic gauche le lance) · E la rappelle</small>`, 2800, "talents/possess");
+    else banner(`Tu incarnes ${boss ? "ton boss" : `ton ${(MONSTERS[m?.kind as keyof typeof MONSTERS]?.name ?? "monstre").toLowerCase()}`} !<small>ZQSD pour bouger, clic pour frapper · E pour relâcher</small>`, 2400, "talents/possess");
   }
 };
 scene.onToolChange = (tool) => {
@@ -818,6 +823,8 @@ function onFx(m: any) {
   if (m.t === "lairdown" && meRole !== "dm") toast("Repaire détruit !");
   if (m.t === "talent" && meRole !== "dm") toast(`Le Maître a acquis : ${m.n}.`);
   if (m.t === "talent" && m.k === "hourglass") toast(`Le Sablier noir dévore ${m.s ?? 15} secondes !`);
+  if (m.t === "handdrop" && meRole !== "dm") banner("La Main du Maître descend !<small>Elle gifle, saisit et emporte les héros. Frappez-la, ou d'un coup de pied (R), faites-lui lâcher prise.</small>", 2600, "talents/possess");
+  if (m.t === "possess" && meRole !== "dm" && m.k === "hand") return;
   if (m.t === "possess" && meRole !== "dm") {
     const boss = isBoss(m.k), name = (MONSTERS[m.k as keyof typeof MONSTERS]?.name ?? "monstre").toLowerCase();
     if (m.on && boss) banner("Le Maître incarne son boss !<small>Ses coups sont désormais guidés par une volonté humaine…</small>", 2600, "talents/possess");
@@ -1176,6 +1183,8 @@ function updateHud() {
     const dRdy = 1 - scene.pred.dashCd / HERO.dashCd;
     $("act-dash").style.setProperty("--rdy", String(Math.max(0, Math.min(1, dRdy))));
     $("act-dash").classList.toggle("cd", scene.pred.dashCd > 0);
+    $("act-kick").style.setProperty("--rdy", String(Math.max(0, Math.min(1, 1 - scene.localKickCd / KICK.cd))));
+    $("act-kick").classList.toggle("cd", scene.localKickCd > 0);
     // améliorations : dans l'infobulle de l'orbe d'expérience plutôt qu'à l'écran
     const chips: string[] = [];
     me.perks.forEach((n: number, id: string) => { if (PERKS[id]) chips.push(`${PERKS[id].name}${n > 1 ? ` ×${n}` : ""}`); });
@@ -1202,7 +1211,7 @@ function updateHud() {
     if (lairBadge.textContent !== lb) lairBadge.textContent = lb;
     for (const sl of slots) {
       // Barre allégée : en préparation, ni pouvoirs ni pillards (inutilisables) ; en jeu, plus de herse à poser
-      const okPhase = prep ? sl.t.a !== "spell" && sl.t.a !== "wave" : sl.t.a !== "herse";
+      const okPhase = prep ? sl.t.a !== "spell" && sl.t.a !== "wave" && sl.t.a !== "hand" : sl.t.a !== "herse";
       const okDoc = okPhase && toolAllowed(sl.t, s);
       if ((sl.el.style.display === "none") === okDoc) sl.el.style.display = okDoc ? "" : "none";
       if (!okDoc) continue;
@@ -1231,6 +1240,14 @@ function updateHud() {
         sl.cost.textContent = prep ? "" : s.cdWave > 0 ? `${Math.ceil(s.cdWave)} s` : `${c}`;
         sl.el.classList.toggle("poor", prep || s.cdWave > 0 || s.mana < c);
         sl.el.style.setProperty("--cd", prep ? "1" : String(Math.min(1, s.cdWave / invasionCd(s.runTime))));
+        continue;
+      }
+      if (sl.t.a === "hand") {
+        // Main du Maître : en jeu seulement, une à la fois, avec recharge
+        const cd = s.rg?.cdHand ?? 0, out = !!handOf(s);
+        sl.cost.textContent = out ? "en jeu" : cd > 0 ? `${Math.ceil(cd)} s` : `${GIANT_HAND.cost}`;
+        sl.el.classList.toggle("poor", out || cd > 0 || s.mana < GIANT_HAND.cost);
+        sl.el.style.setProperty("--cd", String(Math.min(1, cd / GIANT_HAND.cd)));
         continue;
       }
       if (sl.t.a === "spell") {
@@ -1273,7 +1290,8 @@ function updateHud() {
     }
     if (s.phase === "run") renderDmProg(s);
     renderTide(s);
-    $("dm-hint").textContent = s.possessed ? "Monstre incarné · R T Y : attaques du boss · E pour relâcher"
+    $("dm-hint").textContent = s.possessed && handOf(s) ? `Main · ${Math.ceil(handOf(s).life)} s · E la rappelle`
+      : s.possessed ? "Monstre incarné · R T Y : attaques du boss · E pour relâcher"
       : s.dark > 0 ? `Ténèbres : ${Math.ceil(s.dark)} s` : "";
   }
   if (s.phase === "run" && $("banner").textContent?.startsWith("Le Maître du Donjon prépare")) $("banner").classList.remove("show");

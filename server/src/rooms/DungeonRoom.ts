@@ -17,7 +17,7 @@ import {
   HAND, MIMIC, TERRAIN, INVASION, ASSAULT, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, lairCap, isLairKind, packSize, invasionMax, isBiome, DM_PROG, dmXpForLevel, TALENTS, TALENT_IDS, DM_T, ELITE, POSSESS, dmRankOf, dmStartValid, renownFor,
   DEFAULT_MINUTES, isDuration, paceOf, hourglassCut, invasionCd, invasionFirst, heartPace,
   ALLY, TOME, TOME_IDS, TOMES, WEAPON, RELIC, LOOT, COMMON_ITEMS, WEAPON_ITEMS, RELIC_ITEMS, BOSS_ORDERS, BOSS_ORDER_RANGE, effMult,
-  CHAMP, CHAMP_INFO, CRATE, BREAK, CHARGE, FALL, champMax, isChamp, CHAMP_IDS, NATIVE, KEYS,
+  CHAMP, CHAMP_INFO, CRATE, BREAK, CHARGE, FALL, KICK, GIANT_HAND, champMax, isChamp, CHAMP_IDS, NATIVE, KEYS,
   type ItemKind, type MonsterKind, type Role, type TomeKind,
 } from "../../../shared/constants";
 import { ringField, WATER } from "../../../shared/dungeon";
@@ -25,12 +25,15 @@ import { CHASM, FLOOR, GATE, WALL, Grid, LAVA, bfs, nearChasm, biomeOfSeed, flam
 import { stepHero, type HeroInput } from "../../../shared/movement";
 import { HeroBots, botClasses, botName } from "./herobots";
 
-interface HeroScratch { queue: HeroInput[]; atkCd: number; combo: number; comboT: number; hitN: number; lavaT?: number }
+interface HeroScratch { queue: HeroInput[]; atkCd: number; combo: number; comboT: number; hitN: number; lavaT?: number; kickCd?: number; strug?: number; lastIn?: number }
 interface AllyScratch { atkCd: number; burnless?: boolean }
 interface Meteor { x: number; y: number; t: number; dmg: number; owner: string }
 interface MonScratch {
   aggro: boolean; kbx: number; kby: number; stun: number; atkCd: number; lock: number;
-  risen?: boolean;   // déjà relevé une fois (Ossuaire, Nécromant)
+  risen?: boolean;
+  kickBy?: string;                       // renversé par ce héros (s'il tombe dans un gouffre, c'est sa victime)
+  // Main du Maître
+  grabCd?: number; heldDmg?: number; prevG?: number; prevA?: number;   // déjà relevé une fois (Ossuaire, Nécromant)
   // Gardien du cœur
   enraged?: boolean; summonT?: number; chargeT?: number; hits?: Set<string>; px?: number; py?: number;
   blinkCd?: number; webCd?: number;
@@ -127,7 +130,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   mimicLoot = new Map<string, { item: Gear | "potion" | null; gold: boolean }>();   // mimique réveillée → butin rendu à sa mort
   roomT = new Map<string, number>();    // temps passé par un héros sur une salle (clé « salle:héros »)
   as = new Map<string, AllyScratch>();  // chevaliers libérés
-  pin = { mx: 0, my: 0, a: 0, r: 0, age: 9 };   // entrées du Maître quand il incarne son boss
+  pin = { mx: 0, my: 0, a: 0, g: 0, r: 0, age: 9 };   // entrées du Maître quand il incarne son boss (g : clic droit, Main du Maître)
+  handDrops: { x: number; y: number; t: number }[] = [];   // Main du Maître en train de descendre
   bots = new HeroBots(this);                     // héros-bots du mode solo
   soloBots = 0;                                  // partie créée en solo : nombre de bots à ajouter au premier joueur
   // Invasion : champ de distances vers la porte du donjon, meutes de pillards en train de sortir du terrier
@@ -205,7 +209,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.onMessage("bin", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
       if (p?.role !== "dm" || !this.state.possessed || !m || !isNum(m.mx) || !isNum(m.my) || !isNum(m.r)) return;
-      this.pin = { mx: clamp(m.mx, -1, 1), my: clamp(m.my, -1, 1), a: m.a ? 1 : 0, r: m.r, age: 0 };
+      this.pin = { mx: clamp(m.mx, -1, 1), my: clamp(m.my, -1, 1), a: m.a ? 1 : 0, g: m.g ? 1 : 0, r: m.r, age: 0 };
     });
     this.onMessage("lobby", () => { if (this.state.phase === "end") this.toLobby(); });
     // Mode solo : le joueur devient Maître et affronte n héros-bots (0 = on retire les bots)
@@ -261,6 +265,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.gold === "number") this.state.gold = m.gold;
       if (Array.isArray(m?.build)) { const b = buildValid(this.state.doctrine, m.build, GRIMOIRE.maxSlots); if (b.length) { this.state.rg.build.clear(); this.state.rg.build.push(...b); } }
       if (typeof m?.cdSab === "number") this.state.rg.cdSab = m.cdSab;
+      if (typeof m?.cdHand === "number") this.state.rg.cdHand = m.cdHand;
+      if (typeof m?.handGrabCd === "number") this.state.monsters.forEach((mo, mid) => { const c = this.ms.get(mid); if (mo.kind === "hand" && c) c.grabCd = m.handGrabCd; });
       if (m?.wave && isNum(m.wave.x) && isNum(m.wave.y)) {
         const n = Number(m.wave.n) || 1;
         for (let i = 0; i < n; i++) this.burrows.push({ x: m.wave.x, y: m.wave.y, t: i * INVASION.stagger });
@@ -540,7 +546,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.perks.clear(); p.choices.clear(); p.picks = 0; p.cursed = 0;
     p.weapon = ""; p.wl = 0; p.relics.clear(); p.gear.clear(); p.gear.push("", "", ""); p.gLeech = 0; p.gCdr = 0; p.gArmor = 0; p.ward = 0; p.usedRooms = 0;
     p.alive = true; p.respawn = 0; p.invuln = 0;
-    p.dashT = 0; p.dashCd = 0; p.dashDx = 0; p.dashDy = 0; p.kbx = 0; p.kby = 0; p.slow = 0; p.frozen = 0;
+    p.dashT = 0; p.dashCd = 0; p.dashDx = 0; p.dashDy = 0; p.kbx = 0; p.kby = 0; p.slow = 0; p.frozen = 0; p.held = 0;
   }
 
   startRun() {
@@ -942,7 +948,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     h.queue.push({
       s: m.s >>> 0,
       mx: clamp(m.mx, -1, 1), my: clamp(m.my, -1, 1),
-      d: m.d ? 1 : 0, a: m.a ? 1 : 0, k: m.k ? 1 : 0, q: m.q ? 1 : 0, r: m.r,
+      d: m.d ? 1 : 0, a: m.a ? 1 : 0, k: m.k ? 1 : 0, q: m.q ? 1 : 0, b: m.b ? 1 : 0, r: m.r,
       c: isNum(m.c) ? clamp(m.c, 0, 1) : 0,
     });
     if (h.queue.length > 30) h.queue.splice(0, h.queue.length - 30);
@@ -959,6 +965,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const err = (msg: string) => c.send("err", { m: msg });
     if (m.a === "spell") return this.castSpell(m.k, m.x, m.y, err);
     if (m.a === "slap") return this.slap(m.id, err);
+    if (m.a === "hand") return this.summonHand(c, m.x, m.y, err);
     if (m.a === "hlower") return this.lowerHerse(m.id, err);
     if (m.a === "sluice") return this.openSluice(m.id, err);
     if (m.a === "lift" || m.a === "drop" || m.a === "throw") return this.handProp(m.a, m.id, m.x, m.y, err);
@@ -1681,6 +1688,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.rg.cdRaise = Math.max(0, s.rg.cdRaise - dt);
     s.rg.cdSab = Math.max(0, s.rg.cdSab - dt);
     s.rg.cdWarcry = Math.max(0, s.rg.cdWarcry - dt);
+    s.rg.cdHand = Math.max(0, s.rg.cdHand - dt);
+    this.updateHandDrops(dt);
     s.monsters.forEach((m) => { if (m.cry > 0) m.cry = Math.max(0, m.cry - dt); });
     this.updateBlasts(dt);
     s.players.forEach((p) => { if (p.cursed > 0) p.cursed = Math.max(0, p.cursed - dt); });
@@ -1794,6 +1803,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       }
       h.atkCd -= dt;
       h.comboT -= dt;
+      if (h.kickCd) h.kickCd = Math.max(0, h.kickCd - dt);
+      if (p.held > 0) p.held = Math.max(0, p.held - dt);   // la Main rafraîchit sa prise à chaque pas
       if (h.comboT <= 0) h.combo = 0;
       if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
       if (active && p.skillCd > 0) p.skillCd = Math.max(0, p.skillCd - dt);
@@ -1810,8 +1821,17 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const ice = p.frozen > 0;
         stepHero(p, inp, g);
         p.aim = inp.r;
+        if (p.held > 0) {
+          // dans la poigne de la Main : chaque nouvel appui (clic, E, pied, esquive) est un coup de rein pour s'arracher
+          const inb = (inp.a || inp.k || inp.b || inp.d) ? 1 : 0;
+          if (inb && !h.lastIn) h.strug = (h.strug ?? 0) + 1;
+          h.lastIn = inb;
+          continue;
+        }
+        h.lastIn = 0;
         if (this.fallCheck(id, p)) continue;
         if (ice) continue;   // gelé : ni attaque, ni compétence, ni grimoire
+        if (inp.b && !(h.kickCd! > 0)) this.heroKick(id, p, h, inp.r);
         if (inp.k && p.skillCd <= 0) this.useSkill(id, p, inp.r);
         if (inp.a && h.atkCd <= 0) this.heroAttack(id, p, h, inp.r);
         if (inp.c && p.cls === "ranger" && h.atkCd <= 0.1) this.chargedShot(id, p, h, inp.r, inp.c);
@@ -2361,13 +2381,19 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const vamp = attacker ? perkCount(attacker.perks, "vampire") : 0;
     if (attacker && vamp && attacker.alive && attacker.cursed <= 0) attacker.hp = Math.min(attacker.maxHp, attacker.hp + 2 * vamp);
     if (attacker?.role === "hero" && attacker.gLeech && attacker.alive && attacker.cursed <= 0) attacker.hp = Math.min(attacker.maxHp, attacker.hp + dmg * attacker.gLeech / 100);
-    const resist = m.kind === "lair" ? 0 : isBoss(m.kind) ? 0.08 : sc.champ ? 0.2 : m.kind === "brute" ? 0.35 : m.kind === "scout" ? INVASION.knockResist : 1;
+    const resist = m.kind === "lair" ? 0 : isBoss(m.kind) ? 0.08 : sc.champ ? 0.2 : m.kind === "brute" || m.kind === "hand" ? 0.35 : m.kind === "scout" ? INVASION.knockResist : 1;
     sc.kbx += kx * knock * resist;
     sc.kby += ky * knock * resist;
     // Les petits monstres sont interrompus, l'ogre seulement par un coup final
     // Un champion n'est interrompu que dans son coup ordinaire, jamais dans son attaque spéciale (toujours annoncée)
     if (sc.champ) {
       if (heavy && m.st === MST.WINDUP && m.atk === BATK.SLAM) { m.st = MST.MOVE; m.stT = 0; sc.stun = 0.3; }
+    } else if (m.kind === "hand") {
+      // la Main ne lâche sa proie que si les alliés frappent fort (ou d'un coup de pied)
+      if (m.sub && dmg > 0) {
+        sc.heldDmg = (sc.heldDmg ?? 0) + dmg;
+        if (sc.heldDmg >= m.maxHp * GIANT_HAND.grab.freeDmg) this.handRelease(m, sc, "free");
+      }
     } else if (!isBoss(m.kind) && (m.kind !== "brute" || heavy)) {
       sc.stun = heavy ? 0.4 : 0.2;
       if (m.st === MST.WINDUP) { m.st = MST.MOVE; m.stT = 0; }
@@ -2378,6 +2404,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     });
     if (m.hp > 0) return;
 
+    if (m.kind === "hand") {
+      // Main détruite : elle lâche sa proie et remonte, blessée (recharge plus longue)
+      if (m.sub) this.handRelease(m, sc, "free");
+      this.state.rg.cdHand = Math.max(this.state.rg.cdHand, GIANT_HAND.cdDead);
+      this.broadcast("fx", { t: "handdown", x: m.x, y: m.y, by: killer });
+      this.tell(`La Main du Maître est repoussée${this.state.players.get(killer)?.name ? ` par ${this.state.players.get(killer)!.name}` : ""} !`, "handdown");
+    }
     this.state.monsters.delete(mid);
     this.ms.delete(mid);
     if (mid === this.state.possessId) this.release();
@@ -2397,7 +2430,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
     const killerP = this.state.players.get(killer);
     if (m.kind === "lair") this.broadcast("fx", { t: "lairdown", x: m.x, y: m.y, k: m.sub });
-    if (this.state.phase === "run") this.stats.dm.lost += m.kind === "lair" || isBoss(m.kind) || sc.native ? 0 : 1;
+    if (this.state.phase === "run") this.stats.dm.lost += m.kind === "lair" || m.kind === "hand" || isBoss(m.kind) || sc.native ? 0 : 1;
     if (killerP?.role === "hero" && m.kind === "lair") heroStat(this.stats, killer).lairs++;
     if (sc.champ) {
       this.broadcast("fx", { t: "champdown", x: m.x, y: m.y, k: m.kind });
@@ -2589,7 +2622,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         return true;
       }
       p.hp = 0; p.alive = false; p.respawn = p.role === "ally" ? 2.5 : HERO.respawn;
-      p.kbx = 0; p.kby = 0; p.dashT = 0; p.cursed = 0; p.frozen = 0;
+      p.kbx = 0; p.kby = 0; p.dashT = 0; p.cursed = 0; p.frozen = 0; p.held = 0;
       this.broadcast("fx", { t: "down", id, x: p.x, y: p.y });
       // Chaque héros abattu nourrit le Maître
       if (p.role === "hero") {
@@ -2675,12 +2708,14 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       }
       sc.stun -= dt;
       sc.atkCd -= dt;
+      if (m.down > 0) m.down = Math.max(0, m.down - dt);
       if (m.frozen > 0) m.frozen = Math.max(0, m.frozen - dt);
       if (m.haste > 0) m.haste = Math.max(0, m.haste - dt);
       const speed = def.speed * (m.frozen > 0 ? SKILLS.slowFactor : 1) * (m.haste > 0 ? HAND.slapSpeed : 1) * (m.cry > 0 ? WARCRY.speed : 1)
         * (!isBoss(m.kind) && g.terrainAt(m.x, m.y) === WATER ? TERRAIN.waterSlow : 1);   // vision C13 : l'eau ralentit aussi les monstres
 
       if (m.kind === "lair") { sc.kbx = sc.kby = 0; continue; }   // immobile : ni IA ni recul
+      if (m.kind === "hand") { this.updateHand(mid, m, sc, dt, heroes); continue; }
       let target: Player | null = null, td = Infinity;
       for (const [, h] of heroes) {
         if (sc.lair && refuge.has(h)) continue;   // les rejetons perdent la trace des héros réfugiés dans la salle d'entrée
@@ -2753,6 +2788,18 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       }
 
       vx += sc.kbx; vy += sc.kby;
+      // renversé par un coup de pied et poussé au bord d'un gouffre : il y tombe (jamais un champion ni un boss)
+      if (m.down > 0 && sc.kickBy && Math.hypot(sc.kbx, sc.kby) > 120) {
+        const kb = Math.hypot(sc.kbx, sc.kby), ux = sc.kbx / kb, uy = sc.kby / kb, r = def.radius + 4;
+        if (g.tileAt(Math.floor((m.x + ux * r) / TILE), Math.floor((m.y + uy * r) / TILE)) === CHASM) {
+          const fx = m.x + ux * (r + 6), fy = m.y + uy * (r + 6);
+          this.broadcast("fx", { t: "mchasm", x: Math.round(fx), y: Math.round(fy), k: m.kind, d: Math.round(m.dir * 100) / 100 });
+          const by = sc.kickBy;
+          this.damageMonster(mid, m, m.hp + 1, ux, uy, 0, by, true);
+          continue;
+        }
+      }
+      if (m.down <= 0) sc.kickBy = undefined;
       const damp = Math.max(0, 1 - 8 * dt);
       sc.kbx *= damp; sc.kby *= damp;
       const p = moveCircle(g, m.x, m.y, vx * dt, vy * dt, def.radius);
@@ -3845,7 +3892,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (s.possessed && s.possessId === mid) return;
     if (s.possessed) this.release();
     s.possessed = true; s.possessId = mid;
-    this.pin = { mx: 0, my: 0, a: 0, r: 0, age: 9 };
+    this.pin = { mx: 0, my: 0, a: 0, g: 0, r: 0, age: 9 };
     const sc = this.ms.get(mid);
     if (sc) sc.aggro = true;
     this.broadcast("fx", { t: "possess", on: 1, k: m.kind, x: m.x, y: m.y });
@@ -3855,9 +3902,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   release() {
     const s = this.state;
     if (!s.possessed) return;
-    const m = s.monsters.get(s.possessId);
+    const mid = s.possessId, m = s.monsters.get(mid);
     s.possessed = false; s.possessId = "";
     this.broadcast("fx", { t: "possess", on: 0, k: m?.kind ?? "", x: m?.x ?? 0, y: m?.y ?? 0 });
+    if (m?.kind === "hand") this.handLeave(mid, m);
   }
 
   /** Monstre ordinaire piloté par le Maître : déplacement libre, attaque vers la souris. */
@@ -3908,6 +3956,268 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       : m.kind === "spider" ? (enraged ? SPIDER.enragedSpeed : def.speed) : def.speed * (enraged ? 1.25 : 1);
     const sp = base * POSSESS.speed * (m.frozen > 0 ? 0.6 : 1);
     return [(P.mx / L) * sp, (P.my / L) * sp];
+  }
+
+  // ── Coup de pied des héros (08/12) ───────────────────────────
+  /** Coup de pied (R) : repousse et renverse les monstres devant le héros, presque sans dégâts (voir KICK). */
+  heroKick(id: string, p: Player, h: HeroScratch, aim: number) {
+    const s = this.state;
+    h.kickCd = KICK.cd;
+    h.atkCd = Math.max(h.atkCd, 0.25);
+    let n = 0;
+    for (const [mid, m] of [...s.monsters.entries()]) {
+      if (m.kind === "lair") continue;
+      const def = MONSTERS[m.kind as MonsterKind], sc = this.ms.get(mid);
+      if (!sc) continue;
+      const d = Math.hypot(m.x - p.x, m.y - p.y);
+      if (d > KICK.reach + def.radius + HERO.radius) continue;
+      if (d > HERO.radius + def.radius + 4 && angDiff(Math.atan2(m.y - p.y, m.x - p.x), aim) > KICK.halfArc) continue;
+      const a = d > 1 ? Math.atan2(m.y - p.y, m.x - p.x) : aim, kx = Math.cos(a), ky = Math.sin(a);
+      n++;
+      // les dégâts d'abord (un coup ordinaire n'étourdit que 0,2 s : le coup de pied prend le dessus ensuite)
+      this.damageMonster(mid, m, KICK.dmg, 0, 0, 0, id, false, false);
+      if (!s.monsters.has(mid)) continue;
+      if (m.kind === "hand") {
+        // la Main recule, sonnée, et lâche sa proie
+        sc.kbx += kx * KICK.knock * KICK.handKnock; sc.kby += ky * KICK.knock * KICK.handKnock;
+        sc.stun = Math.max(sc.stun, KICK.handStun);
+        if (m.st === MST.WINDUP) { m.st = MST.MOVE; m.stT = 0; }
+        if (m.sub) this.handRelease(m, sc, "free");
+        continue;
+      }
+      const big = isBoss(m.kind) || !!sc.champ;
+      const k = isBoss(m.kind) ? KICK.bossKnock : sc.champ ? KICK.bigKnock : 1;
+      sc.kbx += kx * KICK.knock * k; sc.kby += ky * KICK.knock * k;
+      if (!big) {
+        const down = m.kind === "brute" ? KICK.downBrute : m.kind === "scout" ? KICK.downScout : KICK.down;
+        m.down = Math.max(m.down, down);
+        sc.stun = Math.max(sc.stun, down);
+        sc.kickBy = id;
+        sc.aggro = true;
+        if (m.st === MST.WINDUP || m.st === MST.CHARGE || m.st === MST.LEAP) { m.st = MST.MOVE; m.stT = 0; }
+      }
+    }
+    // les caisses volent aussi (et se brisent)
+    for (const [oid, o] of [...s.props.entries()]) {
+      if (o.st !== 0) continue;
+      const d = Math.hypot(o.x - p.x, o.y - p.y);
+      if (d < KICK.reach + HERO.radius + 10 && angDiff(Math.atan2(o.y - p.y, o.x - p.x), aim) <= KICK.halfArc) this.hitProp(oid, o, id);
+    }
+    this.broadcast("fx", { t: "kick", id, x: Math.round(p.x), y: Math.round(p.y), r: Math.round(aim * 100) / 100, n });
+  }
+
+  // ── Main du Maître (08/12) ───────────────────────────────────
+  handOf(): [string, Monster] | null {
+    for (const [id, m] of this.state.monsters) if (m.kind === "hand") return [id, m];
+    return null;
+  }
+
+  /** Le Maître fait descendre sa Main (U) : son ombre prévient pendant GIANT_HAND.descend s. */
+  summonHand(c: Client, x: number, y: number, err: (m: string) => void) {
+    const s = this.state, g = this.grid!;
+    if (s.phase !== "run") return err("La Main attendra l'ouverture des portes.");
+    if (this.handOf() || this.handDrops.length) return err("Ta Main est déjà dans le donjon.");
+    if (s.rg.cdHand > 0) return err(`La Main reprend des forces (${Math.ceil(s.rg.cdHand)} s).`);
+    if (!g.isFloorAt(x, y)) return err("Il faut viser le sol du donjon.");
+    if (this.dungeon && tileInRect(Math.floor(x / TILE), Math.floor(y / TILE), this.dungeon.rooms[this.dungeon.entrance], 1)) return err("Interdit dans la salle d'entrée.");
+    if (!this.pay(GIANT_HAND.cost, false)) return err("Pas assez de mana.");
+    if (s.possessed) this.release();
+    this.handDrops.push({ x, y, t: GIANT_HAND.descend });
+    this.broadcast("fx", { t: "handdrop", x: Math.round(x), y: Math.round(y), d: GIANT_HAND.descend });
+  }
+
+  updateHandDrops(dt: number) {
+    if (!this.handDrops.length) return;
+    const s = this.state;
+    for (const hd of this.handDrops) hd.t -= dt;
+    const ready = this.handDrops.filter((d) => d.t <= 0);
+    this.handDrops = this.handDrops.filter((d) => d.t > 0);
+    for (const hd of ready) {
+      if (s.phase !== "run") continue;
+      const id = this.spawnMonster("hand", hd.x, hd.y, true, true);
+      const m = s.monsters.get(id)!, sc = this.ms.get(id)!;
+      let n = 0;
+      s.players.forEach((p) => { if (p.role === "hero") n++; });
+      m.hp = m.maxHp = Math.round(MONSTERS.hand.hp * (1 + GIANT_HAND.hpPerExtraHero * Math.max(0, n - 1)));
+      m.life = GIANT_HAND.life;
+      sc.stun = 0; sc.atkCd = 0.4; sc.grabCd = 1;
+      // l'impact : les héros dessous encaissent et sont repoussés
+      const L = GIANT_HAND.land;
+      let hit = 0;
+      s.players.forEach((h, hid) => {
+        if ((h.role !== "hero" && h.role !== "ally") || !h.alive) return;
+        const d = Math.hypot(h.x - hd.x, h.y - hd.y);
+        if (d > L.radius + HERO.radius) return;
+        const a = d > 1 ? Math.atan2(h.y - hd.y, h.x - hd.x) : Math.random() * Math.PI * 2;
+        if (this.damageHero(hid, h, L.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), L.knock)) hit++;
+      });
+      if (hit) this.dmXp(GIANT_HAND.xp * hit);
+      this.broadcast("fx", { t: "handland", x: Math.round(hd.x), y: Math.round(hd.y), r: L.radius });
+      // le Maître la pilote aussitôt
+      s.possessed = true; s.possessId = id;
+      this.pin = { mx: 0, my: 0, a: 0, g: 0, r: 0, age: 0 };
+      this.broadcast("fx", { t: "possess", on: 1, k: "hand", x: m.x, y: m.y });
+    }
+  }
+
+  /** La Main repart (temps écoulé, relâchée par le Maître) : elle lâche sa proie et remonte. */
+  handLeave(mid: string, m: Monster) {
+    const sc = this.ms.get(mid);
+    if (sc && m.sub) this.handRelease(m, sc, "drop");
+    this.state.monsters.delete(mid);
+    this.ms.delete(mid);
+    this.state.rg.cdHand = Math.max(this.state.rg.cdHand, GIANT_HAND.cd);
+    this.broadcast("fx", { t: "handup", x: Math.round(m.x), y: Math.round(m.y) });
+  }
+
+  /**
+   * La Main lâche le héros qu'elle tient : « drop » le repose (petits dégâts), « toss » le lance vers la souris,
+   * « free » : il s'est arraché (ou ses alliés l'ont libéré).
+   */
+  handRelease(m: Monster, sc: MonScratch, how: "drop" | "toss" | "free", aim = 0) {
+    const s = this.state, hid = m.sub;
+    m.sub = ""; sc.heldDmg = 0; sc.grabCd = GIANT_HAND.grab.cd;
+    const p = s.players.get(hid);
+    const h = this.hs.get(hid);
+    if (h) { h.strug = 0; h.lastIn = 0; }
+    if (!p) return;
+    p.held = 0;
+    if (!p.alive) return;
+    p.invuln = 0;
+    if (how === "toss") {
+      const T = GIANT_HAND.toss;
+      const ok = this.damageHero(hid, p, T.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(aim), Math.sin(aim), T.knock);
+      if (ok) this.dmXp(GIANT_HAND.xp);
+    } else if (how === "drop") {
+      this.damageHero(hid, p, GIANT_HAND.drop.dmg * DM_T.trapDmg(s.dmTalents), 0, 0, 0);
+    } else p.invuln = Math.max(p.invuln, 0.6);
+    // lâché au-dessus du vide : il tombe et se relève sur la rive la plus proche
+    if (p.alive && this.grid!.tileAt(Math.floor(p.x / TILE), Math.floor(p.y / TILE)) === CHASM) this.dropInChasm(hid, p);
+    this.broadcast("fx", { t: "handlet", id: hid, k: how, x: Math.round(p.x), y: Math.round(p.y) });
+  }
+
+  /** Héros lâché au-dessus d'un gouffre : même peine qu'une chute, relevé sur la terre ferme la plus proche. */
+  dropInChasm(id: string, p: Player) {
+    const g = this.grid!;
+    const tx0 = Math.floor(p.x / TILE), ty0 = Math.floor(p.y / TILE);
+    let best: { tx: number; ty: number } | null = null, bd = Infinity;
+    for (let ty = ty0 - 10; ty <= ty0 + 10; ty++) for (let tx = tx0 - 10; tx <= tx0 + 10; tx++) {
+      if (g.tileAt(tx, ty) !== FLOOR || nearChasm(g, tx, ty)) continue;
+      const d = Math.hypot(tx - tx0, ty - ty0);
+      if (d < bd) { bd = d; best = { tx, ty }; }
+    }
+    this.broadcast("fx", { t: "chasm", id, x: Math.round(p.x), y: Math.round(p.y) });
+    p.kbx = 0; p.kby = 0; p.invuln = 0;
+    this.damageHero(id, p, p.maxHp * FALL.dmg, 0, 0, 0);
+    if (p.alive && best) { p.x = (best.tx + 0.5) * TILE; p.y = (best.ty + 0.5) * TILE; p.slow = Math.max(p.slow, FALL.stun); }
+  }
+
+  /** Main du Maître pilotée : vol libre (au-dessus des gouffres), gifle (clic gauche), saisie (clic droit). */
+  updateHand(mid: string, m: Monster, sc: MonScratch, dt: number, heroes: [string, Player][]) {
+    const s = this.state, g = this.grid!, H = GIANT_HAND;
+    m.life -= dt;
+    if (m.life <= 0 || s.phase !== "run") {
+      if (s.possessId === mid) this.release(); else this.handLeave(mid, m);
+      return;
+    }
+    if (s.possessId !== mid) { this.handLeave(mid, m); return; }
+    sc.grabCd = Math.max(0, (sc.grabCd ?? 0) - dt);
+    const P = this.pin, idle = P.age > POSSESS.idle;
+    const pressA = P.a && !sc.prevA, pressG = P.g && !sc.prevG;
+    sc.prevA = P.a; sc.prevG = P.g;
+    const holding = m.sub ? s.players.get(m.sub) : undefined;
+    if (m.sub && (!holding || !holding.alive)) { m.sub = ""; sc.heldDmg = 0; }
+    let vx = 0, vy = 0;
+    if (holding) {
+      // la proie s'arrache si elle se débat assez, sinon la Main la lâche au bout de hold s
+      const hh = this.hs.get(m.sub);
+      sc.lock -= dt;   // lock = s de prise restantes
+      if ((hh?.strug ?? 0) >= H.grab.struggle) this.handRelease(m, sc, "free");
+      else if (sc.lock <= 0) this.handRelease(m, sc, "drop");
+      else if (pressA && !idle) { this.handRelease(m, sc, "toss", P.r); m.st = MST.RECOVER; m.stT = H.slap.recover; this.broadcast("fx", { t: "handslap", x: Math.round(m.x), y: Math.round(m.y), r: Math.round(P.r * 100) / 100, toss: 1 }); }
+      else if (pressG && !idle) this.handRelease(m, sc, "drop");
+    }
+    if (!idle) m.dir = P.r;
+    if (m.st === MST.WINDUP) {
+      m.stT -= dt;
+      if (m.stT <= 0) {
+        if (m.atk === 1) this.handSlap(m, sc, heroes);
+        else this.handGrab(m, sc, heroes);
+        m.st = MST.RECOVER; m.stT = H.slap.recover;
+      }
+    } else if (m.st === MST.RECOVER) {
+      m.stT -= dt;
+      if (m.stT <= 0) m.st = MST.MOVE;
+    } else if (sc.stun <= 0 && !idle) {
+      if (!m.sub && P.a && sc.atkCd <= 0) {
+        m.st = MST.WINDUP; m.atk = 1; m.stT = H.slap.windup; sc.atkCd = H.slap.cd; sc.lock = P.r;
+        this.broadcast("fx", { t: "handwind", x: Math.round(m.x), y: Math.round(m.y), r: Math.round(P.r * 100) / 100, k: 1 });
+      } else if (!m.sub && pressG && (sc.grabCd ?? 0) <= 0) {
+        m.st = MST.WINDUP; m.atk = 2; m.stT = H.grab.windup; sc.lock = P.r;
+        this.broadcast("fx", { t: "handwind", x: Math.round(m.x), y: Math.round(m.y), r: Math.round(P.r * 100) / 100, k: 2 });
+      } else {
+        const L = Math.hypot(P.mx, P.my);
+        if (L > 0.01) {
+          const sp = MONSTERS.hand.speed * (m.sub ? H.grab.heldSpeed : 1) * (m.frozen > 0 ? 0.6 : 1);
+          vx = (P.mx / L) * sp; vy = (P.my / L) * sp;
+        }
+      }
+    }
+    vx += sc.kbx; vy += sc.kby;
+    const damp = Math.max(0, 1 - 8 * dt);
+    sc.kbx *= damp; sc.kby *= damp;
+    // vol : passe au-dessus des gouffres, de l'eau et de la lave, jamais à travers un mur ni dans la salle d'entrée
+    const entr = this.dungeon?.rooms[this.dungeon.entrance];
+    const okAt = (x: number, y: number) => {
+      const r = 10;
+      if (!g.isClearAt(x - r, y - r) || !g.isClearAt(x + r, y - r) || !g.isClearAt(x - r, y + r) || !g.isClearAt(x + r, y + r)) return false;
+      return !entr || !tileInRect(Math.floor(x / TILE), Math.floor(y / TILE), entr);
+    };
+    const nx = m.x + vx * dt, ny = m.y + vy * dt;
+    if (okAt(nx, m.y)) m.x = nx;
+    if (okAt(m.x, ny)) m.y = ny;
+    // la proie suit la Main
+    if (m.sub) {
+      const p = s.players.get(m.sub);
+      if (p && p.alive) { p.x = m.x; p.y = m.y; p.kbx = 0; p.kby = 0; p.dashT = 0; p.held = 0.25; p.invuln = Math.max(p.invuln, 0.1); }
+    }
+  }
+
+  /** Gifle : un arc devant la Main, gros recul (dans un gouffre, c'est la chute). */
+  handSlap(m: Monster, sc: MonScratch, heroes: [string, Player][]) {
+    const S = GIANT_HAND.slap, s = this.state;
+    let n = 0;
+    for (const [hid, h] of heroes) {
+      const d = Math.hypot(h.x - m.x, h.y - m.y);
+      if (d > S.reach + HERO.radius) continue;
+      if (d > GIANT_HAND.radius + HERO.radius && angDiff(Math.atan2(h.y - m.y, h.x - m.x), sc.lock) > S.halfArc) continue;
+      const a = d > 1 ? Math.atan2(h.y - m.y, h.x - m.x) : sc.lock;
+      if (this.damageHero(hid, h, S.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), S.knock) && h.role === "hero") n++;
+    }
+    if (n) this.dmXp(GIANT_HAND.xp * n);
+    this.broadcast("fx", { t: "handslap", x: Math.round(m.x), y: Math.round(m.y), r: Math.round(sc.lock * 100) / 100, n });
+  }
+
+  /** Saisie : le héros le plus proche devant la Main (l'esquive y échappe). */
+  handGrab(m: Monster, sc: MonScratch, heroes: [string, Player][]) {
+    const G = GIANT_HAND.grab;
+    let best = "", bd = Infinity;
+    for (const [hid, h] of heroes) {
+      if (h.role !== "hero" || h.dashT > 0 || h.invuln > HERO.hurtInvuln) continue;
+      const d = Math.hypot(h.x - m.x, h.y - m.y);
+      if (d > G.reach + HERO.radius) continue;
+      if (d > GIANT_HAND.radius + HERO.radius && angDiff(Math.atan2(h.y - m.y, h.x - m.x), sc.lock) > 1.1) continue;
+      if (d < bd) { bd = d; best = hid; }
+    }
+    if (!best) { sc.grabCd = 1.2; this.broadcast("fx", { t: "handgrab", x: Math.round(m.x), y: Math.round(m.y), id: "" }); return; }
+    const p = this.state.players.get(best)!;
+    m.sub = best; sc.lock = G.hold; sc.heldDmg = 0;
+    const h = this.hs.get(best);
+    if (h) { h.strug = 0; h.lastIn = 1; }
+    p.held = 0.25; p.frozen = 0;
+    m.x = p.x; m.y = p.y;
+    this.dmXp(GIANT_HAND.xp);
+    this.broadcast("fx", { t: "handgrab", x: Math.round(m.x), y: Math.round(m.y), id: best });
   }
 
   /** Invasion : recharge des meutes, pillards qui sortent du terrier, réparation de la barricade. */

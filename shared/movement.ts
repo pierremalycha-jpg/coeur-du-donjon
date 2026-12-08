@@ -14,6 +14,7 @@ export interface HeroMotion {
   speed: number;
   slow: number;   // s restantes de ralentissement (toile d'araignée)
   frozen: number; // s restantes de Gel : le héros ne bouge plus (le recul s'applique encore)
+  held?: number;  // s restantes dans la poigne de la Main du Maître : ni pas ni esquive
 }
 
 /** Une entrée joueur, échantillonnée à pas fixe (INPUT_DT). */
@@ -25,6 +26,7 @@ export interface HeroInput {
   a: number;   // 1 = attaque demandée sur ce pas
   k: number;   // 1 = compétence spéciale demandée sur ce pas
   q?: number;  // 1 = sort de grimoire demandé sur ce pas
+  b?: number;  // 1 = coup de pied demandé sur ce pas
   c?: number;  // archère : tir chargé relâché sur ce pas (charge 0..1)
   r: number;   // angle de visée (radians)
 }
@@ -37,11 +39,12 @@ export function copyMotion(src: HeroMotion, dst: HeroMotion) {
   dst.speed = src.speed;
   dst.slow = src.slow;
   dst.frozen = src.frozen;
+  dst.held = src.held ?? 0;
 }
 
 export function stepHero(m: HeroMotion, inp: HeroInput, g: Grid, dt = INPUT_DT) {
   let mx = inp.mx, my = inp.my;
-  const ice = m.frozen > 0;
+  const ice = m.frozen > 0 || (m.held ?? 0) > 0;
   if (ice) { mx = 0; my = 0; m.frozen = Math.max(0, m.frozen - dt); }
   const len = Math.hypot(mx, my);
   if (len > 1) { mx /= len; my /= len; }
