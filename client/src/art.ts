@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────
-//  Pixel art « Nuit de Velours » généré avec PixelLab (pilote, déc. 2026).
+//  Pixel art « Nuit de Velours » généré avec PixelLab (déc. 2026).
 //  Les images sont dans public/art : planches de 8 orientations
 //  (sud, sud-est, est, nord-est, nord, nord-ouest, ouest, sud-ouest)
 //  et planches de tuiles. Chargées au démarrage ; tant qu'une image
@@ -7,8 +7,12 @@
 // ─────────────────────────────────────────────────────────────
 import type { Tex } from "./fps";
 
-const DIRS: Record<string, string> = { grunt: "art/grunt.png", warrior: "art/warrior.png" };
-const TILES: Record<string, string> = { crypt: "art/crypt-tiles.png" };
+const DIRS: Record<string, string> = Object.fromEntries(
+  ["warrior", "ranger", "mage", "priest", "grunt", "archer", "brute", "necro", "scout", "lich", "boss"].map((k) => [k, `art/${k}.png`]),
+);
+const TILES: Record<string, string> = Object.fromEntries(
+  ["crypt", "sewers", "cavern", "furnace"].map((k) => [k, `art/${k}-tiles.png`]),
+);
 
 const dirSheets = new Map<string, Tex[]>();
 const tileSheets = new Map<string, Tex[]>();
