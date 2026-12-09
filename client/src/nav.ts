@@ -1,10 +1,10 @@
 // ─────────────────────────────────────────────────────────────
 //  Navigation des menus : Options, Comment jouer, menu de pause.
 //
-//  - L'écran « menu » est le village (village/VillageScene.ts) ;
-//    l'ancien menu principal y devient une fenêtre (Échap,
-//    body.vmenu). Options, Comment jouer… : des fenêtres
-//    par-dessus, au village comme en jeu.
+//  - Depuis le menu principal, Options et Comment jouer se
+//    trouvent « sous terre » : la caméra du décor descend
+//    (menuCam) et le panneau arrive avec elle.
+//  - En jeu (salon compris), ce sont des fenêtres par-dessus.
 //  - Échap : ferme la fenêtre du dessus, sinon ouvre la pause
 //    (sauf si le Maître tient un outil ou incarne son boss :
 //    Échap sert alors à annuler / relâcher).
@@ -31,19 +31,6 @@ interface NavHooks {
 let hooks: NavHooks;
 
 const inMenu = () => body.dataset.screen === "menu";
-const vmenuOpen = () => inMenu() && body.classList.contains("vmenu");
-
-/** Le menu du village (Échap) : l'ancien menu principal, en fenêtre. */
-export function setVillageMenu(on: boolean) {
-  if (on === body.classList.contains("vmenu")) return;
-  body.classList.toggle("vmenu", on);
-  play(on ? "open" : "back");
-  if (on) window.setTimeout(() => $("btn-village").focus({ preventScroll: true }), 60);
-  else {
-    if ($("menu").classList.contains("join")) $("btn-join-back").click();
-    (document.activeElement as HTMLElement | null)?.blur?.();
-  }
-}
 export const overlayOpen = () => stack.length > 0;
 
 function visibleButtons(root: HTMLElement) {
@@ -61,6 +48,15 @@ export function openOverlay(id: Overlay) {
   if (id === "howto") showTab(hooks.role() === "dm" ? "dm" : "hero");
   if (id === "pause") resetLeave();
   play("open");
+  if (inMenu() && id !== "pause") {
+    // descente sous terre
+    stack.push(id);
+    el.classList.add("show", "descend");
+    body.classList.add("deep");
+    moving = true;
+    menuCam(1, () => { moving = false; focusFirst(el); });
+    return;
+  }
   stack.push(id);
   el.classList.add("show");
   hooks.setGameKeys(false);
@@ -123,8 +119,6 @@ function resetLeave() {
 
 export function initNav(h: NavHooks) {
   hooks = h;
-  $("btn-village").onclick = () => setVillageMenu(false);
-  $("menu").addEventListener("pointerdown", (e) => { if (e.target === $("menu") && !$("menu").classList.contains("join")) setVillageMenu(false); });
   $("btn-menu-settings").onclick = () => openOverlay("settings");
   $("btn-menu-howto").onclick = () => openOverlay("howto");
   $("btn-lobby-howto").onclick = () => openOverlay("howto");
@@ -164,34 +158,31 @@ export function initNav(h: NavHooks) {
   // étincelles au clic d'un bouton du menu
   document.addEventListener("click", (e) => {
     const b = (e.target as Element | null)?.closest?.<HTMLElement>(".mbtn");
-    if (!b || !vmenuOpen()) return;
+    if (!b || !inMenu()) return;
     const r = b.getBoundingClientRect();
     menuBurst(r.left + r.width / 2, r.top + r.height / 2);
   });
 
   // à l'arrivée sur le menu principal, le premier bouton est déjà choisi (clavier / manette)
   new MutationObserver(() => {
-    if (!inMenu()) body.classList.remove("vmenu");
+    if (inMenu() && !stack.length) window.setTimeout(() => { if (document.activeElement === document.body) $("btn-create").focus({ preventScroll: true }); }, 400);
   }).observe(body, { attributes: true, attributeFilter: ["data-screen"] });
 
   window.addEventListener("keydown", (e) => {
     const typing = (e.target as HTMLElement)?.tagName === "INPUT" && (e.target as HTMLInputElement).type !== "checkbox" && (e.target as HTMLInputElement).type !== "range";
     if (e.key === "Escape") {
       if (stack.length) { e.preventDefault(); closeOverlay(); return; }
-      if (vmenuOpen()) {
-        e.preventDefault();
+      if (inMenu()) {
         if ($("menu").classList.contains("join")) $("btn-join-back").click();
-        else setVillageMenu(false);
         return;
       }
-      if (inMenu()) return;   // le village s'en charge (ouvre le menu)
       if (body.dataset.screen === "game" && !hooks.escapeBusy()) { e.preventDefault(); openOverlay("pause"); }
       return;
     }
     // flèches : se déplacer dans la liste de boutons visible
     if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !typing) {
       const top = stack[stack.length - 1];
-      const root = top ? $(top) : vmenuOpen() ? $("menu") : null;
+      const root = top ? $(top) : inMenu() ? $("menu") : null;
       if (!root || moving) return;
       const list = visibleButtons(root).filter((b) => !b.classList.contains("tab"));
       if (!list.length) return;

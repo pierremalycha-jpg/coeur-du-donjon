@@ -180,7 +180,7 @@ Le jeu se découvre seul, dans une autre langue, avec un menu complet : il est p
 **Phase 2 (9 décembre 2026)**
 
 - [x] 2.1 Le Refuge : écran du menu principal (Arbre des Ténèbres, Maîtrises, Contrats, Hauts faits), avec Grinche, comptable du donjon
-- [x] 2.1 bis Le village (menu principal en vue du dessus, partagé entre joueurs) et l'antre du Maître sous le puits : PNJ et dialogues, parties publiques, décor qui suit la progression (bannières, statues des boss, braseros, or), jour et nuit
+- [ ] 2.1 bis Décor du Refuge qui change avec les déblocages (art PixelLab à produire)
 - [x] 2.2 Maîtrise de classe : niveaux 1 à 20 (≈ 25 parties par classe), titres de classe, Éclats par niveau, affichée au salon
 - [ ] 2.2 bis Compétences et passifs alternatifs aux paliers de maîtrise (nouveau code de combat et animations par classe)
 - [x] 2.3 Arbre des Ténèbres : Liche, Reine araignée, Seigneur de guerre, Marquer une proie, Sabotage, Ténèbres ; 12 rangs de Maître ; verrous vérifiés par le serveur
