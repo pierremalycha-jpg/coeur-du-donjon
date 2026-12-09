@@ -21,7 +21,7 @@ import type { HeroDir } from "./pixelart";
 import { PIXEL_FONT } from "./fonts";
 import { LOOKS } from "./biomes";
 import { installPostFx, type GlowPipeline, type ToonPipeline } from "./postfx";
-import { footstep, play, playPan, setListener, setMusicLevel, startAmbience, startMusic, stopAmbience, stopMusic } from "./sfx";
+import { duckSwish, footstep, play, playPan, setListener, setMusicLevel, startAmbience, startMusic, stopAmbience, stopMusic } from "./sfx";
 import type { FloorStyle } from "./pixelart";
 import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
@@ -1201,7 +1201,7 @@ export class GameScene extends Phaser.Scene {
     if (atk === "melee" && this.fps.active) {
       // la lame siffle en traversant l'écran (stéréo dans le sens du geste), sous le froissement d'origine
       playPan(fin ? "bladeHeavy" : "blade", 1, side * 0.45, fin ? 70 : 25);
-      play(fin ? "heavySwing" : "swing", undefined, 0.45);
+      play(fin ? "heavySwing" : "swing", undefined, 0.22);
     } else play(atk === "arrow" ? "arrow" : atk === "fire" ? "fire" : fin ? "heavySwing" : "swing");
   }
   /** Sens du prochain coup de mêlée (+1 / -1), alterné à chaque coup. */
@@ -3305,9 +3305,10 @@ export class GameScene extends Phaser.Scene {
           // étincelles projetées dans le sens du coup, et l'éclat de l'impact
           this.sparks(m.x, m.y + 6, m.dx ?? 0, m.dy ?? 0, crit ? 0xffc060 : 0xfff2c0, crit ? 12 : 6, crit ? 260 : 170);
           if (this.heroCanSee(m.x, m.y)) playFx(this, "impact", m.x, m.y + 6, { size: crit ? 40 : 26, rot: Math.random() * 6.28, start: 1, alpha: 0.9 });
+          // notre coup : la lame s'efface, l'impact passe devant (échantillon + basse + corps synthétisé, craquement sur un critique)
+          if (mine) duckSwish();
           play(crit ? "crit" : "hit", m, mine ? 1 : 0.55);
-          // notre coup : une basse qui donne du poids, un craquement sur un critique
-          if (mine) { playPan("thud", crit ? 1 : 0.75); if (crit) playPan("crunch", 0.85, 0, 15); }
+          if (mine) { playPan("thud", crit ? 1 : 0.8); playPan("impactBody", crit ? 1 : 0.8); if (crit) playPan("crunch", 0.9, 0, 15); }
         }
         if (mine) {
           this.fps.onHitConfirm(crit, m.x, m.y, m.dx ?? 0, m.dy ?? 0);
