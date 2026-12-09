@@ -56,6 +56,25 @@ function solidTex(rgb: number): Tex {
 interface Float { x: number; y: number; text: string; color: string; size: number; t: number; dur: number; dx: number }
 interface Flash { x: number; y: number; color: number; r: number; t: number; dur: number; ring: boolean }
 
+/** Couleur d'une lumière à partir d'une teinte : même ton, jamais sombre ni trop saturé (une lumière reste claire). */
+function lightTint(c: number) {
+  const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, m = Math.max(r, g, b, 1);
+  const f = (v: number) => Math.round(255 * (0.3 + 0.7 * v / m));
+  return (f(r) << 16) | (f(g) << 8) | f(b);
+}
+
+const texTints = new WeakMap<Tex, number>();
+/** Couleur moyenne des pixels opaques d'une image (calculée une fois) : la teinte de la lumière qu'elle émet. */
+function texTint(t: Tex) {
+  let c = texTints.get(t);
+  if (c !== undefined) return c;
+  let r = 0, g = 0, b = 0, n = 0;
+  for (let i = 0; i < t.px.length; i += 3) { const p = t.px[i]; if ((p >>> 24) < 128) continue; r += p & 255; g += (p >> 8) & 255; b += (p >> 16) & 255; n++; }
+  c = n ? (Math.round(r / n) << 16) | (Math.round(g / n) << 8) | Math.round(b / n) : 0xffffff;
+  texTints.set(t, c);
+  return c;
+}
+
 export class FpsMode {
   view?: FpsView;
   hud?: HTMLCanvasElement;
@@ -491,7 +510,8 @@ export class FpsMode {
     if (sc.mapKey !== this.seenMap) { this.seenMap = sc.mapKey; this.yaw = this.bestYaw(); }   // nouveau niveau, nouvelle partie
     if (sc.mapKey !== this.levelKey) {
       this.levelKey = sc.mapKey;
-      view.setLevel(sc.grid!, sc.biome, s.seed ?? 1, sc.torchGlows.map((g) => ({ x: g.x, y: g.y })), sc.fpsSpecial);
+      // chaque feu du lieu éclaire de sa couleur : torches et braseros (soufflés par les Ténèbres), cristaux et champignons (lueurs)
+      view.setLevel(sc.grid!, sc.biome, s.seed ?? 1, [], sc.fpsSpecial, sc.lighting());
       view.setExit(this.exitTile());
       this.gridRef = sc.grid;
     } else if (sc.grid !== this.gridRef) { view.setGrid(sc.grid!); this.gridRef = sc.grid; }
@@ -539,7 +559,7 @@ export class FpsMode {
     const t = sc.time.now / 1000;
 
     const sprites: Sprite3D[] = [];
-    const lights: { x: number; y: number; r: number; k: number }[] = [];
+    const lights: { x: number; y: number; r: number; k: number; color?: number }[] = [];
     const decals: Decal[] = [];
     this.gather(sprites, lights, decals, cx, cy, dt);
     this.stepShards(sprites, dt, cx, cy);
@@ -570,12 +590,15 @@ export class FpsMode {
       this.rollSet = roll;
       view.canvas.style.transform = Math.abs(roll) < 0.01 ? "" : `rotate(${roll.toFixed(2)}deg) scale(${(1 + Math.abs(roll) * 0.032).toFixed(4)})`;
     }
+    // Ténèbres du Maître : les torches s'éteignent en un instant et se rallument à la fin du sort
+    view.setQuality(settings.aa && (!settings.fxAuto || sc.fxLimit >= 1), settings.glow && (!settings.fxAuto || sc.fxLimit >= 2));
     view.render(
       { x: cx, y: cy, a: this.yaw + shx * 0.004 + this.kickY + tqY, bob: -shy, pitch: pitchPx, eye: dead ? Math.max(0.12, EYE_H - this.deadT * 1.6) : EYE_H + eyeBob },
       sprites,
-      { vision: (sc.heroCanSeeR / 0.92) / TILE, t, lights, decals, exitPlanks: Math.ceil((s.barricade ?? 1) * 4 - 0.01), exitAlarm: this.scoutCount() > 0 },
+      { vision: (sc.heroCanSeeR / 0.92) / TILE, t, lights, decals, dark: sc.darkK, exitPlanks: Math.ceil((s.barricade ?? 1) * 4 - 0.01), exitAlarm: this.scoutCount() > 0 },
     );
     this.drawWeapon(dt, meP, bob);
+    view.present();
     this.drawHud(dt, sprites, dead);
   }
 
@@ -621,7 +644,7 @@ export class FpsMode {
   }
 
   // ── Sprites et lumières lus dans la scène ───────────────────
-  private gather(out: Sprite3D[], lights: { x: number; y: number; r: number; k: number }[], decals: Decal[], cx: number, cy: number, dt: number) {
+  private gather(out: Sprite3D[], lights: { x: number; y: number; r: number; k: number; color?: number }[], decals: Decal[], cx: number, cy: number, dt: number) {
     const sc = this.sc, s = sc.state;
     this.widgets = []; this.warn = ""; this.warnAway = NaN; this.crossGauge = null;
     if (this.windSeen.size > 64) this.windSeen.clear();
@@ -754,7 +777,7 @@ export class FpsMode {
           sp.size = 1.25;
           sp.flip = Math.sin(m.dir - this.yaw) > 0;
           sp.label = { name: MONSTERS.hand.name, hp: m.hp / Math.max(1, m.maxHp), color: 0xd8b8ff, foe: true };
-          lights.push({ x: m.x, y: m.y, r: 2.5 * TILE, k: 0.4 });
+          lights.push({ x: m.x, y: m.y, r: 2.5 * TILE, k: 0.4, color: 0xc8a0ff });
         }
         if (m.hp > 0 && m.hp < m.maxHp && m.kind !== "lair" && m.kind !== "hand") sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030 };
         if (isBoss(m.kind)) sp.label = { name: "", hp: m.hp / m.maxHp, color: 0xd83030, boss: true };
@@ -793,7 +816,7 @@ export class FpsMode {
         if (m.cry > 0) sp.aura = 0xff4020;
         if (id === possessed) {
           sp.aura = 0x9a6cff;
-          lights.push({ x: m.x, y: m.y, r: 3 * TILE, k: 0.5 });
+          lights.push({ x: m.x, y: m.y, r: 3 * TILE, k: 0.5, color: 0xb090ff });
         }
         // attaque en préparation : un cercle rouge au sol (de quoi esquiver sans la vue de dessus)
         if (m.st === MST.WINDUP && m.kind !== "lair") this.telegraph(m, decals, v.rx, v.ry);
@@ -855,9 +878,10 @@ export class FpsMode {
           sp.size = Math.max(sp.size ?? 0, power ? 0.16 : 0.1);
         }
         sp.z = 0.5;
-        if (power) { sp.tint = 0xffb0e0; sp.bright = true; sp.aura = 0xff70c0; lights.push({ x: img.x, y: img.y, r: 2 * TILE, k: 0.5 }); }
+        if (power) { sp.tint = 0xffb0e0; sp.bright = true; sp.aura = 0xff70c0; lights.push({ x: img.x, y: img.y, r: 2 * TILE, k: 0.5, color: 0xff80c8 }); }
       }
-      if (sp.bright) { sp.size = Math.max(sp.size ?? 0, 0.3); lights.push({ x: img.x, y: img.y, r: 2.2 * TILE, k: 0.6 }); }
+      // un projectile lumineux éclaire de sa couleur (boule de feu orangée, givre bleu, éclair violet…)
+      if (sp.bright) { sp.size = Math.max(sp.size ?? 0, 0.3); lights.push({ x: img.x, y: img.y, r: 2.6 * TILE, k: 0.7, color: lightTint(sp.tint ?? texTint(sp.tex)) }); }
     });
     // Coffres, potions
     // coffres (comme sur la carte, on sait où ils sont) : reflets dessinés par l'interface, même dans le noir
@@ -874,7 +898,7 @@ export class FpsMode {
         const col = RARITY_COLORS[rar] ?? 0xe8e2d4;
         // légendaire (09/12) : plus gros, aura pulsée, grande lueur qui se voit de loin
         sp.size = rar >= LEG ? 0.4 : 0.32; sp.z = 0.12; sp.bright = rar >= 1; if (rar >= 1) sp.aura = col;
-        lights.push({ x: img.x, y: img.y, r: (1.2 + (rar >= LEG ? 2.4 : 0.8 * rar)) * TILE, k: 0.35 + (rar >= LEG ? 0.35 : 0.1 * rar) });
+        lights.push({ x: img.x, y: img.y, r: (1.2 + (rar >= LEG ? 2.4 : 0.8 * rar)) * TILE, k: 0.35 + (rar >= LEG ? 0.35 : 0.1 * rar), color: lightTint(col) });
         if (rar >= LEG) this.legendPts.push({ x: img.x, y: img.y });
       }
       // orbe de vie : lueur rouge, se voit dans le noir
@@ -894,7 +918,7 @@ export class FpsMode {
       // coffre doré de la salle au trésor : il brille
       if (sp && img.texture.key === "chest" && (img as any).tintTopLeft === 0xffe080) {
         sp.aura = 0xffd040; sp.bright = true;
-        lights.push({ x: img.x, y: img.y, r: 2.5 * TILE, k: 0.5 });
+        lights.push({ x: img.x, y: img.y, r: 2.5 * TILE, k: 0.5, color: 0xffd880 });
       }
     });
     // coffre ouvert (il vient de disparaître près de nous) : le couvercle bascule, puis le coffre s'enfonce
@@ -907,7 +931,7 @@ export class FpsMode {
         tex: c.tex, x: c.x, y: c.y, z: c.t > 2.5 ? -(c.t - 2.5) * 1.2 : 0, size: 0.5, lit: 0.5, ...(c.tint !== undefined ? { tint: c.tint } : {}),
         model: { kind: "chest", yaw: c.yaw, scale: c.scale, open: 1 - (1 - o) * (1 - o) * (1 + 2.2 * o) },
       });
-      if (c.t < 0.8) lights.push({ x: c.x, y: c.y, r: 2.5 * TILE, k: 0.8 * (1 - c.t / 0.8) });
+      if (c.t < 0.8) lights.push({ x: c.x, y: c.y, r: 2.5 * TILE, k: 0.8 * (1 - c.t / 0.8), color: 0xffe0a0 });
     }
     // Caisses et tonneaux : soulevés par la main du Maître (lueur violette) ou en vol, avec leur ombre au sol
     sc.props.forEach((v) => {
@@ -920,7 +944,7 @@ export class FpsMode {
       // posé au sol : ombre de contact et léger enfoncement (sinon l'objet semble flotter)
       if (v.z <= 3) { sp.z = -0.02; decals.push({ x: v.rx, y: v.ry - 2, r: key === "candle" ? 7 : 10, color: 0x000000, a: 0.6 }); }
       const flick = 0.55 + 0.08 * Math.sin(sc.time.now / 90 + v.rx);
-      if (key === "candle") lights.push({ x: v.rx, y: v.ry, r: 3 * TILE, k: flick });
+      if (key === "candle" && sc.darkK < 0.5) lights.push({ x: v.rx, y: v.ry, r: 3 * TILE, k: flick, color: 0xffc070 });
       // en 3D : un vrai volume posé au sol (basculé par les coups, en vrille quand il vole)
       if (key === "barrel" || key === "crate" || key === "urn" || key === "candle") {
         const h = seedOf(`${Math.round(v.rx / 8)},${Math.round(v.ry / 8)}`);
@@ -971,7 +995,7 @@ export class FpsMode {
           },
         });
         // éclairé par sa propre lueur, et une colonne de lumière tant qu'il reste à actionner
-        lights.push({ x: f.x, y: f.y, r: (pulled ? 2.5 : 4) * TILE, k: pulled ? 0.35 : 0.8 });
+        lights.push({ x: f.x, y: f.y, r: (pulled ? 2.5 : 4) * TILE, k: pulled ? 0.35 : 0.8, color: pulled ? 0x80ffb0 : 0xff70e0 });
         if (!pulled) {
           const tt = sc.time.now / 1000;
           decals.push({ x: f.x, y: f.y, r: ROOMS.lever.radius, color: 0xffd040, a: 0.1 + 0.05 * Math.sin(tt * 3) });
@@ -991,7 +1015,7 @@ export class FpsMode {
           };
         }
       }
-      if (sp && f?.kind === "well") { lights.push({ x: f.x, y: f.y, r: (f.v >= 1 ? 3.5 : 2) * TILE, k: f.v >= 1 ? 0.6 : 0.3 }); }
+      if (sp && f?.kind === "well") { lights.push({ x: f.x, y: f.y, r: (f.v >= 1 ? 3.5 : 2) * TILE, k: f.v >= 1 ? 0.6 : 0.3, color: 0x70b0ff }); }
       if (f?.kind === "lever" && f.v < 2 && near(f.x, f.y, 24)) this.beams.push({ x: f.x, y: f.y });
       // mobilier des salles (tombeaux, braseros, étagères…) : un peu plus petit que les monstres
       for (const d of v.deco) {
@@ -999,7 +1023,7 @@ export class FpsMode {
         if (ds?.size) ds.size *= 0.8;
         if (ds && d.texture.key === "gold") { ds.z = 0; ds.model = { kind: "gold", yaw: this.hashYaw(d.x, d.y), scale: Math.abs(d.scaleX), ...DECOR_EDGE }; }
       }
-      if (v.glow.visible && near(v.glow.x, v.glow.y)) lights.push({ x: v.glow.x, y: v.glow.y, r: v.glow.displayWidth / 2, k: 0.5 * v.glow.alpha });
+      if (v.glow.visible && near(v.glow.x, v.glow.y)) lights.push({ x: v.glow.x, y: v.glow.y, r: v.glow.displayWidth / 2, k: 0.5 * v.glow.alpha, color: lightTint((v.glow as any).tintTopLeft ?? 0xffffff) });
     });
     // Salles annexées : l'autel du Maître luit à la couleur de sa fonction ; cercle de purification au sol
     sc.annexViews.forEach((v, id) => {
@@ -1013,15 +1037,15 @@ export class FpsMode {
       }
       if (a.v >= 2) {
         // salle purifiée : braseros dorés aux quatre coins et cercle sacré au sol, lisibles de loin
-        lights.push({ x: a.x, y: a.y, r: 3.5 * TILE, k: 0.7 });
+        lights.push({ x: a.x, y: a.y, r: 3.5 * TILE, k: 0.7, color: 0xffe090 });
         decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: 0xffd870, a: 0.18 });
         decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: 0xffe8a0, a: 0.7, ring: true });
         for (const [cx, cy] of [[a.rx + 1, a.ry + 1], [a.rx + a.rw - 2, a.ry + 1], [a.rx + 1, a.ry + a.rh - 2], [a.rx + a.rw - 2, a.ry + a.rh - 2]])
-          lights.push({ x: (cx + 0.5) * TILE, y: (cy + 0.5) * TILE, r: 2 * TILE, k: 0.55 + 0.1 * Math.sin(performance.now() / 160 + cx) });
+          lights.push({ x: (cx + 0.5) * TILE, y: (cy + 0.5) * TILE, r: 2 * TILE, k: 0.55 + 0.1 * Math.sin(performance.now() / 160 + cx), color: 0xffc060 });
         return;
       }
       const col = (v.img as any).tintTopLeft ?? 0xb060ff;
-      lights.push({ x: a.x, y: a.y, r: 3 * TILE, k: 0.6 });
+      lights.push({ x: a.x, y: a.y, r: 3 * TILE, k: 0.6, color: lightTint(col) });
       decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: col, a: 0.12 + 0.25 * a.v, prog: a.v > 0 ? a.v : undefined });
       decals.push({ x: a.x, y: a.y, r: ANNEX.radius, color: col, a: 0.6, ring: true });
     });
@@ -1038,7 +1062,7 @@ export class FpsMode {
         // tourné vers nous, il oscille (de profil il ne se lirait plus)
         sp.model = { kind: "heart", yaw: Math.atan2(cx - hx, -(cy - hy)) + 0.5 * Math.sin(tt * 0.9), scale: 1.5 * (1 + 0.08 * beat) };
       }
-      if (sc.heartImg.visible) lights.push({ x: hx, y: hy, r: 6 * TILE, k: 0.9 });
+      if (sc.heartImg.visible) lights.push({ x: hx, y: hy, r: 6 * TILE, k: 0.9, color: 0xff6080 });
       // cercle de runes au sol
       if (near(hx, hy, 14)) {
         decals.push({ x: hx, y: hy, r: 3.3 * TILE, color: 0xff5070, a: 0.75, ring: true });
@@ -1051,6 +1075,8 @@ export class FpsMode {
       if (!e.img.active) continue;
       const sp = add(e.img, e.gx, e.gy, { z: e.z?.() ?? 0 });
       if (sp && e.size) sp.size = e.size;
+      // torche allumée : la flamme rayonne (lueur) ; soufflée par les Ténèbres, elle n'est plus qu'une silhouette
+      if (sp && e.img.texture.key.startsWith("torch_a") && !(e.img as any).snuffed) sp.bright = true;
       // piédestal du cœur et décors debout des lieux : en volumes
       const mk = sp ? EXTRA_MODELS[e.img.texture.key] : undefined;
       if (sp && mk) {
@@ -1070,7 +1096,7 @@ export class FpsMode {
       f.t += dt;
       const k = Math.max(0, 1 - f.t / f.dur);
       if (f.ring) decals.push({ x: f.x, y: f.y, r: f.r * (0.2 + 0.8 * (f.t / f.dur)), color: f.color, a: 0.8 * k, ring: true });
-      lights.push({ x: f.x, y: f.y, r: Math.max(2 * TILE, f.r * 1.5), k: 0.9 * k });
+      lights.push({ x: f.x, y: f.y, r: Math.max(2 * TILE, f.r * 1.5), k: 0.9 * k, color: lightTint(f.color) });
     }
     this.flashes = this.flashes.filter((f) => f.t < f.dur);
     // Cœur : onde de choc qui se charge, bouclier du Gardien
@@ -1138,7 +1164,7 @@ export class FpsMode {
     // invasion : zone où les héros réparent la barricade
     if (s.exitX > 0 && s.barricade < 1 && s.phase === "run") decals.push({ x: s.exitX, y: s.exitY, r: INVASION.repairR, color: 0xffd080, a: 0.55, ring: true });
     // les flammes des pièges éclairent
-    sc.traps.forEach((img) => { if (img.texture.key === "flames_grate" && img.visible && (img as any).tintTopLeft !== 0xffffff) lights.push({ x: img.x, y: img.y, r: 2.5 * TILE, k: 0.4 }); });
+    sc.traps.forEach((img) => { if (img.texture.key === "flames_grate" && img.visible && (img as any).tintTopLeft !== 0xffffff) lights.push({ x: img.x, y: img.y, r: 2.5 * TILE, k: 0.4, color: 0xff9040 }); });
   }
 
   /** Attaque en préparation : forme au sol (cercle, arc, couloir) qui se remplit jusqu'au coup. */
@@ -1316,6 +1342,7 @@ export class FpsMode {
     const DROP = 12;
     const view = this.view!, g = view.ctx;
     if (!meP) return;
+    view.touchOverlay();
     const cls = (meP.cls ?? "warrior") as HeroClass;
     const wp = fpWeapon(cls, HERO_COLORS[meP.color % 4]);
     const W = view.W, H = view.H;

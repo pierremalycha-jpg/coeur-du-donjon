@@ -7,6 +7,7 @@
 //      aberration chromatique brève quand le héros est touché.
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
+import { BLOOM, GRADE_GLSL, VIGNETTE } from "./look";
 
 const PostFX = Phaser.Renderer.WebGL.Pipelines.PostFXPipeline;
 type Target = Phaser.Renderer.WebGL.RenderTarget;
@@ -49,15 +50,33 @@ uniform float uVig;
 uniform float uHit;
 uniform float uHeat;
 uniform vec3 uTint;
+uniform float uDark;
+uniform float uAA;
 varying vec2 outTexCoord;
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+${GRADE_GLSL}
+// Anti-crénelage (FXAA, version courte) : là où la luminosité change brusquement, on mélange le long du bord.
+vec3 fxaa(vec2 uv, vec2 px, vec3 m) {
+  float lNW = luma(texture2D(uMainSampler, uv + vec2(-1.0, -1.0) * px).rgb), lNE = luma(texture2D(uMainSampler, uv + vec2(1.0, -1.0) * px).rgb);
+  float lSW = luma(texture2D(uMainSampler, uv + vec2(-1.0, 1.0) * px).rgb), lSE = luma(texture2D(uMainSampler, uv + vec2(1.0, 1.0) * px).rgb);
+  float lM = luma(m);
+  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE))), lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+  if (lMax - lMin < max(0.04, lMax * 0.125)) return m;
+  vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+  float red = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+  dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + red), vec2(-8.0), vec2(8.0)) * px;
+  vec3 a = 0.5 * (texture2D(uMainSampler, uv + dir * (1.0 / 3.0 - 0.5)).rgb + texture2D(uMainSampler, uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+  vec3 b = a * 0.5 + 0.25 * (texture2D(uMainSampler, uv - dir * 0.5).rgb + texture2D(uMainSampler, uv + dir * 0.5).rgb);
+  float lB = luma(b);
+  return (lB < lMin || lB > lMax) ? a : b;
+}
 void main() {
   vec2 px = 1.0 / uRes;
   vec2 uv = outTexCoord;
   // chaleur : l'image ondule très légèrement
   uv += vec2(sin(uv.y * 80.0 + uTime * 2.6), cos(uv.x * 60.0 + uTime * 2.1)) * px * uHeat;
   vec4 src = texture2D(uMainSampler, uv);
-  vec3 c = src.rgb;
+  vec3 c = uAA > 0.5 ? fxaa(uv, px, src.rgb) : src.rgb;
   // coup reçu : le rouge et le bleu se décalent un instant vers les bords
   if (uHit > 0.001) {
     vec2 d = (uv - 0.5) * uHit * 0.02;
@@ -75,19 +94,14 @@ void main() {
             + abs(luma(texture2D(uMainSampler, uv + vec2(0.0, px.y)).rgb) - luma(texture2D(uMainSampler, uv - vec2(0.0, px.y)).rgb));
     c *= 1.0 - 0.62 * smoothstep(0.2, 0.5, e);
   }
-  // étalonnage du lieu
-  c = mix(vec3(luma(c)), c, uSat);
-  c = (c - 0.5) * uContrast + 0.5;
-  c *= uTint;
-  float v = smoothstep(1.05, 0.35, length((outTexCoord - 0.5) * vec2(1.0, 0.9)) * 1.45);
-  c *= mix(1.0, v, uVig);
-  gl_FragColor = vec4(clamp(c, 0.0, 1.0), src.a);
+  // étalonnage du lieu, vignette, voile des Ténèbres : la même fonction que dans la vue des héros
+  gl_FragColor = vec4(grade(c, outTexCoord, uSat, uContrast, uTint, uVig, uDark), src.a);
 }`;
 
 /** Lueurs : seuil → flou gaussien à demi-résolution → addition. */
 export class GlowPipeline extends PostFX {
-  strength = 0.62;
-  threshold = 0.68;
+  strength = BLOOM.strength;
+  threshold = BLOOM.threshold;
 
   constructor(game: Phaser.Game) {
     super({ game, name: "GlowFX", shaders: [{ name: "bright", fragShader: BRIGHT }, { name: "blur", fragShader: BLUR }] } as any);
@@ -114,7 +128,9 @@ export class GlowPipeline extends PostFX {
 export class ToonPipeline extends PostFX {
   toon = true;
   tint: [number, number, number] = [1, 1, 1];
-  sat = 1; contrast = 1; vignette = 0.35; heat = 0; hit = 0;
+  sat = 1; contrast = 1; vignette = VIGNETTE; heat = 0; hit = 0;
+  /** Ténèbres du Maître (0..1) et anti-crénelage. */
+  dark = 0; aa = false;
 
   constructor(game: Phaser.Game) {
     super({ game, name: "ToonFX", fragShader: TOON });
@@ -129,6 +145,8 @@ export class ToonPipeline extends PostFX {
     this.set1f("uVig", this.vignette);
     this.set1f("uHit", this.hit);
     this.set1f("uHeat", this.heat);
+    this.set1f("uDark", this.dark);
+    this.set1f("uAA", this.aa ? 1 : 0);
     this.set3f("uTint", this.tint[0], this.tint[1], this.tint[2]);
   }
 }

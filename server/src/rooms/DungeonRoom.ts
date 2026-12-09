@@ -1250,6 +1250,17 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       return;
     }
     if (kind === "sabotage") return this.castSabotage(x, y, cost(SPELLS.sabotage.cost), cdOf(SPELLS.sabotage.cd), err);
+    // Ténèbres (retour du 09/12) : toutes les torches s'éteignent, la vision des héros tombe de moitié (visionNow)
+    if (kind === "dark") {
+      if (s.cdDark > 0) return err("Ténèbres : pas encore prêtes.");
+      if (!this.pay(cost(SPELLS.dark.cost), false)) return err("Pas assez de mana.");
+      s.dark = SPELLS.dark.dur; s.cdDark = cdOf(SPELLS.dark.cd);
+      this.journal.dmUsed.add("dark");
+      this.broadcast("fx", { t: "dark", d: SPELLS.dark.dur });
+      this.tell("Le Maître souffle les torches : le donjon plonge dans le noir.", "dark");
+      this.handFx(x, y, "cast");
+      return;
+    }
     if (kind === "raise" || kind === "warcry") {
       const S = SPELLS[kind], key = kind === "raise" ? "cdRaise" : "cdWarcry";
       if (s.rg[key] > 0) return err(`${S.name} : pas encore prêt.`);

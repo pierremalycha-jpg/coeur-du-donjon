@@ -326,3 +326,10 @@ export function parallaxTextures(biome: Biome, seed: number): { far: PixImage; m
   for (let i = 0; i < L.far.speckN; i++) sf(Math.floor(R() * N), Math.floor(R() * N), speck);
   return { far, mid, mist };
 }
+
+/** Couleurs des lumières d'un lieu pour le champ de lumière (torches, lave, fond rougeoyant des gouffres de la Fournaise). */
+export const lightLook = (biome: Biome) => ({
+  torch: LOOKS[biome].torch.tint,
+  lava: biome === "furnace" ? 0xff7a30 : 0xff9040,
+  chasm: biome === "furnace" ? 0xff5a20 : undefined,
+});

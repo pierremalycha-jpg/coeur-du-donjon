@@ -576,7 +576,7 @@ export const SPELL_IDS: SpellKind[] = ["freeze", "gust"];   // simplification du
 export const SPELLS = {
   dark: {
     name: "Ténèbres", cost: 45, cd: 35, dur: 9,
-    desc: "Les torches faiblissent : la vision des héros est réduite de moitié",
+    desc: "Toutes les torches du donjon s'éteignent 9 s : les héros n'y voient plus qu'à moitié aussi loin, seules la lave et la magie luisent encore",
     vision: 0.5,
   },
   // Marquer une proie (fusion de la Malédiction et de la Horde, vision du 07/12) : la cible subit plus de dégâts,
@@ -615,10 +615,11 @@ export const SPELLS = {
 // ── Grimoire du Maître (08/12) : 3 emplacements choisis au salon, améliorés en partie au marchand ──
 // Le grimoire remplace les touches de sorts fixes : le Maître n'a toujours que 3 pouvoirs en main (pas de verbe en plus),
 // mais il choisit lesquels. Le pouvoir de sa doctrine fait partie de la réserve (et seulement celui-là).
-export type PowerKind = "freeze" | "gust" | "curse" | "sabotage" | "raise" | "warcry";
-export const POWER_IDS: PowerKind[] = ["freeze", "gust", "curse", "sabotage", "raise", "warcry"];
+// 09/12 : les Ténèbres reviennent dans le grimoire (les torches s'éteignent pour de bon dans les deux vues)
+export type PowerKind = "freeze" | "gust" | "curse" | "sabotage" | "dark" | "raise" | "warcry";
+export const POWER_IDS: PowerKind[] = ["freeze", "gust", "curse", "sabotage", "dark", "raise", "warcry"];
 export const isPower = (k: unknown): k is PowerKind => typeof k === "string" && (POWER_IDS as string[]).includes(k);
-export const POWER_KEYS: Record<PowerKind, string> = { freeze: "g", gust: "f", curse: "k", sabotage: "l", raise: "j", warcry: "j" };
+export const POWER_KEYS: Record<PowerKind, string> = { freeze: "g", gust: "f", curse: "k", sabotage: "l", dark: "o", raise: "j", warcry: "j" };
 export const GRIMOIRE = {
   slots: 3,              // emplacements au départ
   maxSlots: 4,           // le 4e s'achète au marchand
