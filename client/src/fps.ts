@@ -10,6 +10,8 @@ import { TILE, type Biome } from "../../shared/constants";
 import { CHASM, GATE, LAVA, WALL, WATER, type Grid } from "../../shared/dungeon";
 import { biomeFloor, biomeWallFace, biomeWallTop, terrainFrames, LOOKS } from "./biomes";
 import { parseHex, type PixImage } from "./pixelart";
+import { FpsGL, type GLDecal, type GLSprite } from "./fpsgl";
+import { settings } from "./settings";
 
 /** Texture lisible pixel par pixel (ABGR 32 bits, petit-boutiste). */
 export interface Tex { w: number; h: number; px: Uint32Array }
@@ -152,6 +154,12 @@ export class FpsView {
   private exitTile = -1;
   private doors: Tex[] = [];
   private cam = { px: 0, py: 0, dx: 1, dy: 0, plx: 0, ply: PLANE, hor: 0, eye: EYE_H };
+  /** Décor en vraie 3D (WebGL 2, façon PS1) ; absent : raycaster logiciel. */
+  private gl?: FpsGL;
+  /** Réglage demandé à la création (le décor 3D peut être indisponible : on garde alors le raycaster). */
+  readonly wantGL: boolean;
+  private glDirty = true;
+  private hf = Math.atan(PLANE);
 
   constructor(parent: HTMLElement, W = 400, H = 225) {
     this.W = W; this.H = H;
@@ -167,16 +175,22 @@ export class FpsView {
     this.colDepth = new Float32Array(W);
     this.colTan = new Float32Array(W); this.colV = new Float32Array(W);
     this.rdx = new Float32Array(W); this.rdy = new Float32Array(W);
+    this.wantGL = settings.fps3d;
+    if (this.wantGL) {
+      try { this.gl = new FpsGL(W, H); } catch (e) { console.warn("Décor 3D indisponible, raycaster logiciel :", e); }
+    }
     this.setFov(2 * Math.atan(PLANE) * 180 / Math.PI);
   }
 
-  destroy() { this.canvas.remove(); }
+  destroy() { this.canvas.remove(); this.gl?.destroy(); }
+  /** Vrai si le décor est rendu en 3D (WebGL). */
+  get usesGL() { return !!this.gl; }
 
   /** Champ de vision horizontal (degrés). */
   setFov(deg: number) {
     const W = this.W, pl = planeForFov(deg), s = paniniForFov(deg);
     const hf = Math.max(40, Math.min(130, deg)) * Math.PI / 360;
-    this.plane = pl; this.pan = s;
+    this.plane = pl; this.pan = s; this.hf = hf;
     // échelle au centre : pixels par unité de tangente (plan pur : W/2/plane)
     this.proj = (W / 2) / (pl + (hf - pl) * s);
     for (let x = 0; x < W; x++) {
@@ -207,9 +221,9 @@ export class FpsView {
   get focal() { return this.proj; }
 
   /** Nouvelle grille de collision (grilles du cœur levées) : mêmes textures. */
-  setGrid(grid: Grid) { this.grid = grid; }
+  setGrid(grid: Grid) { this.grid = grid; this.glDirty = true; }
   /** Tuile de mur qui porte la porte du donjon (-1 : aucune). */
-  setExit(i: number) { this.exitTile = i; }
+  setExit(i: number) { this.exitTile = i; this.glDirty = true; }
 
   /** Position à l'écran d'un point du monde à une hauteur donnée (tuiles), ou null s'il est derrière. */
   project(x: number, y: number, z = 0): { sx: number; sy: number; scale: number; d: number } | null {
@@ -315,6 +329,7 @@ export class FpsView {
     for (let i = 0; i < lm.length; i++) lm[i] = Math.min(1, lm[i]);
     this.lightMap = lm;
     this.dynLight = new Float32Array(grid.w * grid.h);
+    this.glDirty = true;
   }
 
   /** Dessine une image. Renseigne sprite.out pour chaque sprite. */
@@ -362,6 +377,8 @@ export class FpsView {
       return k > 1.25 ? 1.25 : k;
     };
     const tinted = (c: number) => this.tint(c);
+
+    if (this.gl) { this.renderGL(cam, sprites, f, vis, hor, EYE, shade, lightAt); return; }
 
     depth.fill(1e9);
     const fog = this.fog;
@@ -547,6 +564,121 @@ export class FpsView {
 
     this.ctx.putImageData(this.img, 0, 0);
   }
+
+  /** Rendu WebGL : décor 3D façon PS1, sprites cernés de noir. Mêmes sorties (sprite.out, wallDepth) que le raycaster. */
+  private renderGL(cam: FpsCamera, sprites: Sprite3D[], f: FpsFrame, vis: number, hor: number, EYE: number,
+    shade: (d: number, tx: number, ty: number) => number, lightAt: (tx: number, ty: number) => number) {
+    const gl = this.gl!, g = this.grid!, { W, H } = this;
+    const { px, py, dx, dy } = this.cam;
+    const gw = g.w, gh = g.h, tiles = g.tiles;
+    if (this.glDirty) {
+      this.glDirty = false;
+      gl.setLevel({
+        grid: g, wallH: WALL_H, walls: this.walls, floors: this.floors, cellFloor: this.cellFloor, ceil: this.ceil!,
+        water: this.water, lava: this.lava, bars: this.bars!, doors: this.doors, exitTile: this.exitTile,
+        abyss: this.abyss, rim: this.rim, bank: this.bank,
+      });
+    }
+    // distance du premier mur par colonne (repères cachés derrière les murs, sprites masqués)
+    const rdx = this.rdx, rdy = this.rdy, colTan = this.colTan;
+    for (let x = 0; x < W; x++) { rdx[x] = dx - dy * colTan[x]; rdy[x] = dy + dx * colTan[x]; }
+    for (let x = 0; x < W; x++) {
+      const rx = rdx[x], ry = rdy[x];
+      let mapX = Math.floor(px), mapY = Math.floor(py);
+      const ddx = rx === 0 ? 1e30 : Math.abs(1 / rx), ddy = ry === 0 ? 1e30 : Math.abs(1 / ry);
+      const stepX = rx < 0 ? -1 : 1, stepY = ry < 0 ? -1 : 1;
+      let sdx = rx < 0 ? (px - mapX) * ddx : (mapX + 1 - px) * ddx;
+      let sdy = ry < 0 ? (py - mapY) * ddy : (mapY + 1 - py) * ddy;
+      let dist = 1e9, res = 1e9;
+      for (let n = 0; n < 64; n++) {
+        let side: number;
+        if (sdx < sdy) { sdx += ddx; mapX += stepX; side = 0; } else { sdy += ddy; mapY += stepY; side = 1; }
+        const tt = mapX < 0 || mapY < 0 || mapX >= gw || mapY >= gh ? WALL : tiles[mapY * gw + mapX];
+        dist = side === 0 ? sdx - ddx : sdy - ddy;
+        if (tt === WALL) { res = dist; break; }
+        if (dist > vis * 3) break;
+      }
+      this.colDepth[x] = res;
+    }
+    // lumière par tuile (fixe + dynamique)
+    const n = gw * gh, lm = this.lightMap!, dl = this.dynLight!;
+    if (!this.glLight || this.glLight.length !== n) this.glLight = new Float32Array(n);
+    const li = this.glLight;
+    for (let i = 0; i < n; i++) li[i] = lm[i] + dl[i];
+
+    // sprites
+    const list: { s: Sprite3D; d: number; lat: number }[] = [];
+    for (const s of sprites) {
+      const ox = s.x / TILE - px, oy = s.y / TILE - py;
+      const lat = -dy * ox + dx * oy, d = dx * ox + dy * oy;
+      s.out = s.out ?? { sx: 0, sy: 0, scale: 0, visible: false, depth: 0 };
+      s.out.visible = false;
+      if (d < 0.15 || d > vis * 1.05) continue;
+      list.push({ s, d, lat });
+    }
+    list.sort((a, b) => b.d - a.d);
+    const out: GLSprite[] = [];
+    const c3 = (c: number): [number, number, number] => [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
+    for (const { s, d, lat } of list) {
+      const tex = s.tex;
+      const z = s.z ?? 0;
+      const size = Math.min(WALL_H * 0.92 - z, s.size ?? tex.h * SPRITE_K);
+      if (size <= 0) continue;
+      const wdt = size * tex.w / tex.h * (s.wk ?? 1);
+      const dd = d < SPRITE_NEAR ? SPRITE_NEAR : d;
+      const tc = lat / d;
+      const scx = this.screenX(tc), vs = this.vAt(scx);
+      const left = this.screenX(tc - wdt / 2 / dd), right = this.screenX(tc + wdt / 2 / dd);
+      const hPx = size * vs / dd, wPx = right - left;
+      const footY = hor + (EYE - z) * vs / dd, top = footY - hPx;
+      const o = s.out!;
+      o.sx = scx; o.sy = top; o.scale = vs / dd; o.depth = d;
+      const x0 = Math.max(0, Math.ceil(left)), x1 = Math.min(W - 1, Math.floor(right));
+      if (x0 > x1 || Math.max(0, top) > Math.min(H - 1, footY) || wPx <= 0) continue;
+      for (let x = x0, st = Math.max(1, (x1 - x0) >> 3); x <= x1; x += st) if (this.colDepth[x] > d) { o.visible = true; break; }
+      if (!o.visible && this.colDepth[x1] > d) o.visible = true;
+      const tx = Math.floor(s.x / TILE), ty = Math.floor(s.y / TILE);
+      const k = s.bright ? 1.1 : Math.max(d < vis * 1.15 ? (s.lit ?? 0.4) : 0, shade(d, tx, ty));
+      const a = s.alpha ?? 1, fl = s.flash ?? 0;
+      const whiteFill = s.fill === 0xffffff;
+      const kk = whiteFill ? 1.05 : fl > 0 ? Math.max(k, fl) : k;
+      // contour façon BD : noir pour les personnages et les objets, couleur pulsée pour le monstre incarné
+      let outline: [number, number, number] | null = null;
+      if (s.aura !== undefined) {
+        const p = 0.6 + 0.4 * Math.sin(f.t * 8), c = s.aura;
+        outline = [Math.min(1, (((c >> 16) & 255) * p + 60 * (1 - p)) / 255), (((c >> 8) & 255) * p) / 255, Math.min(1, ((c & 255) * p + 40) / 255)];
+      } else if (!s.bright && a >= 0.5) outline = c3(s.edge ?? 0x06040a);
+      const pv = Math.max(1, Math.ceil(tex.h / Math.max(1, hPx))), pu = Math.max(1, Math.ceil(tex.w / Math.max(1, wPx)));
+      const padV = pv * size / tex.h, padU = pu * wdt / tex.w;
+      out.push({
+        tex, cx: s.x / TILE, cy: s.y / TILE, zb: z - padV, zt: z + size + padV, hw: wdt / 2 + padU, s: d / dd, pu, pv,
+        k: kk, lt: s.bright || whiteFill ? [1, 1, 1] : [this.tR, this.tG, this.tB],
+        tint: s.tint !== undefined ? c3(s.tint) : [1, 1, 1], fill: s.fill !== undefined ? c3(s.fill) : null,
+        flash: fl, plain: !!s.bright || whiteFill, alpha: a, outline, flip: !!s.flip,
+      });
+    }
+    // marques au sol
+    const decals: GLDecal[] = [];
+    for (const dc of f.decals ?? []) {
+      const rr = (dc.lane ? dc.lane.len : dc.r) / TILE;
+      if (Math.hypot(dc.x / TILE - px, dc.y / TILE - py) >= vis + rr) continue;
+      decals.push({
+        cx: dc.x / TILE, cy: dc.y / TILE, rr, tex: dc.tex, tint: c3(dc.tint ?? 0xffffff), color: c3(dc.color ?? 0xff3030), a: dc.a,
+        ring: !!dc.ring, mode: dc.tex ? 3 : dc.lane ? 2 : dc.sector ? 1 : 0,
+        dir: dc.lane?.dir ?? dc.sector?.dir ?? 0, half: dc.sector?.half ?? 0, lw: dc.lane ? dc.lane.w / TILE : 0, prog: dc.prog ?? -1,
+      });
+    }
+    let vMin = this.proj;
+    if (this.pan !== 0) for (let x = 0; x < W; x++) if (this.colV[x] < vMin) vMin = this.colV[x];
+    gl.render({
+      px, py, dx, dy, eye: EYE, hor, vis, t: f.t, plane: this.plane, pan: this.pan, proj: this.proj, hf: this.hf, vmin: vMin,
+      fog: this.fog, lantern: this.lantern, torch: this.torchCol, light: li,
+      door: (f.exitAlarm ? 5 : 0) + Math.max(0, Math.min(4, f.exitPlanks ?? 4)), sprites: out, decals,
+    });
+    void lightAt;
+    this.ctx.drawImage(gl.canvas, 0, 0);
+  }
+  private glLight?: Float32Array;
 
   /**
    * Contour sombre d'un pixel autour d'un sprite déjà dessiné (pixels de profondeur = d), seulement sur ce qui est

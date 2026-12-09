@@ -599,7 +599,7 @@ export class GameScene extends Phaser.Scene {
     for (const pr of decor.props) {
       const img = this.add.image(pr.x, pr.y, pr.key).setOrigin(0.5, 1).setDepth(3);
       this.decoImgs.push(img);
-      this.fpsExtras.push({ img, gx: pr.x, gy: pr.y - 4, size: img.displayHeight / TILE * 0.95, shadow: Math.max(5, img.displayWidth * 0.32) });
+      this.fpsExtras.push({ img, gx: pr.x, gy: pr.y - 4, size: img.displayHeight / TILE * 0.76, shadow: Math.max(5, img.displayWidth * 0.26) });   // en FPS, un peu plus petits que les monstres (lisibilité, 09/12)
     }
     // Braseros des arènes à levier (vision du 07/12) : l'arène est éclairée, on en voit le fond en arrivant par le goulet
     s.features?.forEach((f: any) => {
