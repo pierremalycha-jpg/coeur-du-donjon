@@ -19,7 +19,7 @@ const LAIR_PERKS = ["",
   `Fournées de 2, les rejetons chassent les héros proches, ${LAIR.max[1]} repaires`,
   `Fournées de 3, chasse plus lointaine, des élites, ${LAIR.max[2]} repaires`,
   `La marée : fournées de 4, les rejetons traquent les héros partout, ${LAIR.max[3]} repaires`];
-import { GEAR_SLOTS, SLOT_NAMES, SLOT_ICON, RARITY_NAMES, RARITY_CSS, LEG, baseOf, decodeGear, gearIcon, gearName, gearLines, gearScore, affixOf, slotIndex, type Gear } from "../../shared/loot";
+import { GEAR_SLOTS, SLOT_NAMES, slotIcon, RARITY_NAMES, RARITY_CSS, LEG, baseOf, canEquip, gearClass, CLASS_LABEL, decodeGear, gearIcon, gearName, gearLines, gearScore, affixOf, slotIndex, type Gear } from "../../shared/loot";
 import { GameScene, ORDER_TOOLS, TOOLS, handOf, bossOf, buildOf, champCount, heroCount, lairCount, orderCd, orderCost, spellCd, spellCost, toolAllowed, toolCost } from "./GameScene";
 import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
@@ -1390,7 +1390,7 @@ function renderDoll(me: any) {
     const el = sheet.querySelector<HTMLElement>(`.dslot.${sl}`)!;
     const g = decodeGear(me.gear?.[i]);
     el.className = `dslot ${sl} ${g ? "r" + g.r : "empty"}`;
-    el.querySelector("img")!.src = `/ui/${g ? gearIcon(g) : SLOT_ICON[sl]}.png`;
+    el.querySelector("img")!.src = `/ui/${g ? gearIcon(g) : slotIcon(sl, me?.cls)}.png`;
     el.querySelector("span")!.textContent = g ? gearName(g) + (sl === "weapon" && me.wl ? ` +${me.wl}` : "") : "vide";
     el.title = g ? `${gearName(g)} · ${RARITY_NAMES[g.r]}\n${gearLines(g).join("\n")}` : `${SLOT_NAMES[sl]} : vide — ouvre des coffres, F sur un objet pour l'équiper`;
   });
@@ -1466,7 +1466,7 @@ function renderGear(me: any) {
     const el = document.createElement("span");
     el.className = "gear r" + (g ? g.r : "x") + (g?.leg === "aegis" && me.ward > 0 ? " cd" : "");
     el.title = g ? `${gearName(g)} (${RARITY_NAMES[g.r]}) — ${gearLines(g).join(" · ")}` : `${SLOT_NAMES[sl]} : vide`;
-    const img = document.createElement("img"); img.src = `/ui/${g ? gearIcon(g) : SLOT_ICON[sl]}.png`; img.alt = "";
+    const img = document.createElement("img"); img.src = `/ui/${g ? gearIcon(g) : slotIcon(sl, me?.cls)}.png`; img.alt = "";
     el.append(img);
     if (sl === "weapon" && me.wl) { const b = document.createElement("b"); b.textContent = `+${me.wl}`; el.append(b); }
     box.append(el);
@@ -1489,18 +1489,22 @@ addEventListener("keydown", (e) => {
 });
 function renderLootCard(s: any, me: any) {
   const card = $("loot-card");
-  let best: { id: string; g: Gear } | null = null, bd = 46;
+  let best: { id: string; g: Gear } | null = null, bd = 999;
   if (me?.role === "hero" && me.alive && s.phase === "run") s.pickups?.forEach((pk: any, id: string) => {
     if (pk.kind !== "item") return;
     const d = Math.hypot(pk.x - me.x, pk.y - me.y);
-    if (d < bd) { const g = decodeGear(pk.data); if (g) { bd = d; best = { id, g }; } }
+    // une arme d'une autre classe ne passe qu'après les objets équipables
+    const g = d < 46 ? decodeGear(pk.data) : null;
+    const dd = g && !canEquip(g, me.cls) ? d + 100 : d;
+    if (g && dd < bd) { bd = dd; best = { id, g }; }
   });
   if (!best) { card.hidden = true; lootKey = ""; lootBest = ""; return; }
   const { id, g } = best as { id: string; g: Gear };
-  lootBest = id;
+  const mine = canEquip(g, me.cls);
+  lootBest = mine ? id : "";
   card.hidden = false;
   const cur = decodeGear(me.gear?.[slotIndex(g.s)]);
-  const key = id + "|" + (me.gear ? [...me.gear].join("|") : "");
+  const key = id + "|" + me.cls + "|" + (me.gear ? [...me.gear].join("|") : "");
   if (key === lootKey) return;
   lootKey = key;
   card.classList.remove("taken");
@@ -1514,7 +1518,8 @@ function renderLootCard(s: any, me: any) {
     <div class="lc-head"><img src="/ui/${gearIcon(g)}.png" alt=""><div><b>${esc(gearName(g))}</b><small>${RARITY_NAMES[g.r]} · ${SLOT_NAMES[g.s]} · niv. ${g.il}</small></div></div>
     <div class="lc-key ${delta > 0 ? "up" : delta < 0 ? "down" : ""}">${delta > 0 ? "▲ +" : delta < 0 ? "▼ " : "= "}${delta} ${mainLabel}</div>
     <ul>${gearLines(g).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
-    <div class="lc-foot">${cur ? `Remplace : ${esc(gearName(cur))}${better ? "" : " <em>(meilleur)</em>"}` : "Emplacement vide"} · <kbd>F</kbd> équiper</div>`;
+    ${mine ? "" : `<div class="lc-key down">Réservée : ${CLASS_LABEL[gearClass(g)!]}</div>`}
+    <div class="lc-foot">${!mine ? "Laisse-la à ton allié" : cur ? `Remplace : ${esc(gearName(cur))}${better ? "" : " <em>(meilleur)</em>"}` : "Emplacement vide"}${mine ? " · <kbd>F</kbd> équiper" : ""}</div>`;
 }
 
 function showEnd(s: any) {

@@ -14,7 +14,7 @@ import { KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASIO
 import { WALL, lineOfSight } from "../../shared/dungeon";
 import { FpsView, SPRITE_K, EYE_H, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
-import { FP_ART, artAttack, artDir, seedOf, artFp, artDeath, artHurt, artHurtSide, artKick, artDown, KICK_ANIM_T } from "./art";
+import { FP_ART, artAttack, artDir, seedOf, artFp, artFpFrame, artDeath, artHurt, artHurtSide, artKick, artDown, KICK_ANIM_T } from "./art";
 import { fxZ } from "./vfx";
 import { LEG, RARITY_COLORS } from "../../shared/loot";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
@@ -1235,13 +1235,18 @@ export class FpsMode {
 
     // pixel art « Nuit de Velours » s'il est chargé, à la hauteur de l'ancien dessin
     const artMain = artFp(cls), artOff = artFp(cls, true);
-    const img: CanvasImageSource = artMain ?? this.pixCanvas(`fp:${cls}:${meP.color}`, wp.main);
+    let img: CanvasImageSource = artMain ?? this.pixCanvas(`fp:${cls}:${meP.color}`, wp.main);
+    // 09/12 : animation de combat PixelLab de la classe (même cadre que l'image de base)
+    const af = artMain ? this.fightFrame(cls, sw) : 0;
+    if (af > 0) img = artFpFrame(cls, af) ?? img;
     const off: CanvasImageSource | null = artOff ?? (wp.off ? this.pixCanvas(`fpo:${cls}:${meP.color}`, wp.off) : null);
     const mainK = artMain ? wp.main.h / artMain.height : 1;
     const offK = artOff && wp.off ? wp.off.h / artOff.height : 1;
     const fa = FP_ART[cls];
     const pivot: [number, number] = artMain ? [fa.pivot[0] * artMain.width * mainK, fa.pivot[1] * artMain.height * mainK] : wp.pivot;
     const tip: [number, number] = artMain ? [fa.tip[0] * artMain.width * mainK, fa.tip[1] * artMain.height * mainK] : wp.tip;
+    // la pointe de la flèche recule avec la corde
+    if (cls === "ranger" && artMain && af > 0 && af <= 6) { tip[0] += [0, 4, 8, 11, 14, 17, 20][af] * mainK; tip[1] += [0, 2, 4, 5, 7, 8, 9][af] * mainK; }
     const melee = CLASSES[cls].attack === "melee";
     let px = W / 2 + 88 + bx, py = H - 24 + DROP + by, rot = bobRot, sc = 1;
     if (melee) {
@@ -1329,6 +1334,32 @@ export class FpsMode {
     }
     g.restore();
     if (this.kickT > 0) this.drawKick(dt);
+  }
+  /**
+   * Image de l'animation de combat (0 = image de base) :
+   * archère : la corde se tend avec la charge (1-6), puis la flèche part (7-8) ;
+   * mage : l'orbe s'embrase au lancer ; prêtre : la masse éclate de lumière au coup ;
+   * guerrier : un éclat court le long de la lame au coup final et au tourbillon.
+   */
+  private fightFrame(cls: string, sw: number): number {
+    if (cls === "ranger") {
+      if (sw > 0) return sw < 0.5 ? 7 : 8;
+      if (this.charge > 0) return 1 + Math.round(Math.min(1, this.charge) * 5);
+      return 0;
+    }
+    if (cls === "mage") {
+      const u = sw > 0 ? sw : this.skillT > 0 ? 1 - this.skillT / 0.6 : 0;
+      return u > 0 ? [1, 2, 3, 3, 2, 1][Math.min(5, Math.floor(u * 6))] : 0;
+    }
+    if (cls === "priest") {
+      const u = sw > 0 ? sw : this.skillT > 0 ? 1 - this.skillT / 0.6 : 0;
+      return u > 0.2 ? 1 + Math.min(7, Math.floor((u - 0.2) / 0.8 * 8)) : 0;
+    }
+    if (cls === "warrior") {
+      const u = sw > 0 && this.swingSide === 0 ? sw : this.skillT > 0 ? 1 - this.skillT / 0.6 : 0;
+      return u > 0.15 ? 3 + Math.min(5, Math.floor((u - 0.15) / 0.85 * 6)) : 0;
+    }
+    return 0;
   }
   /** Arc de la lame (u = 0 → 1) : ruban clair, effilé, qui suit le sens du coup et s'efface. */
   private drawTrail(g: CanvasRenderingContext2D, W: number, H: number, u: number) {

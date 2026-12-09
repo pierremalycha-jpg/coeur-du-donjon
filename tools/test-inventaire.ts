@@ -3,7 +3,8 @@
 // Usage : CDD_TEST=1 npm start, puis  npx tsx tools/test-inventaire.ts
 import { Client } from "../client/node_modules/@colyseus/sdk/build/index.mjs";
 import { RELIC } from "../shared/constants";
-import { BASES, GEAR_SLOTS, LEG, rollGear, gearIcon, gearName, rollRarity, DROP_WEIGHTS } from "../shared/loot";
+import { BASES, GEAR_SLOTS, LEG, rollGear, gearIcon, gearName, rollRarity, DROP_WEIGHTS, gearClass, canEquip } from "../shared/loot";
+import { CLASS_IDS } from "../shared/constants";
 import { existsSync } from "node:fs";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -21,6 +22,18 @@ check(`raretés des coffres : ${rar.map((n) => Math.round((100 * n) / N)).join("
 check(`${names.size} noms et ${icons.size} apparences différentes`, names.size >= 30 && icons.size >= 30);
 const missing = [...icons].filter((i) => !existsSync(`client/public/ui/${i}.png`));
 check(`toutes les icônes existent${missing.length ? ` (manque ${missing.join(", ")})` : ""}`, missing.length === 0);
+// armes par classe (09/12, 2e demande) : chaque classe a ses modèles et ses légendaires
+for (const c of CLASS_IDS) {
+  const ws = new Set<string>(), legs = new Set<string>();
+  let wrong = 0;
+  for (let i = 0; i < 600; i++) {
+    const g = rollGear(i % 3, 5, "weapon", 4, c);
+    if (gearClass(g) !== c || !canEquip(g, c)) wrong++;
+    (g.leg ? legs : ws).add(gearIcon(g));
+    if (!existsSync(`client/public/ui/${gearIcon(g)}.png`)) { check(`icône ${gearIcon(g)}`, false); break; }
+  }
+  check(`${c} : ${ws.size} apparences d'armes, ${legs.size} légendaires, ${wrong} hors classe`, wrong === 0 && ws.size >= 6 && legs.size === 4);
+}
 check("4 emplacements, modèles par emplacement", GEAR_SLOTS.length === 4 && GEAR_SLOTS.every((s) => BASES[s].length >= 3));
 
 // ── En partie ──
@@ -29,8 +42,10 @@ const dm: any = await client.create("dungeon", { name: "MJ" });
 const hero: any = await client.joinById(dm.roomId, { name: "Guerrier" });
 const fx: Record<string, any[]> = {};
 hero.onMessage("fx", (m: any) => { (fx[m.t] ??= []).push(m); });
-for (const r of [dm, hero]) for (const t of ["mimics", "err", "stats"]) r.onMessage(t, () => {});
-dm.onMessage("fx", () => {});
+for (const r of [dm, hero]) for (const t of ["mimics", "stats"]) r.onMessage(t, () => {});
+dm.onMessage("fx", () => {}); dm.onMessage("err", () => {});
+const errs: string[] = [];
+hero.onMessage("err", (m: any) => errs.push(m.m));
 const s = dm.state;
 const me = () => s.players.get(hero.sessionId);
 dm.send("role", { role: "dm" }); dm.send("test", { calm: true }); hero.send("role", { role: "hero" }); await sleep(200);
@@ -70,6 +85,12 @@ check(`griffes : PV ${Math.round(hp1)} → ${Math.round(me().hp)} après la mise
 // légendaire au sol : annoncé
 dm.send("test", { drop: LEG, x: me().x + 40, y: me().y, slot: "hands" }); await sleep(300);
 check("un légendaire au sol est annoncé (fx drop r=2)", (fx.drop ?? []).some((m) => m.r === LEG));
+// arme d'une autre classe : refusée
+const w0 = me().gear[0];
+dm.send("test", { drop: 1, x: me().x + 20, y: me().y, slot: "weapon", cls: "ranger" }); await sleep(300);
+const bowId = [...s.pickups.entries()].find(([, p]: any) => p.kind === "item" && JSON.parse(p.data).s === "weapon")?.[0];
+hero.send("equip", { id: bowId }); await sleep(300);
+check(`arc refusé au guerrier (${errs.join(" ; ")})`, !!bowId && s.pickups.has(bowId) && me().gear[0] === w0 && errs.some((e) => e.includes("Archère")));
 check(`PV max avec le torse (${hp0} ≥ base)`, hp0 > 0);
 
 console.log(ok ? "\nTout est bon." : "\nDes vérifications ont échoué.");

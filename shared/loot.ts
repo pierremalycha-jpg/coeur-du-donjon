@@ -4,7 +4,7 @@
 //  deviennent les effets des légendaires.
 //  Un objet se sérialise en JSON compact (champ Player.gear / Pickup.data).
 // ─────────────────────────────────────────────────────────────
-import { ITEMS, type ItemKind, WEAPON_ITEMS } from "./constants";
+import { ITEMS, type ItemKind, WEAPON_ITEMS, type HeroClass, CLASS_IDS } from "./constants";
 
 export type GearSlot = "weapon" | "head" | "chest" | "hands";
 /** Ordre des emplacements dans Player.gear (l'arme reste en 0). */
@@ -29,13 +29,24 @@ export const AFFIXES: Record<AffixKind, { label: (v: number) => string; roll: (i
  * Modèles d'objets (09/12) : chaque modèle a son apparence (icône PixelLab commune et rare),
  * son affixe principal (× mul) et ses affixes secondaires possibles — c'est ce qui rend le butin varié.
  */
-export interface GearBase { id: string; name: string; rare: string; main: AffixKind; mul: number; extra: AffixKind[] }
+export interface GearBase { id: string; name: string; rare: string; main: AffixKind; mul: number; extra: AffixKind[]; c?: HeroClass }
+/** 09/12 (2) : chaque classe a ses armes ; une arme ne s'équipe que par sa classe (c). Les 4 premières gardent leur index. */
 export const BASES: Record<GearSlot, GearBase[]> = {
   weapon: [
-    { id: "sword", name: "Épée", rare: "Épée runique", main: "dmg", mul: 1, extra: ["cdr", "hp", "leech"] },
-    { id: "axe", name: "Hache", rare: "Hache de guerre", main: "dmg", mul: 1.2, extra: ["hp", "armor"] },
-    { id: "mace", name: "Masse", rare: "Étoile du matin", main: "dmg", mul: 1.05, extra: ["armor", "hp"] },
-    { id: "dagger", name: "Dague", rare: "Croc d'émeraude", main: "dmg", mul: 0.8, extra: ["spd", "leech", "cdr"] },
+    { id: "sword", name: "Épée", rare: "Épée runique", main: "dmg", mul: 1, extra: ["cdr", "hp", "leech"], c: "warrior" },
+    { id: "axe", name: "Hache", rare: "Hache de guerre", main: "dmg", mul: 1.2, extra: ["hp", "armor"], c: "warrior" },
+    { id: "mace", name: "Masse", rare: "Étoile du matin", main: "dmg", mul: 1.05, extra: ["armor", "hp"], c: "priest" },
+    { id: "dagger", name: "Dague", rare: "Croc d'émeraude", main: "dmg", mul: 0.8, extra: ["spd", "leech", "cdr"], c: "ranger" },
+    { id: "greatsword", name: "Espadon", rare: "Espadon écarlate", main: "dmg", mul: 1.15, extra: ["hp", "leech"], c: "warrior" },
+    { id: "shortbow", name: "Arc court", rare: "Arc de chasse runique", main: "dmg", mul: 0.9, extra: ["spd", "cdr"], c: "ranger" },
+    { id: "longbow", name: "Arc long", rare: "Arc long elfique", main: "dmg", mul: 1.1, extra: ["leech", "cdr"], c: "ranger" },
+    { id: "crossbow", name: "Arbalète", rare: "Arbalète d'ébène", main: "dmg", mul: 1.2, extra: ["armor", "hp"], c: "ranger" },
+    { id: "staff", name: "Bâton", rare: "Bâton de cristal", main: "dmg", mul: 1.1, extra: ["cdr", "hp"], c: "mage" },
+    { id: "wand", name: "Baguette", rare: "Baguette étoilée", main: "dmg", mul: 0.85, extra: ["cdr", "spd", "leech"], c: "mage" },
+    { id: "tome", name: "Grimoire", rare: "Grimoire des runes", main: "cdr", mul: 1, extra: ["dmg", "hp"], c: "mage" },
+    { id: "orb", name: "Orbe", rare: "Orbe du vide", main: "dmg", mul: 1, extra: ["leech", "cdr"], c: "mage" },
+    { id: "scepter", name: "Sceptre", rare: "Sceptre solaire", main: "dmg", mul: 0.9, extra: ["cdr", "hp"], c: "priest" },
+    { id: "warhammer", name: "Marteau de guerre", rare: "Marteau sacré", main: "dmg", mul: 1.2, extra: ["armor", "hp"], c: "priest" },
   ],
   head: [
     { id: "hood", name: "Capuche", rare: "Capuche étoilée", main: "cdr", mul: 1, extra: ["spd", "leech"] },
@@ -58,6 +69,10 @@ export const AFFIX_CAP: Partial<Record<AffixKind, number>> = { leech: 15, cdr: 4
 
 /** b : modèle (index dans BASES[s]) ; u : effet légendaire à usage unique déjà consommé (phénix). */
 export interface Gear { s: GearSlot; r: number; a: [AffixKind, number][]; leg?: ItemKind; il: number; b?: number; u?: 1 }
+export const CLASS_LABEL: Record<HeroClass, string> = { warrior: "Guerrier", ranger: "Archère", mage: "Mage", priest: "Prêtre" };
+/** Classe qui peut porter l'objet (armes seulement ; le reste va à tout le monde). */
+export const gearClass = (g: Gear): HeroClass | undefined => (g.s === "weapon" ? baseOf(g).c : undefined);
+export const canEquip = (g: Gear, cls: string) => { const c = gearClass(g); return !c || c === cls; };
 
 /** Légendaires : arme = anciennes armes rares ; tête, torse, mains = anciennes reliques + 2 effets de mains. */
 export const LEGENDARY: Record<GearSlot, ItemKind[]> = {
@@ -76,12 +91,28 @@ export const LEG_INFO: Partial<Record<ItemKind, { name: string; icon: string }>>
   colossus: { name: "Poings du colosse", icon: "gear/colossus" },
   bloodclaw: { name: "Griffes sanglantes", icon: "gear/bloodclaw" },
 };
+/** Armes légendaires des autres classes : même effet, autre allure (le guerrier garde LEG_INFO). */
+const LEG_ART: Record<string, [string, string][]> = {
+  ranger: [["Arc ardent", "flame_bow"], ["Arc de givre", "frost_bow"], ["Arc-tonnerre", "thunder_bow"], ["Arc sanglant", "blood_bow"]],
+  mage: [["Bâton ardent", "flame_staff"], ["Bâton de givre", "frost_staff"], ["Bâton-tonnerre", "thunder_staff"], ["Bâton sanglant", "blood_staff"]],
+  priest: [["Masse ardente", "flame_mace"], ["Masse de givre", "frost_mace"], ["Masse-tonnerre", "thunder_mace"], ["Masse sanglante", "blood_mace"]],
+};
+function legInfo(g: Gear) {
+  const c = gearClass(g);
+  const i = WEAPON_ITEMS.indexOf(g.leg!);
+  if (c && LEG_ART[c] && i >= 0) { const [name, id] = LEG_ART[c][i]; return { name, icon: `gear/${id}` }; }
+  return LEG_INFO[g.leg!];
+}
 /** Toutes les icônes d'objets (chemins sous /ui/, sans .png), pour le préchargement. */
 export const GEAR_ICONS: string[] = [
   ...Object.values(BASES).flatMap((l) => l.flatMap((b) => [`gear/${b.id}`, `gear/${b.id}_r`])),
   ...Object.values(LEG_INFO).map((i) => i!.icon),
+  ...Object.values(LEG_ART).flatMap((l) => l.map(([, id]) => `gear/${id}`)),
 ];
 export const SLOT_ICON: Record<GearSlot, string> = { weapon: "gear/sword", head: "gear/helm", chest: "gear/mail", hands: "gear/gauntlets" };
+const CLASS_WEAPON_ICON: Record<string, string> = { warrior: "gear/sword", ranger: "gear/shortbow", mage: "gear/staff", priest: "gear/mace" };
+/** Icône d'un emplacement vide (l'arme montre celle de la classe). */
+export const slotIcon = (s: GearSlot, cls?: string) => (s === "weapon" && cls && CLASS_WEAPON_ICON[cls]) || SLOT_ICON[s];
 
 const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
 
@@ -103,9 +134,14 @@ export function rollRarity(w: readonly number[]) {
 
 /** Crée un objet. ilvl (1–10) suit l'avancée de la partie : le butin s'améliore minute après minute. */
 /** legN : légendaires débloqués par la Renommée des héros (vision C11-B), les premiers de chaque liste. */
-export function rollGear(rarity: number, ilvl: number, slot: GearSlot = pick(GEAR_SLOTS), legN = 4): Gear {
+/** cls : classe à qui l'arme est destinée (celle du héros qui ouvre le coffre, sinon tirée au hasard). */
+export function rollGear(rarity: number, ilvl: number, slot: GearSlot = pick(GEAR_SLOTS), legN = 4, cls?: string): Gear {
   const r = Math.max(0, Math.min(LEG, Math.round(rarity)));
-  const bi = Math.floor(Math.random() * BASES[slot].length);
+  let bi = Math.floor(Math.random() * BASES[slot].length);
+  if (slot === "weapon") {
+    const c = CLASS_IDS.includes(cls as HeroClass) ? cls : pick(CLASS_IDS);
+    bi = pick(BASES.weapon.map((b, i) => (b.c === c ? i : -1)).filter((i) => i >= 0));
+  }
   const base = BASES[slot][bi];
   const g: Gear = { s: slot, r, a: [], il: Math.max(1, Math.min(10, Math.round(ilvl))), b: bi };
   const boost = (1 + 0.2 * r) * base.mul;   // les raretés élevées roulent plus haut
@@ -120,13 +156,13 @@ export function rollGear(rarity: number, ilvl: number, slot: GearSlot = pick(GEA
 
 export const baseOf = (g: Gear) => BASES[g.s][g.b ?? 0] ?? BASES[g.s][0];
 export function gearName(g: Gear) {
-  if (g.leg) return LEG_INFO[g.leg]?.name ?? ITEMS[g.leg].name;
+  if (g.leg) return legInfo(g)?.name ?? ITEMS[g.leg].name;
   const b = baseOf(g);
   return g.r >= 1 ? b.rare : b.name;
 }
 /** Icône (chemin sous /ui/, sans .png) : chaque modèle a son apparence commune et rare, chaque légendaire la sienne. */
 export function gearIcon(g: Gear) {
-  if (g.leg) return LEG_INFO[g.leg]?.icon ?? `items/${g.leg}`;
+  if (g.leg) return legInfo(g)?.icon ?? `items/${g.leg}`;
   const b = baseOf(g);
   return `gear/${b.id}${g.r >= 1 ? "_r" : ""}`;
 }

@@ -326,9 +326,26 @@ export function artTexKey(scene: Phaser.Scene, key: string, rel: number, walk = 
 
 // ── Armes en vue FPS (images fp-<classe>.png et fp-<classe>-off.png) ──
 const fpImages = new Map<string, HTMLCanvasElement>();
+const fpAnims = new Map<string, HTMLCanvasElement[]>();
+/** Image f (0-8) de l'animation de combat de la classe, ou null si elle n'est pas chargée. */
+export function artFpFrame(cls: string, f: number): HTMLCanvasElement | null {
+  const a = fpAnims.get(cls);
+  return a ? a[Math.max(0, Math.min(a.length - 1, Math.round(f)))] : null;
+}
 export function preloadFpArt() {
   for (const c of ["warrior", "ranger", "mage", "priest"]) for (const n of [`fp-${c}`, `fp-${c}-off`])
     loadImage(`art/${n}.png`).then((im) => fpImages.set(n, fadeCutEdges(im))).catch(() => {});
+  // 09/12 : animations de combat PixelLab, bandes de 9 images (0 = l'image de base)
+  for (const c of ["warrior", "ranger", "mage", "priest"])
+    loadImage(`art/fp-${c}-anim.png`).then((im) => {
+      const w = Math.round(im.width / 9), out: HTMLCanvasElement[] = [];
+      for (let i = 0; i < 9; i++) {
+        const cv = document.createElement("canvas"); cv.width = w; cv.height = im.height;
+        cv.getContext("2d")!.drawImage(im, i * w, 0, w, im.height, 0, 0, w, im.height);
+        out.push(fadeCutEdges(cv as unknown as HTMLImageElement));
+      }
+      fpAnims.set(c, out);
+    }).catch(() => {});
   // botte du coup de pied (08/12)
   loadImage("art/fp-kick.png").then((im) => fpImages.set("fp-kick", fadeCutEdges(im))).catch(() => {});
 }
