@@ -2,7 +2,7 @@
 //  Génération procédurale du donjon + utilitaires de grille.
 //  Déterministe à partir d'une graine (seed).
 // ─────────────────────────────────────────────────────────────
-import { ARENA, BIOME_IDS, HEART_ROOM, LAYOUT, MAP_H, MAP_W, ROOMS, TILE, SHAPE, type Biome, type FeatureKind } from "./constants";
+import { ARENA, BIOME_IDS, HEART_ROOM, LAYOUT, MAP_H, MAP_W, ROOMS, ROUTE, TILE, SHAPE, type Biome, type FeatureKind } from "./constants";
 
 export const WALL = 0;
 export const FLOOR = 1;
@@ -39,6 +39,10 @@ export interface Dungeon {
   sluices: { tx: number; ty: number; tiles: number[] }[];
   /** Seuils à herse : passages de 1 à 4 tuiles au débouché d'une salle (tx, ty = milieu, en tuiles). */
   chokes: { tiles: number[]; tx: number; ty: number }[];
+  /** Salles des clés (une par aile, au bout de son enfilade) ; le serveur y pose les clés. */
+  keyRooms: number[];
+  /** Le carrefour, l'antichambre et la salle du pont de l'allée (parcours du 09/12). */
+  route: { hub: number; ante: number; bridge: number; wings: { vest: number; lever: number; key: number }[] };
 }
 
 /** Taille de la carte selon le nombre de héros (vision C12) : environ 100 s de marche par tournée. */
@@ -242,48 +246,137 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
   const tiles = new Uint8Array(w * h);
   const rooms: Rect[] = [];
 
-  // 1) Placement des salles sans chevauchement.
-  //    D'abord les arènes, une par quart de carte : les grandes salles où se dressent les leviers.
-  //    Elles gardent un large dégagement autour d'elles pour leurs goulets d'accès.
+  // ── Parcours (refonte du 09/12) ─────────────────────────────────────────────
+  // Camp isolé à l'ouest → couloir → Carrefour → trois ailes (une clé, une porte, un levier chacune)
+  // → Antichambre (fontaine) → grilles → allée périlleuse (salle du pont) → nef du cœur à l'est.
+  // Le plan est posé par gabarit, pas au hasard : chaque salle a un rôle, chaque couloir mène quelque part.
+  const R = ROUTE;
+  const midY = h >> 1;
+  const sc = (v: number, k: number, lo: number) => Math.max(lo, Math.min(v, Math.round(k)));
+  const heartW = sc(HEART_ROOM.w, w * 0.165, 11), heartH = sc(HEART_ROOM.h, h * 0.18, 9);
+  const hubW = sc(R.hub[0], w * 0.12, 9), hubH = sc(R.hub[1], h * 0.14, 8);
+  const anteW = sc(R.ante[0], w * 0.1, 9), anteH = sc(R.ante[1], h * 0.12, 7);
+  const campW = sc(R.camp[0], w * 0.08, 7), campH = sc(R.camp[1], h * 0.085, 6);
   const arenas: number[] = [];
-  const clear = (r: Rect, o: Rect, m: number) =>
-    r.x - m < o.x + o.w && r.x + r.w + m > o.x && r.y - m < o.y + o.h && r.y + r.h + m > o.y;
-  // Chambre du cœur (09/12) : réservée en premier, grande, dans un quart droit de la carte (l'entrée est à gauche).
-  // Elle prend la place de l'arène de ce quart : restent trois arènes, une par levier.
-  const heartQ = rnd() < 0.5 ? 0 : 1;
-  let heartHall = -1;
-  for (let tries = 0; tries < 90 && heartHall < 0; tries++) {
-    const k = Math.floor(tries / 30);
-    const rw = Math.min(HEART_ROOM.w - 2 * k, (w >> 1) - 8), rh = Math.min(HEART_ROOM.h - 2 * k, (h >> 1) - 8);
-    const x0 = w >> 1, y0 = heartQ * (h >> 1);
-    const r = { x: ri(x0 + 4, x0 + (w >> 1) - rw - 3), y: ri(y0 + 4, y0 + (h >> 1) - rh - 4), w: rw, h: rh };
-    heartHall = rooms.length; rooms.push(r);
-  }
-  for (const [qx, qy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
-    if (qx === 1 && qy === heartQ && heartHall >= 0) continue;
-    for (let tries = 0; tries < 60; tries++) {
-      const rw = ri(ARENA.w[0], ARENA.w[1]), rh = ri(ARENA.h[0], ARENA.h[1]);
-      const x0 = qx * (w >> 1), y0 = qy * (h >> 1);
-      const r = { x: ri(x0 + 4, x0 + (w >> 1) - rw - 4), y: ri(y0 + 4, y0 + (h >> 1) - rh - 4), w: rw, h: rh };
-      if (rooms.some((o) => clear(r, o, ARENA.margin))) continue;
-      arenas.push(rooms.length); rooms.push(r); break;
+  const isArena = (i: number) => arenas.includes(i);
+  const add = (r: Rect) => { rooms.push(r); return rooms.length - 1; };
+  const at = (cx: number, cy: number, rw: number, rh: number): Rect => ({ x: Math.round(cx - rw / 2), y: Math.round(cy - rh / 2), w: rw, h: rh });
+  const camp = add({ x: 2, y: midY - (campH >> 1) + ri(-2, 2), w: campW, h: campH });
+  const hub = add(at(w * 0.24, midY + ri(-1, 1), hubW, hubH));
+  const ante = add(at(w * 0.5, midY + ri(-1, 1), anteW, anteH));
+  const heartHall = add({ x: w - 3 - heartW, y: midY - (heartH >> 1), w: heartW, h: heartH });
+  // salle du pont de l'allée : entre l'antichambre et la nef
+  const gapX0 = rooms[ante].x + anteW, gapX1 = rooms[heartHall].x;
+  const brW = Math.max(7, Math.min(R.bridge[0], gapX1 - gapX0 - 8)), brH = Math.max(7, Math.min(R.bridge[1], heartH - 2));
+  const bridgeHall = add(at((gapX0 + gapX1) / 2, midY + ri(-1, 1), brW, brH));
+  // bandes des ailes, au-dessus et au-dessous de l'axe central
+  const half = Math.ceil(Math.max(heartH, hubH, anteH, brH) / 2) + 3;
+  const top = { y0: 2, y1: midY - half }, bot = { y0: midY + half, y1: h - 2 };
+  const eTop = rnd() < 0.5;   // la troisième aile, à l'est, est en haut ou en bas ; la crypte prend l'autre coin
+  type Cell = { r: number; c: number; x0: number; y0: number; cw: number; ch: number; room: number };
+  /** Découpe une bande en cases (rangée 0 = près de l'axe central) et pose une salle dans chacune. */
+  const cellsOf = (x0: number, x1: number, band: { y0: number; y1: number }, upper: boolean) => {
+    const bw = x1 - x0, bh = band.y1 - band.y0;
+    const cols = bw >= 33 ? 3 : 2, rows = bh >= 24 ? 2 : 1;
+    const cw = bw / cols, ch = bh / rows;
+    const out: Cell[] = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const yRow = upper ? rows - 1 - r : r;   // rangée 0 au plus près du centre
+      out.push({ r, c, x0: x0 + c * cw, y0: band.y0 + yRow * ch, cw, ch, room: -1 });
+    }
+    return { cells: out, rows, cols };
+  };
+  const putRoom = (cell: Cell, wr: [number, number], hr: [number, number]) => {
+    const rw = Math.max(5, Math.min(ri(wr[0], wr[1]), Math.floor(cell.cw) - 4)), rh = Math.max(5, Math.min(ri(hr[0], hr[1]), Math.floor(cell.ch) - 4));
+    const x = ri(Math.ceil(cell.x0) + 2, Math.max(Math.ceil(cell.x0) + 2, Math.floor(cell.x0 + cell.cw) - rw - 2));
+    const y = ri(Math.ceil(cell.y0) + 2, Math.max(Math.ceil(cell.y0) + 2, Math.floor(cell.y0 + cell.ch) - rh - 2));
+    cell.room = add({ x: Math.max(2, x), y: Math.max(2, Math.min(h - rh - 2, y)), w: rw, h: rh });
+    return cell.room;
+  };
+  const edges: [number, number][] = [];
+  const loops: [number, number][] = [];
+  const wings: { vest: number; lever: number; key: number; cells: Cell[] }[] = [];
+  /**
+   * Une aile : le vestibule (près de l'entrée de l'aile) montre tout de suite la porte verrouillée du levier ;
+   * la clé est au bout de l'aile, au fond d'une enfilade de salles ; une boucle ramène au vestibule quand c'est possible.
+   */
+  const wing = (x0: number, x1: number, band: { y0: number; y1: number }, upper: boolean, entryX: number, westWing = false) => {
+    const { cells, cols, rows } = cellsOf(x0, x1, band, upper);
+    const cell = (r: number, c: number) => cells.find((k) => k.r === r && k.c === c);
+    let vc = 0;
+    for (let c = 1; c < cols; c++) if (Math.abs(x0 + (c + 0.5) * (x1 - x0) / cols - entryX) < Math.abs(x0 + (vc + 0.5) * (x1 - x0) / cols - entryX)) vc = c;
+    // une seule rangée : le vestibule au milieu, sinon la salle du levier boucherait l'enfilade
+    if (rows === 1 && cols >= 3) vc = 1;
+    const V = cell(0, vc)!;
+    const sideCols = [vc - 1, vc + 1].filter((c) => c >= 0 && c < cols);
+    // la salle du levier à côté du vestibule, du côté opposé à l'arrivée quand l'arrivée est de biais (le couloir ne la traverse pas)
+    const colX = (c: number) => x0 + (c + 0.5) * (x1 - x0) / cols;
+    const lPick = ri(0, sideCols.length - 1);
+    const lc = sideCols.length > 1 && Math.abs(entryX - colX(vc)) > (x1 - x0) / cols / 4
+      ? sideCols.sort((a, b) => Math.abs(colX(b) - entryX) - Math.abs(colX(a) - entryX))[0] : sideCols[lPick];
+    // une seule rangée, à l'ouest : le levier côté ouest, l'est reste libre pour rejoindre la crypte ou l'aile est
+    const L = cell(0, rows === 1 && westWing ? Math.min(...sideCols) : lc)!;
+    putRoom(V, R.vest[0], R.vest[1]);
+    putRoom(L, ARENA.w, ARENA.h);
+    arenas.push(L.room);
+    // enfilade : parcours en profondeur depuis le vestibule, d'abord le long de la rangée, jamais par la salle du levier
+    const seen = new Set<Cell>([V, L]);
+    const depth = new Map<Cell, number>([[V, 0]]);
+    let K = V;
+    const dfs = (a: Cell) => {
+      const nb = [cell(a.r, a.c - 1), cell(a.r, a.c + 1), cell(a.r + 1, a.c), cell(a.r - 1, a.c)].filter((k): k is Cell => !!k && !seen.has(k));
+      for (const b of nb) {
+        if (seen.has(b)) continue;
+        seen.add(b);
+        if (b.room < 0) putRoom(b, R.room[0], R.room[1]);
+        edges.push([a.room, b.room]);
+        depth.set(b, depth.get(a)! + 1);
+        if (depth.get(b)! > depth.get(K)!) K = b;
+        dfs(b);
+      }
+    };
+    dfs(V);
+    // la salle de la clé : la plus profonde de l'enfilade, un peu plus grande (on s'y bat contre ses gardiens)
+    if (K !== V) {
+      const r = rooms[K.room], kw = Math.min(R.vault[0], Math.floor(K.cw) - 4), kh = Math.min(R.vault[1], Math.floor(K.ch) - 4);
+      if (kw > r.w && kh > r.h) rooms[K.room] = { x: Math.round(K.x0 + (K.cw - kw) / 2), y: Math.round(K.y0 + (K.ch - kh) / 2), w: kw, h: kh };
+    }
+    // boucle : une salle de l'enfilade voisine du vestibule, autre que la première, y revient directement
+    for (const b of [cell(1, vc), cell(0, vc - 1), cell(0, vc + 1)]) {
+      if (!b || b === L || b.room < 0 || edges.some(([p, q]) => (p === V.room && q === b.room) || (q === V.room && p === b.room))) continue;
+      loops.push([V.room, b.room]); break;
+    }
+    edges.push([V.room, L.room]);
+    wings.push({ vest: V.room, lever: L.room, key: K.room, cells });
+    return { V, L, K, cells, cols };
+  };
+  const leftX1 = Math.floor(w * 0.47), rightX0 = Math.ceil(w * 0.52);
+  const wN = wing(3, leftX1, top, true, rooms[hub].x + (hubW >> 1), true);
+  const wS = wing(3, leftX1, bot, false, rooms[hub].x + (hubW >> 1), true);
+  const wE = wing(rightX0, w - 3, eTop ? top : bot, eTop, rooms[ante].x + (anteW >> 1));
+  // la crypte : l'autre coin est, un détour au bout de l'aile voisine (trésor et autel)
+  const crypt: number[] = [];
+  {
+    const { cells } = cellsOf(rightX0, w - 3, eTop ? bot : top, !eTop);
+    const far = cells.filter((k) => k.r === Math.max(...cells.map((q) => q.r)));
+    const c1 = far[0], c2 = far[far.length - 1];
+    if (c1 && c2 && c1 !== c2) {
+      crypt.push(putRoom(c1, R.room[0], R.room[1]), putRoom(c2, [R.vault[0] - 2, R.vault[0]], [R.vault[1] - 2, R.vault[1]]));
+      edges.push([crypt[0], crypt[1]]);
     }
   }
-  const isArena = (i: number) => arenas.includes(i);
-  // Puis quelques grandes salles au milieu de la carte, là où passent les routes des leviers :
-  // assez longues pour qu'un gouffre les coupe en deux (salles du pont), sinon de simples grandes salles.
-  for (let k = 0, tries = 0; k < Math.max(3, Math.round(LAYOUT.bridge.halls * area)) && tries < 200; tries++) {
-    const rw = ri(LAYOUT.bridge.hallW[0], LAYOUT.bridge.hallW[1]), rh = ri(LAYOUT.bridge.hallH[0], LAYOUT.bridge.hallH[1]);
-    const r = { x: ri(Math.floor(w * 0.22), Math.floor(w * 0.82) - rw), y: ri(3, h - rh - 3), w: rw, h: rh };
-    if (rooms.some((o, i) => clear(r, o, isArena(i) ? ARENA.margin : 3))) continue;
-    rooms.push(r); k++;
+  const side = eTop ? wS : wN;   // l'aile de l'ouest du même côté que la crypte
+  const lastOf = (wg: typeof wN) => wg.cells.filter((k) => k.room >= 0 && k !== wg.L).sort((a, b) => (b.x0 - a.x0) || (b.r - a.r))[0];
+  if (crypt.length) edges.push([lastOf(side).room, crypt[0]]);
+  // traverse : l'aile ouest et l'aile est du même côté se rejoignent (une grande boucle par le haut ou le bas)
+  {
+    const wW = eTop ? wN : wS, a = lastOf(wW), b = wE.cells.filter((k) => k.room >= 0 && k !== wE.L).sort((p, q) => (p.x0 - q.x0) || (q.r - p.r))[0];
+    if (a && b) loops.push([a.room, b.room]);
   }
-  for (let tries = 0; tries < 4000 && rooms.length < Math.max(18, Math.round(40 * area)); tries++) {
-    const rw = ri(7, 13), rh = ri(6, 10);
-    const r = { x: ri(2, w - rw - 2), y: ri(2, h - rh - 2), w: rw, h: rh };
-    const overlaps = rooms.some((o, i) => clear(r, o, isArena(i) ? ARENA.margin : 3));
-    if (!overlaps) rooms.push(r);
-  }
+  // l'axe : camp → carrefour → ailes ; carrefour → antichambre → aile est ; antichambre → pont → nef
+  edges.push([camp, hub], [hub, wN.V.room], [hub, wS.V.room], [hub, ante], [ante, wE.V.room], [ante, bridgeHall], [bridgeHall, heartHall]);
+  const treeEdges = edges.length;
+  edges.push(...loops);
 
   const corr = new Uint8Array(w * h);   // tuiles des couloirs : le terrain du lieu ne les bouche jamais
   const lane = new Uint8Array(w * h);   // voie de 2 tuiles au cœur de chaque couloir : ce que garde un goulet
@@ -293,59 +386,7 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
   for (const r of rooms)
     for (let y = r.y; y < r.y + r.h; y++)
       for (let x = r.x; x < r.x + r.w; x++) carve(x, y);
-
-  // 2) Arbre couvrant minimal (Prim) + quelques boucles
   const centers = rooms.map(roomCenter);
-  const d2 = (a: number, b: number) =>
-    (centers[a].tx - centers[b].tx) ** 2 + (centers[a].ty - centers[b].ty) ** 2;
-  // Les arènes des leviers sont des culs-de-sac (09/12) : l'arbre relie d'abord les autres salles,
-  // puis chaque arène à la salle la plus proche, par un seul couloir. Une arène = une porte.
-  const hubs = rooms.map((_, i) => i).filter((i) => !isArena(i));
-  const inTree = new Set<number>([hubs[0]]);
-  const edges: [number, number][] = [];
-  while (inTree.size < hubs.length) {
-    let best: [number, number] | null = null, bestD = Infinity;
-    for (const a of inTree)
-      for (const b of hubs)
-        if (!inTree.has(b) && d2(a, b) < bestD) { bestD = d2(a, b); best = [a, b]; }
-    if (!best) break;
-    edges.push(best);
-    inTree.add(best[1]);
-  }
-  for (const ai of arenas) {
-    let best = -1;
-    for (const b of hubs) if (b !== heartHall && (best < 0 || d2(ai, b) < d2(ai, best))) best = b;
-    if (best >= 0) { edges.push([best, ai]); inTree.add(ai); }
-  }
-  // Boucles calculées (vision C12) : on relie les salles proches à vol d'oiseau mais lointaines par l'arbre,
-  // là où un détour coûterait le plus. Le donjon reste un dédale, mais sans allers-retours absurdes.
-  const treeEdges = edges.length;
-  {
-    const adj: [number, number][][] = rooms.map(() => []);
-    for (const [a, b] of edges) { const d = Math.sqrt(d2(a, b)); adj[a].push([b, d]); adj[b].push([a, d]); }
-    const treeDist = (a: number) => {
-      const dist = rooms.map(() => Infinity); dist[a] = 0;
-      const stack = [a];
-      while (stack.length) { const x = stack.pop()!; for (const [y, d] of adj[x]) if (dist[y] === Infinity) { dist[y] = dist[x] + d; stack.push(y); } }
-      return dist;
-    };
-    const cand: { a: number; b: number; gain: number }[] = [];
-    for (let a = 0; a < rooms.length; a++) {
-      const td = treeDist(a);
-      for (let b = a + 1; b < rooms.length; b++) {
-        const straight = Math.sqrt(d2(a, b));
-        if (straight > SHAPE.loopReach || !Number.isFinite(td[b]) || isArena(a) || isArena(b)) continue;
-        cand.push({ a, b, gain: td[b] / Math.max(6, straight) + rnd() * 0.3 });
-      }
-    }
-    cand.sort((x, y) => y.gain - x.gain);
-    const used = new Map<number, number>();
-    for (const c of cand) {
-      if (edges.length - treeEdges >= SHAPE.loops || c.gain < 1.8) break;
-      if ((used.get(c.a) ?? 0) >= 1 || (used.get(c.b) ?? 0) >= 1) continue;
-      edges.push([c.a, c.b]); used.set(c.a, 1); used.set(c.b, 1);
-    }
-  }
 
   // 1 = couloir, 2 = axe du couloir (le canal des égouts)
   const mark = (tx: number, ty: number, axis: boolean) => {
@@ -354,19 +395,20 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
   const setLane = (tx: number, ty: number) => {
     if (tx > 0 && ty > 0 && tx < w - 1 && ty < h - 1) lane[ty * w + tx] = 1;
   };
-  /** Creuse un couloir et renvoie son axe (tuiles centrales, dans l'ordre). */
+  /** Couloir entre deux salles : en L, le coude du côté où il ne traverse aucune autre salle. */
   const carveCorridor = (a: number, b: number) => {
     const A0 = centers[a], B0 = centers[b];
-    // couloir sinueux : souvent un détour par un point intermédiaire (deux coudes de plus)
-    if (rnd() < 0.65) {
-      const M = { tx: ri(Math.max(3, Math.min(A0.tx, B0.tx) - 6), Math.min(w - 4, Math.max(A0.tx, B0.tx) + 6)),
-                  ty: ri(Math.max(3, Math.min(A0.ty, B0.ty) - 6), Math.min(h - 4, Math.max(A0.ty, B0.ty) + 6)) };
-      return [...carveLeg(A0, M), ...carveLeg(M, B0)];
-    }
-    return carveLeg(A0, B0);
+    const hits = (hf: boolean) => {
+      let n = 0;
+      const test = (x: number, y: number) => { const k = rooms.findIndex((r) => tileInRect(x, y, r, 1)); if (k >= 0 && k !== a && k !== b) n++; };
+      if (hf) { for (let x = Math.min(A0.tx, B0.tx); x <= Math.max(A0.tx, B0.tx); x++) test(x, A0.ty); for (let y = Math.min(A0.ty, B0.ty); y <= Math.max(A0.ty, B0.ty); y++) test(B0.tx, y); }
+      else { for (let y = Math.min(A0.ty, B0.ty); y <= Math.max(A0.ty, B0.ty); y++) test(A0.tx, y); for (let x = Math.min(A0.tx, B0.tx); x <= Math.max(A0.tx, B0.tx); x++) test(x, B0.ty); }
+      return n;
+    };
+    const hA = hits(true), vA = hits(false);
+    return carveLeg(A0, B0, hA === vA ? rnd() < 0.5 : hA < vA);
   };
-  const carveLeg = (A: { tx: number; ty: number }, B: { tx: number; ty: number }) => {
-    const horizFirst = rnd() < 0.5;
+  const carveLeg = (A: { tx: number; ty: number }, B: { tx: number; ty: number }, horizFirst = rnd() < 0.5) => {
     const hLine = (y: number, x0: number, x1: number) => {
       for (let x = Math.min(x0, x1) - 1; x <= Math.max(x0, x1) + 1; x++)
         for (let k = -1; k <= 1; k++) { carve(x, y + k); mark(x, y + k, k === 0 && x >= Math.min(x0, x1) && x <= Math.max(x0, x1)); if (k >= 0) setLane(x, y + k); }
@@ -388,102 +430,54 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
     return axis;
   };
   const loopAxes: ReturnType<typeof carveLeg>[] = [];
-  edges.forEach(([a, b], k) => { const ax = carveCorridor(a, b); if (k >= treeEdges) loopAxes.push(ax); });
-  // culs-de-sac : des couloirs qui ne mènent qu'à une petite alcôve. Un sur deux seulement est creusé,
-  // et celui-là cache toujours un coffre : on ne marche plus jamais pour rien.
+  // l'axe central est droit : on suit la même ligne du camp jusqu'à la nef
+  edges.forEach(([a, b], k) => {
+    const axisEdge = [camp, hub, ante, bridgeHall, heartHall].includes(a) && [camp, hub, ante, bridgeHall, heartHall].includes(b);
+    const ax = axisEdge ? carveLeg(centers[a], { tx: centers[b].tx, ty: centers[a].ty }, true).concat(carveLeg({ tx: centers[b].tx, ty: centers[a].ty }, centers[b], false)) : carveCorridor(a, b);
+    if (k >= treeEdges) loopAxes.push(ax);
+  });
+  // alcôves : un court cul-de-sac droit, creusé seulement dans la roche pleine, qui cache un coffre
   const alcoves: { tx: number; ty: number }[] = [];
-  for (let k = 0; k < Math.max(6, Math.round(14 * area)); k++) {
-    const c = centers[hubs[ri(0, hubs.length - 1)]];
+  const pool = wings.flatMap((wg) => wg.cells.map((k) => k.room)).filter((i) => i >= 0 && !isArena(i) && !wings.some((wg) => wg.key === i || wg.vest === i));
+  for (let k = 0, tries = 0; k < Math.max(2, Math.round(R.alcoves * (w * h) / (MAP_W * MAP_H))) && tries < 40 && pool.length; tries++) {
+    const r = rooms[pool[ri(0, pool.length - 1)]], c = roomCenter(r);
     const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][ri(0, 3)];
-    const len = ri(10, 20);
-    const E = { tx: Math.max(3, Math.min(w - 4, c.tx + dx * len)), ty: Math.max(3, Math.min(h - 4, c.ty + dy * len)) };
-    if (rnd() < LAYOUT.alcoveKept) {
-      carveLeg(c, E);
-      for (let y = E.ty - 1; y <= E.ty + 1; y++) for (let x = E.tx - 1; x <= E.tx + 1; x++) carve(x, y);
-      alcoves.push(E);
-    } else rnd();   // même nombre de tirages : le reste du plan ne bouge pas
+    const len = ri(6, 9);
+    const sx = dx > 0 ? r.x + r.w : dx < 0 ? r.x - 1 : c.tx, sy = dy > 0 ? r.y + r.h : dy < 0 ? r.y - 1 : c.ty;
+    const E = { tx: sx + dx * len, ty: sy + dy * len };
+    if (E.tx < 4 || E.ty < 4 || E.tx > w - 5 || E.ty > h - 5) continue;
+    let ok = true;
+    for (let s = 0; s <= len + 2 && ok; s++) for (let o = -3; o <= 3 && ok; o++) {
+      const x = sx + dx * s + (dy ? o : 0), y = sy + dy * s + (dx ? o : 0);
+      if (tiles[y * w + x] !== WALL) ok = false;
+    }
+    if (!ok) continue;
+    carveLeg(c, E, dx !== 0);
+    for (let y = E.ty - 1; y <= E.ty + 1; y++) for (let x = E.tx - 1; x <= E.tx + 1; x++) carve(x, y);
+    alcoves.push(E); k++;
   }
 
-  // 3) Entrée = salle la plus à gauche ; cœur = salle la plus éloignée (BFS)
-  let entrance = hubs.find((i) => i !== heartHall) ?? 0;
-  rooms.forEach((r, i) => { if (!isArena(i) && i !== heartHall && r.x < rooms[entrance].x) entrance = i; });
-  const grid = new Grid(w, h, tiles);
-  const dist = bfs(grid, [roomCenter(rooms[entrance])]);
-  let heartRoom = entrance === 0 ? 1 : 0, far = -1;
-  rooms.forEach((r, i) => {
-    if (i === entrance) return;
-    const c = roomCenter(r);
-    const d = dist[c.ty * w + c.tx];
-    if (d > far) { far = d; heartRoom = i; }
-  });
-  // la grande nef réservée, si elle est bien reliée
-  if (heartHall >= 0 && heartHall !== entrance && roomReached(rooms[heartHall], dist, w)) heartRoom = heartHall;
-  // Chambre du cœur (08/12) : on l'agrandit vers HEART_ROOM (centrée sur l'ancienne salle, sans toucher les autres),
-  // pour une vraie pièce où le cœur trône au centre, sur son piédestal, entre quatre piliers.
+  // 3) Entrée = le camp ; cœur = la nef
+  const entrance = camp, heartRoom = heartHall;
   {
-    const r0 = rooms[heartRoom], c0 = roomCenter(r0);
-    let best = r0;
-    // la plus grande salle possible qui contient l'ancienne (centrée de préférence), loin des autres salles
-    const fits = (r: Rect) => r.x >= 2 && r.y >= 2 && r.x + r.w <= w - 2 && r.y + r.h <= h - 2
-      && !rooms.some((o, i) => i !== heartRoom && o.x - 2 < r.x + r.w && o.x + o.w + 2 > r.x && o.y - 2 < r.y + r.h && o.y + o.h + 2 > r.y);
-    search: for (let rw = Math.max(HEART_ROOM.w, r0.w); rw >= r0.w; rw--) {
-      for (let rh = Math.max(HEART_ROOM.h, r0.h); rh >= r0.h; rh--) {
-        const xs: number[] = [], ys: number[] = [];
-        for (let x = r0.x + r0.w - rw; x <= r0.x; x++) xs.push(x);
-        for (let y = r0.y + r0.h - rh; y <= r0.y; y++) ys.push(y);
-        const cx = c0.tx - (rw >> 1), cy = c0.ty - (rh >> 1);
-        xs.sort((a, b) => Math.abs(a - cx) - Math.abs(b - cx)); ys.sort((a, b) => Math.abs(a - cy) - Math.abs(b - cy));
-        for (const y of ys) for (const x of xs) {
-          const r = { x, y, w: rw, h: rh };
-          if (fits(r)) { best = r; break search; }
-        }
-      }
-    }
-    if (best !== r0) {
-      for (let y = best.y; y < best.y + best.h; y++) for (let x = best.x; x < best.x + best.w; x++) tiles[y * w + x] = FLOOR;
-      rooms[heartRoom] = best;
-    }
     const hc = roomCenter(rooms[heartRoom]), hr0 = rooms[heartRoom];
     // colonnade : deux rangées de piliers de part et d'autre de l'allée qui mène au cœur
     const pil = hr0.w >= 19 && hr0.h >= 15 ? HEART_ROOM.pillars : hr0.w >= 13 && hr0.h >= 11 ? [[-4, -3], [4, -3], [-4, 3], [4, 3]] : [];
     for (const [dx, dy] of pil) if (tileInRect(hc.tx + dx, hc.ty + dy, hr0, -1)) tiles[(hc.ty + dy) * w + hc.tx + dx] = WALL;
   }
 
-  // 4) Salles spéciales : trésor loin de l'entrée, fontaine à mi-chemin, autel ailleurs
-  const others = rooms.map((r, i) => ({ i, d: dist[roomCenter(r).ty * w + roomCenter(r).tx] }))
-    .filter((o) => o.i !== entrance && o.i !== heartRoom && o.d > 0 && rooms[o.i].w >= 5 && rooms[o.i].h >= 5)
-    .sort((a, b) => a.d - b.d);
+  // 4) Salles spéciales : un levier par aile, la fontaine à l'antichambre, trésor et autel dans la crypte
   const special: Dungeon["special"] = [];
-  // Leviers : dans les arènes, les plus éloignées du cœur et les unes des autres (tirage du plus éloigné) ;
-  // s'il manque des arènes (entrée, cœur), on complète avec les salles ordinaires les plus éloignées.
-  const leverRooms: number[] = [];
+  const leverRooms = wings.map((wg) => wg.lever);
+  const keyRooms = wings.map((wg) => wg.key).filter((k) => !leverRooms.includes(k) && !wings.some((wg) => wg.vest === k));
+  special.push({ kind: "fountain", room: ante });
   {
-    const picked: number[] = [heartRoom];
-    const cd = (i: number) => roomCenter(rooms[i]);
-    for (const pool of [others.filter((o) => isArena(o.i)), others]) {
-      const cand = pool.map((o) => o.i);
-      while (leverRooms.length < ROOMS.lever.count && cand.length) {
-        let best = -1, bd = -1;
-        cand.forEach((i, j) => {
-          const dmin = Math.min(...picked.map((q) => Math.hypot(cd(i).tx - cd(q).tx, cd(i).ty - cd(q).ty)));
-          if (dmin > bd) { bd = dmin; best = j; }
-        });
-        const i = cand.splice(best, 1)[0];
-        others.splice(others.findIndex((o) => o.i === i), 1);
-        picked.push(i); leverRooms.push(i);
-      }
-    }
+    const spare = wings.flatMap((wg) => wg.cells.map((k) => k.room)).filter((i) => i >= 0 && !isArena(i) && !keyRooms.includes(i) && !wings.some((wg) => wg.vest === i));
+    const tr = crypt.length ? crypt[1] : spare.splice(ri(0, spare.length - 1), 1)[0];
+    const al = crypt.length ? crypt[0] : spare.splice(ri(0, spare.length - 1), 1)[0];
+    if (tr !== undefined) special.push({ kind: "treasure", room: tr });
+    if (al !== undefined) special.push({ kind: "altar", room: al });
   }
-  const take = (idx: number) => others.splice(Math.max(0, Math.min(others.length - 1, idx)), 1)[0];
-  if (others.length) special.push({ kind: "treasure", room: take(others.length - 1).i });
-  // fontaine dans l'antichambre : une des salles les plus proches du cœur (anneau des abords, vision C12)
-  if (others.length) special.push({ kind: "fountain", room: take(Math.floor(others.length * SHAPE.antechamber)).i });
-  if (others.length) special.push({ kind: "altar", room: take(Math.floor(rnd() * others.length)).i });
-  // Prison (chevalier allié), bibliothèque (grimoires) et forge retirées (vision et simplification du 07/12).
-  // Les tirages restent faits pour que les graines gardent la même carte ; les salles redeviennent ordinaires.
-  if (others.length > 2) take(Math.floor(others.length * (0.5 + 0.5 * rnd())));
-  if (others.length > 2) take(Math.floor(rnd() * others.length));
-  if (others.length > 2) take(Math.floor(rnd() * others.length));
   for (const i of leverRooms) special.push({ kind: "lever", room: i });
   const isSpecial = (i: number) => special.some((sp) => sp.room === i);
 
@@ -568,7 +562,7 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
 
   // Chemins des objectifs : la descente du champ de distances depuis chaque levier (et le cœur)
   const shaped = new Map<number, "bridge" | "cloister" | "colonnade" | "door">();
-  const plainRoom = (i: number) => i !== entrance && i !== heartRoom && !isSpecial(i) && !isArena(i) && !shaped.has(i);
+  const plainRoom = (i: number) => i !== entrance && i !== heartRoom && i !== bridgeHall && i !== hub && !isSpecial(i) && !isArena(i) && !keyRooms.includes(i) && !shaped.has(i);
   const roomAt = (tx: number, ty: number) => rooms.findIndex((r) => tileInRect(tx, ty, r));
   const tracePath = (from: { tx: number; ty: number }, field: Int32Array) => {
     const path: { tx: number; ty: number }[] = [];
@@ -604,6 +598,24 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
   const onLeverPath = new Set<number>();
   for (const p of leverPaths) for (const i of crossings(p).keys()) onLeverPath.add(i);
 
+  // Le camp n'a qu'une sortie, un sas de 2 tuiles : on le tient à deux, on n'y est jamais pris à revers.
+  // L'allée se resserre aussi devant la salle du pont et devant la nef : on y entre en file, sous le feu.
+  for (const i of [camp, bridgeHall, heartRoom]) {
+    const before = tiles.slice(), corrBefore = corr.slice();
+    narrow(rooms[i], 3);
+    commit(before, corrBefore);
+  }
+  // Allée du cœur : la salle du pont est coupée par un gouffre ; on ne passe que par deux ponts étroits, en haut et en bas.
+  // Le passage le plus direct est le plus exposé : la Bourrasque du Maître peut y précipiter les héros.
+  {
+    const r = rooms[bridgeHall], bw = r.w >= 11 ? 3 : 2, x0 = r.x + ((r.w - bw) >> 1);
+    const before = tiles.slice(), corrBefore = corr.slice();
+    for (let x = x0; x < x0 + bw; x++) for (let y = r.y; y < r.y + r.h; y++) {
+      if (y === r.y + 1 || y === r.y + 2 || y === r.y + r.h - 3 || y === r.y + r.h - 2) continue;
+      tiles[y * w + x] = CHASM; corr[y * w + x] = 0;
+    }
+    if (commit(before, corrBefore)) shaped.set(bridgeHall, "bridge");
+  }
   // Salles du pont : un gouffre coupe la salle, franchi par des ponts de 2 tuiles.
   // Duel à distance par-dessus le vide, mêlée forcée sur le pont, et la Bourrasque peut y faire tomber les héros.
   const B = LAYOUT.bridge;
@@ -752,20 +764,21 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
   });
   const isShaped = (i: number) => shaped.has(i);
 
-  // Grilles : toutes les tuiles praticables juste autour de la chambre du cœur
-  const hr = rooms[heartRoom];
+  // Grilles : en travers de l'allée, à la sortie est de l'antichambre. Derrière : la salle du pont puis la nef.
+  // Tant que les trois leviers ne sont pas actionnés, l'allée et la nef restent fermées (on les voit à travers les barreaux).
+  const sanctum = [heartRoom, bridgeHall];
   const ring: number[] = [];
-  for (let y = hr.y - 1; y <= hr.y + hr.h; y++) for (let x = hr.x - 1; x <= hr.x + hr.w; x++) {
-    if (tileInRect(x, y, hr)) continue;
-    if (x > 0 && y > 0 && x < w - 1 && y < h - 1 && tiles[y * w + x] !== WALL) ring.push(y * w + x);
+  {
+    const r = rooms[ante], x = r.x + r.w;
+    for (let y = r.y; y < r.y + r.h; y++) if (tiles[y * w + x] !== WALL) ring.push(y * w + x);
   }
-  // les grilles ne doivent isoler que la chambre du cœur
+  // les grilles ne doivent isoler que l'allée et la nef
   if (!force) {
     const closed = tiles.slice();
     for (const i of ring) closed[i] = WALL;
     const reach = bfs(new Grid(w, h, closed), [roomCenter(rooms[entrance])]);
-    if (rooms.some((r, i) => i !== heartRoom && !roomReached(r, reach, w))) return null;
-    if (reach[roomCenter(hr).ty * w + roomCenter(hr).tx] >= 0) return null;
+    if (rooms.some((r, i) => !sanctum.includes(i) && !roomReached(r, reach, w))) return null;
+    if (sanctum.some((i) => roomReached(rooms[i], reach, w))) return null;
   }
 
   const planTiles = tiles.slice();
@@ -912,7 +925,8 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
       k = e;
     }
   });
-  return { w, h, tiles, rooms, entrance, heartRoom, chests, special, gates, shapes: [...shaped].map(([room, kind]) => ({ room, kind })), biome, shortcuts, secrets, sluices, chokes };
+  return { w, h, tiles, rooms, entrance, heartRoom, chests, special, gates, shapes: [...shaped].map(([room, kind]) => ({ room, kind })), biome, shortcuts, secrets, sluices, chokes, keyRooms,
+    route: { hub, ante, bridge: bridgeHall, wings: wings.map((wg) => ({ vest: wg.vest, lever: wg.lever, key: wg.key })) } };
 }
 
 interface BiomeCtx { w: number; h: number; tiles: Uint8Array; rooms: Rect[]; corr: Uint8Array; plain: (room: number) => boolean; loose?: (room: number) => boolean }

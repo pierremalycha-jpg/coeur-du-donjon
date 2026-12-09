@@ -80,6 +80,7 @@ export const KEYS = {
   leverGuard: ["grunt", "archer"] as const,  // gardes postés autour de chaque levier, derrière sa porte (09/12 : ex-escorte des clés)
   champHp: 0.75,                             // × PV d'un champion posé par le Maître (même règle par héros en plus)
   door: 1.4 * TILE,                          // un héros qui touche la porte avec une clé en poche l'ouvre
+  sealR: 10 * TILE,                          // un gardien parti à plus de 10 cases de sa clé ne la scelle plus (09/12 : bots bloqués)
 };
 /**
  * Salle du cœur (08/12, agrandie le 09/12) : une grande nef réservée dès le plan, dans un quart droit de la carte,
@@ -189,6 +190,22 @@ export const SHAPE = {
   shortcutWall: 7, shortcutGain: 14,   // raccourci : un tunnel de 7 tuiles au plus, qui fait gagner 14 tuiles de marche (vers l'entrée ou le cœur)
   secrets: 2, secretOpen: 1.0,   // s collé au mur pour l'ouvrir
   sluices: 3, sluiceR: 4, sluiceOn: 12, sluiceCd: 35,
+};
+
+/**
+ * Parcours (refonte du 09/12) : camp isolé → couloir → carrefour → trois ailes (vestibule avec la porte du levier,
+ * enfilade de salles, clé au bout) → antichambre (fontaine) → grilles → allée (salle du pont) → nef du cœur.
+ * Tailles visées sur la grande carte (réduites sur les petites) : [largeur, hauteur] ou [[min, max], [min, max]].
+ */
+export const ROUTE = {
+  camp: [10, 8] as [number, number],
+  hub: [15, 13] as [number, number],
+  ante: [13, 11] as [number, number],
+  bridge: [15, 13] as [number, number],
+  vest: [[9, 11], [8, 9]] as [[number, number], [number, number]],
+  room: [[8, 12], [7, 10]] as [[number, number], [number, number]],
+  vault: [12, 10] as [number, number],
+  alcoves: 4,              // culs-de-sac à coffre sur la grande carte
 };
 
 export const ARENA = {

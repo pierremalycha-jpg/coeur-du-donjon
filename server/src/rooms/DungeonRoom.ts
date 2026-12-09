@@ -663,6 +663,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       i !== d.entrance && i !== d.heartRoom && !special.has(i) && roomOk(reach, r));
     let cands = all.filter(({ r, c }) => r.w >= 5 && r.h >= 5 && Math.hypot(c.tx - ec.tx, c.ty - ec.ty) > 10);
     if (cands.length < this.leverDoors.size) cands = all;   // petite carte : on prend aussi les petites salles
+    // parcours du 09/12 : une clé au bout de chaque aile, dans la salle prévue par le plan
+    if (d.keyRooms?.length) { const kr = all.filter(({ i }) => d.keyRooms.includes(i)); if (kr.length >= this.leverDoors.size) cands = kr; }
     const ringOf = (c: { tx: number; ty: number }) => this.rings[c.ty * W + c.tx] ?? 1;
     const picked: { tx: number; ty: number }[] = [ec, ...levers.map((l) => roomCenter(d.rooms[l.ri]))];
     while (this.vaultPlan.length < this.leverDoors.size && cands.length) {
@@ -3465,7 +3467,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         } else if (pk.kind === "key") {
           // clé (09/12, plus de coffre) : retenue sur son socle par un sceau tant que ses gardiens sont debout
           const guards = this.vaults.get(pid);
-          if (guards && [...guards].some((id) => s.monsters.has(id))) { this.hint(hid, "vault", "Clé scellée : abattez d'abord ses gardiens."); continue; }
+          if (guards && [...guards].some((id) => { const m = s.monsters.get(id); return !!m && Math.hypot(m.x - pk.x, m.y - pk.y) < KEYS.sealR; })) { this.hint(hid, "vault", "Clé scellée : abattez d'abord ses gardiens."); continue; }
           s.pickups.delete(pid); this.vaults.delete(pid);
           s.rg.keys++;
           heroStat(this.stats, hid).chests++;

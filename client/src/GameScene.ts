@@ -15,7 +15,7 @@ import {
   CHAINS, CAMP, CHARGE, defaultBuild, powerCostMult, HEART_ROOM,
 } from "../../shared/constants";
 import { doorShut, keyRoom, leverDoorRuns, type DoorRun } from "./landmarks";
-import { FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, flameDir, nearChasm, ringField, tileInRect, type Rect } from "../../shared/dungeon";
+import { CHASM, FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, flameDir, nearChasm, ringField, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
 import { HERO_FRAMES, MON_FRAMES, heroTexKey, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
 import type { HeroDir } from "./pixelart";
@@ -1004,6 +1004,11 @@ export class GameScene extends Phaser.Scene {
         place(tx, ty, "heart_obelisk", 1.25, 0xff3050);
       const hc = { tx: Math.floor(h.x / TILE), ty: Math.floor(h.y / TILE) };
       for (const [dx, dy] of [[-5, -2], [5, -2], [-5, 2], [5, 2]]) place(hc.tx + dx, hc.ty + dy, "deco-brasero", 0.9, 0xff4060);
+      // allée du cœur (09/12) : la salle du pont, juste avant la nef ; des braseros rouges marquent l'entrée de chaque pont
+      let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
+      for (let ty = h.ry - 3; ty <= h.ry + h.rh + 3; ty++) for (let tx = Math.max(1, h.rx - 32); tx < h.rx - 1; tx++)
+        if (grid.tileAt(tx, ty) === CHASM) { x0 = Math.min(x0, tx); x1 = Math.max(x1, tx); y0 = Math.min(y0, ty); y1 = Math.max(y1, ty); }
+      if (x1 >= 0) for (const ty of [y0, y1]) for (const tx of [x0 - 1, x1 + 1]) place(tx, ty, "deco-brasero", 0.9, 0xff4060);
     }
     s.features?.forEach((f: any) => {
       const ft = { tx: Math.floor(f.x / TILE), ty: Math.floor(f.y / TILE) };
