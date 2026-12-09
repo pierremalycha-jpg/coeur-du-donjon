@@ -62,6 +62,8 @@ export class FpsMode {
   private freezeT = 0; private lastFreeze = 0;
   private recoil = 0; private recoilCrit = false;
   private kickP = 0; private kickY = 0; private kickVP = 0; private kickVY = 0;
+  /** Tremblement d'impact (« trauma ») : monte à chaque coup porté, retombe vite ; l'écran tremble selon trauma². */
+  private trauma = 0;
   private hurtFlash = 0;
   private shards: Shard[] = [];
   /** Éclats d'impact dessinés à l'écran au point touché (étoile blanche, traits dans le sens du coup). */
@@ -300,6 +302,8 @@ export class FpsMode {
     const melee = this.swingMelee && performance.now() - this.swingAt < 600;
     const lat = melee ? this.swingSide * (this.fin ? 0 : 0.012) : (Math.random() - 0.5) * 0.006;
     this.kick(crit || (melee && this.fin) ? 0.026 : 0.012, lat + (Math.random() - 0.5) * (crit ? 0.01 : 0.004));
+    // tremblement de l'écran au contact : léger sur un coup simple, franc sur un critique ou le coup final
+    this.trauma = Math.min(1, this.trauma + (crit ? 0.55 : melee && this.fin ? 0.45 : 0.3));
     if (x === undefined || y === undefined) return;
     // le monstre touché réagit du côté du coup (image de côté PixelLab, recul latéral, éclair blanc)
     let best = "", bd = 1.6 * TILE;
@@ -395,7 +399,7 @@ export class FpsMode {
   /** Coup de pied (R) : la botte jaillit du bas de l'écran, la vue plonge un peu. */
   onKick() { if (!this.active) return; this.kickT = FpsMode.KICK_DUR; this.kick(-0.012, 0); }
   /** Le pied a touché : à-coup franc et croix sur le réticule. */
-  onKickHit() { if (!this.active) return; this.hitT = 0.16; this.hitCrit = false; this.kick(0.03, (Math.random() - 0.5) * 0.01); this.freezeT = 0.06; }
+  onKickHit() { if (!this.active) return; this.hitT = 0.16; this.hitCrit = false; this.kick(0.03, (Math.random() - 0.5) * 0.01); this.freezeT = 0.06; this.trauma = Math.min(1, this.trauma + 0.45); }
   private walks = new Map<string, { x: number; y: number; t: number; at: number; moved: number }>();
   /** Temps de marche d'un personnage (s), ou -1 s'il est immobile depuis un instant : choisit l'image de marche. */
   private walkTime(id: string, x: number, y: number) {
@@ -502,6 +506,15 @@ export class FpsMode {
       const a = sc.shakeAmp * settings.shake * 900;
       shx = (Math.random() - 0.5) * a; shy = (Math.random() - 0.5) * a;
     }
+    // tremblement d'impact : bruit doux (sinus décalés) d'amplitude trauma², en lacet, tangage et hauteur
+    this.trauma = Math.max(0, this.trauma - dt * 2.6);
+    let tqY = 0, tqP = 0;
+    if (this.trauma > 0 && settings.shake > 0) {
+      const q = this.trauma * this.trauma * Math.min(1.5, settings.shake), n = sc.time.now / 1000 * 38;
+      tqY = q * 0.022 * (Math.sin(n * 1.7) + Math.sin(n * 2.9 + 1.3) * 0.6);
+      tqP = q * 0.03 * (Math.sin(n * 2.3 + 0.7) + Math.sin(n * 3.7 + 2.1) * 0.6);
+      shy += q * 4 * Math.sin(n * 3.1 + 0.4);
+    }
     const t = sc.time.now / 1000;
 
     const sprites: Sprite3D[] = [];
@@ -526,7 +539,7 @@ export class FpsMode {
     const dead = this.deadT > 0;
     if (dead) this.pitch *= Math.max(0, 1 - dt * 4);
     // regard vertical : décalage de l'horizon (y-shearing), comme Doom et Daggerfall
-    const pitchPx = Math.tan(Math.max(-PITCH_MAX - 0.1, Math.min(PITCH_MAX + 0.1, this.pitch + this.kickP))) * view.focal;
+    const pitchPx = Math.tan(Math.max(-PITCH_MAX - 0.1, Math.min(PITCH_MAX + 0.1, this.pitch + this.kickP + tqP))) * view.focal;
     // L'œil est au centre du corps (comme Doom et Barony) : plus de caméra écartée des murs, qui décalait la vue
     // de côté le long des parois (impression de marcher de biais et de « garder ses distances »). Le corps,
     // contre les murs, fait 10 px (HERO.wallRadius) : l'œil peut s'approcher à 0,31 tuile d'une paroi, comme dans Doom.
@@ -537,7 +550,7 @@ export class FpsMode {
       view.canvas.style.transform = Math.abs(roll) < 0.01 ? "" : `rotate(${roll.toFixed(2)}deg) scale(${(1 + Math.abs(roll) * 0.032).toFixed(4)})`;
     }
     view.render(
-      { x: cx, y: cy, a: this.yaw + shx * 0.004 + this.kickY, bob: -shy, pitch: pitchPx, eye: dead ? Math.max(0.12, EYE_H - this.deadT * 1.6) : EYE_H + eyeBob },
+      { x: cx, y: cy, a: this.yaw + shx * 0.004 + this.kickY + tqY, bob: -shy, pitch: pitchPx, eye: dead ? Math.max(0.12, EYE_H - this.deadT * 1.6) : EYE_H + eyeBob },
       sprites,
       { vision: (sc.heroCanSeeR / 0.92) / TILE, t, lights, decals, exitPlanks: Math.ceil((s.barricade ?? 1) * 4 - 0.01), exitAlarm: this.scoutCount() > 0 },
     );
@@ -696,6 +709,11 @@ export class FpsMode {
         const hp2 = vv.hitAt !== undefined ? (sc.time.now - vv.hitAt) / 1000 : 9;
         if (hp2 < 0.25 && m.hp > 0) {
           if (hp2 < 0.07) sp.flash = vv.hitCrit ? 1 : 0.8;
+          // l'ennemi touché tremble sur place quelques instants (vibration latérale qui s'éteint)
+          if (hp2 < 0.2) {
+            const jit = (vv.hitCrit ? 0.07 : 0.045) * TILE * (1 - hp2 / 0.2) * Math.sin(hp2 * 140);
+            sp.x += -Math.sin(this.yaw) * jit; sp.y += Math.cos(this.yaw) * jit;
+          }
           const push = (vv.hitSide || 0) * 0.16 * TILE * Math.pow(1 - hp2 / 0.25, 2);
           sp.x += -Math.sin(this.yaw) * push; sp.y += Math.cos(this.yaw) * push;
           if (!vv.hitSide) { const back = 0.1 * TILE * Math.pow(1 - hp2 / 0.25, 2); sp.x += Math.cos(this.yaw) * back; sp.y += Math.sin(this.yaw) * back; }
