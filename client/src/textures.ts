@@ -349,7 +349,7 @@ export function makeMapTexture(scene: Phaser.Scene, g: Grid, seed: number, entra
   const styleOf = (tx: number, ty: number): FloorStyle => {
     if (entrance && tileInRect(tx, ty, entrance)) return "entrance";
     const sp = special.find((r) => tileInRect(tx, ty, r.rect));
-    return sp ? sp.style : Math.hypot(tx - heartTile.tx, ty - heartTile.ty) < 5.5 ? "heart" : "stone";
+    return sp ? sp.style : Math.hypot(tx - heartTile.tx, ty - heartTile.ty) < 7.5 ? "heart" : "stone";
   };
   canvasTex(scene, "map", W, H, (c) => {
     c.imageSmoothingEnabled = false;

@@ -131,7 +131,7 @@ export const Feature = schema({
 export type Feature = SchemaType<typeof Feature>;
 
 export const Pickup = schema({
-  kind: t.string().default("potion"),     // potion | orb | chest | chest_gold | item (objet au sol, data = Gear)
+  kind: t.string().default("potion"),     // potion | orb | chest | chest_gold | item (objet au sol, data = Gear) | key (data = salle « x,y,w,h »)
   data: t.string().default(""),
   x: t.number().default(0),
   y: t.number().default(0),
@@ -157,6 +157,7 @@ export const Heart = schema({
   hp: t.number().default(0),
   maxHp: t.number().default(0),
   pulse: t.float32().default(0),          // temps avant la prochaine onde
+  rx: t.uint16().default(0), ry: t.uint16().default(0), rw: t.uint16().default(0), rh: t.uint16().default(0),   // chambre du cœur (tuiles)
 }, "Heart");
 export type Heart = SchemaType<typeof Heart>;
 

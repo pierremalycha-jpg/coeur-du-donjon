@@ -30,6 +30,8 @@ export interface GLLevel {
   grid: Grid;
   wallH: number;
   walls: Tex[]; floors: Tex[]; cellFloor: (Tex | null)[] | null; ceil: Tex;
+  cellWall?: (Tex | null)[] | null;            // murs propres à certaines cases (chambre du cœur)
+  noBars?: Set<number> | null;                 // grilles non dessinées (portes 3D des leviers)
   water: Tex[]; lava: Tex[]; bars: Tex; doors: Tex[];
   exitTile: number;
   abyss: number; rim: number; bank: number;   // ABGR
@@ -171,7 +173,8 @@ void main() {
   vec4 sh = shadeAt(d, lp);
   float k = sh.a;
   bool wall = vKind == 2 || vKind == 5 || vKind == 12;
-  if (d > uVis * 1.05 && !(wall && gL > 0.12 && d < uVis * 3.0)) { o = vec4(uFog, 1.0); return; }
+  // au-delà de la lanterne : on voit encore les murs et les sols éclairés par des feux (salles clés lisibles de loin, 09/12)
+  if (d > uVis * 1.05 && !((wall || vKind == 0) && gL > 0.12 && d < uVis * 3.0)) { o = vec4(uFog, 1.0); return; }
   vec3 c; bool bright = false;
   if (vKind == 3) c = texture(uTex, vec3(vUv, uAnim.x + mod(floor(uT * 6.0), uAnim.y))).rgb;
   else if (vKind == 4) { c = texture(uTex, vec3(vUv, uAnim.z + mod(floor(uT * 6.0), uAnim.w))).rgb; bright = true; }
@@ -492,7 +495,7 @@ export class FpsGL {
   private last?: GLFrame; private lastY = [0, 0];
   /** Triangles dessinés à la dernière image (mesure). */
   stats = { tris: 0, total: 0, calls: 0 };
-  private parts = new Map<ModelKind, { vao: WebGLVertexArrayObject; count: number; anim?: "lid" | "handle"; pivot?: [number, number, number] }[]>();
+  private parts = new Map<ModelKind, { vao: WebGLVertexArrayObject; count: number; anim?: "lid" | "handle" | "doorL" | "doorR"; pivot?: [number, number, number] }[]>();
   private mat = new Float32Array(16);
   private u = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
   private vao: WebGLVertexArrayObject | null = null;
@@ -616,7 +619,7 @@ export class FpsGL {
   /** Construit le décor d'un lieu (et le reconstruit quand les grilles du cœur se lèvent). */
   setLevel(lv: GLLevel) {
     const gl = this.gl;
-    const texChanged = !this.lv || this.lv.walls !== lv.walls || this.lv.water !== lv.water || this.lv.doors !== lv.doors || this.lv.cellFloor !== lv.cellFloor;
+    const texChanged = !this.lv || this.lv.walls !== lv.walls || this.lv.water !== lv.water || this.lv.doors !== lv.doors || this.lv.cellFloor !== lv.cellFloor || this.lv.cellWall !== lv.cellWall;
     this.lv = lv;
     // ── textures du décor : une pile de couches de même taille ──
     const layers: Tex[] = [];
@@ -624,6 +627,7 @@ export class FpsGL {
     const L = (t: Tex) => { let i = idx.get(t); if (i === undefined) { i = layers.length; layers.push(t); idx.set(t, i); } return i; };
     lv.walls.forEach(L); lv.floors.forEach(L); L(lv.ceil); L(lv.bars);
     if (lv.cellFloor) for (const t of lv.cellFloor) if (t) L(t);
+    if (lv.cellWall) for (const t of lv.cellWall) if (t) L(t);
     const wb = layers.length; lv.water.forEach((t) => { layers.push(t); });
     const lb = layers.length; lv.lava.forEach((t) => { layers.push(t); });
     this.doorBase = layers.length; lv.doors.forEach((t) => { layers.push(t); });
@@ -713,7 +717,8 @@ export class FpsGL {
     for (let ty = cy0; ty < Math.min(gh, cy0 + CH); ty++) for (let tx = cx0; tx < Math.min(gw, cx0 + CH); tx++) {
       const t = T[ty * gw + tx];
       if (t === WALL) {
-        const wl = wallL[((tx * 3 + ty * 5) & 0x7fffffff) % wallL.length];
+        const cwt = lv.cellWall?.[ty * gw + tx];
+        const wl = cwt ? L(cwt) : wallL[((tx * 3 + ty * 5) & 0x7fffffff) % wallL.length];
         const door = ty * gw + tx === lv.exitTile && lv.doors.length > 0;
         for (const [nx, ny] of N4) {
           const nt = at(tx + nx, ty + ny);
@@ -806,7 +811,7 @@ export class FpsGL {
         const q0 = [p0[0] - nx * Wd, p0[1] - ny * Wd], q1 = [p1[0] - nx * Wd, p1[1] - ny * Wd];
         quad([[p0[0], p0[1], z], [p1[0], p1[1], z], [q1[0], q1[1], z], [q0[0], q0[1], z]], [[0, 0], [1, 0], [1, 1], [0, 1]], 0, kind, 0, 0, [0, 0, Wd, Wd]);
       }
-      if (t === GATE) {
+      if (t === GATE && !lv.noBars?.has(ty * gw + tx)) {
         // grille : un plan ajouré au milieu de la case, dans le sens de la rangée de grilles
         const alongX = !open(at(tx - 1, ty)) || at(tx - 1, ty) === GATE || at(tx + 1, ty) === GATE || !open(at(tx + 1, ty));
         if (alongX) quad([[tx, ty + 0.5, H], [tx + 1, ty + 0.5, H], [tx + 1, ty + 0.5, 0], [tx, ty + 0.5, 0]], [[tx, 0], [tx + 1, 0], [tx + 1, H], [tx, H]], barsL, 10, 0, 0);
@@ -838,12 +843,14 @@ export class FpsGL {
   }
 
   /** Matrice d'une pièce : position, cap, échelle, basculement, puis son mouvement propre (couvercle, manette). */
-  private modelMatrix(m: GLModel, anim?: "lid" | "handle", pivot?: [number, number, number]) {
+  private modelMatrix(m: GLModel, anim?: "lid" | "handle" | "doorL" | "doorR", pivot?: [number, number, number]) {
     // composition à la main (colonnes) : M = T · Rz(yaw) · S · Bascule(autour du centre) · Anim(autour du pivot)
     let A = ident();
     if (anim && pivot) {
-      const a = anim === "lid" ? -m.open * 1.9 : -m.open * 0.6;
-      A = mul(translate(pivot[0], pivot[1], pivot[2]), mul(anim === "lid" ? rotX(a) : rotY(a), translate(-pivot[0], -pivot[1], -pivot[2])));
+      // battants de porte : ils pivotent sur leurs gonds (axe vertical), vers l'intérieur de la salle (+y)
+      const a = anim === "lid" ? -m.open * 1.9 : anim === "doorL" ? m.open * 1.45 : anim === "doorR" ? -m.open * 1.45 : -m.open * 0.6;
+      const R = anim === "lid" ? rotX(a) : anim === "doorL" || anim === "doorR" ? rotZ(a) : rotY(a);
+      A = mul(translate(pivot[0], pivot[1], pivot[2]), mul(R, translate(-pivot[0], -pivot[1], -pivot[2])));
     }
     if (m.roll) A = mul(mul(translate(0, 0, 0.2), mul(rotY(m.roll), translate(0, 0, -0.2))), A);
     const M = mul(translate(m.cx, m.cy, m.z), mul(rotZ(m.yaw), mul(scaleM(m.scale), A)));

@@ -187,8 +187,15 @@ export function installMinimap(scene: GameScene) {
         return;
       }
       const mimic = role === "dm" && scene.mimicIds.has(id);
-      // coffres en rose (comme la légende), coffre doré en or, coffre à clé en cyan et plus gros
-      if (pk.kind === "chest_key") { square(pk.x, pk.y, 7, "#8fe6ff"); return; }
+      // coffres en rose (comme la légende), coffre doré en or ; clé (09/12) : petite clé cyan, plus grosse
+      if (pk.kind === "key") {
+        const x = P(pk.x), y = P(pk.y), k = K * 1.15;
+        ctx.lineWidth = 3 * k; ctx.strokeStyle = "#000";
+        ctx.beginPath(); ctx.arc(x - 3 * k, y, 3 * k, 0, Math.PI * 2); ctx.moveTo(x, y); ctx.lineTo(x + 6 * k, y); ctx.lineTo(x + 6 * k, y + 3 * k); ctx.stroke();
+        ctx.lineWidth = 1.6 * k; ctx.strokeStyle = "#8fe6ff";
+        ctx.beginPath(); ctx.arc(x - 3 * k, y, 3 * k, 0, Math.PI * 2); ctx.moveTo(x, y); ctx.lineTo(x + 6 * k, y); ctx.lineTo(x + 6 * k, y + 3 * k); ctx.stroke();
+        return;
+      }
       square(pk.x, pk.y, pk.kind === "chest_gold" ? 6 : 5, mimic ? "#b06bff" : pk.kind === "chest_gold" ? "#ffe27a" : "#e3a3bd");
     });
     // leviers, salle au trésor

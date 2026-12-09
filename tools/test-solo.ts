@@ -37,7 +37,7 @@ while (s.phase === "run" && Date.now() - t0 < secs * 1000) {
   for (const b of bots as any[]) maxD = Math.max(maxD, Math.hypot(b.x - start.x, b.y - start.y));
   if (Math.round((Date.now() - t0) / 1000) % 15 === 0) {
     const levers = [...s.features.values()].filter((f: any) => f.kind === "lever");
-    console.log(`t=${Math.round(s.runTime - s.timer)}s cœur=${Math.round(s.heart.hp)}/${s.heart.maxHp} leviers ${levers.filter((f: any) => f.v >= 2).length}/${levers.length} coffres restants ${chestsLeft()}/${chests0} · clés ${s.rg.keys} · portes ${levers.filter((f: any) => f.lock).length} · coffres à clé ${[...s.pickups.values()].filter((p: any) => p.kind === "chest_key").length} | `
+    console.log(`t=${Math.round(s.runTime - s.timer)}s cœur=${Math.round(s.heart.hp)}/${s.heart.maxHp} leviers ${levers.filter((f: any) => f.v >= 2).length}/${levers.length} coffres restants ${chestsLeft()}/${chests0} · clés ${s.rg.keys} · portes ${levers.filter((f: any) => f.lock).length} · clés au sol ${[...s.pickups.values()].filter((p: any) => p.kind === "key").length} | `
       + bots.map((b: any) => `${b.cls} niv${b.level} ${Math.round(b.hp)}PV${b.alive ? "" : " KO"}`).join(" · "));
   }
 }

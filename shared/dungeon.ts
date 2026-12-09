@@ -248,7 +248,19 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
   const arenas: number[] = [];
   const clear = (r: Rect, o: Rect, m: number) =>
     r.x - m < o.x + o.w && r.x + r.w + m > o.x && r.y - m < o.y + o.h && r.y + r.h + m > o.y;
+  // Chambre du cœur (09/12) : réservée en premier, grande, dans un quart droit de la carte (l'entrée est à gauche).
+  // Elle prend la place de l'arène de ce quart : restent trois arènes, une par levier.
+  const heartQ = rnd() < 0.5 ? 0 : 1;
+  let heartHall = -1;
+  for (let tries = 0; tries < 90 && heartHall < 0; tries++) {
+    const k = Math.floor(tries / 30);
+    const rw = Math.min(HEART_ROOM.w - 2 * k, (w >> 1) - 8), rh = Math.min(HEART_ROOM.h - 2 * k, (h >> 1) - 8);
+    const x0 = w >> 1, y0 = heartQ * (h >> 1);
+    const r = { x: ri(x0 + 4, x0 + (w >> 1) - rw - 3), y: ri(y0 + 4, y0 + (h >> 1) - rh - 4), w: rw, h: rh };
+    heartHall = rooms.length; rooms.push(r);
+  }
   for (const [qx, qy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+    if (qx === 1 && qy === heartQ && heartHall >= 0) continue;
     for (let tries = 0; tries < 60; tries++) {
       const rw = ri(ARENA.w[0], ARENA.w[1]), rh = ri(ARENA.h[0], ARENA.h[1]);
       const x0 = qx * (w >> 1), y0 = qy * (h >> 1);
@@ -286,16 +298,24 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
   const centers = rooms.map(roomCenter);
   const d2 = (a: number, b: number) =>
     (centers[a].tx - centers[b].tx) ** 2 + (centers[a].ty - centers[b].ty) ** 2;
-  const inTree = new Set<number>([0]);
+  // Les arènes des leviers sont des culs-de-sac (09/12) : l'arbre relie d'abord les autres salles,
+  // puis chaque arène à la salle la plus proche, par un seul couloir. Une arène = une porte.
+  const hubs = rooms.map((_, i) => i).filter((i) => !isArena(i));
+  const inTree = new Set<number>([hubs[0]]);
   const edges: [number, number][] = [];
-  while (inTree.size < rooms.length) {
+  while (inTree.size < hubs.length) {
     let best: [number, number] | null = null, bestD = Infinity;
     for (const a of inTree)
-      for (let b = 0; b < rooms.length; b++)
+      for (const b of hubs)
         if (!inTree.has(b) && d2(a, b) < bestD) { bestD = d2(a, b); best = [a, b]; }
     if (!best) break;
     edges.push(best);
     inTree.add(best[1]);
+  }
+  for (const ai of arenas) {
+    let best = -1;
+    for (const b of hubs) if (b !== heartHall && (best < 0 || d2(ai, b) < d2(ai, best))) best = b;
+    if (best >= 0) { edges.push([best, ai]); inTree.add(ai); }
   }
   // Boucles calculées (vision C12) : on relie les salles proches à vol d'oiseau mais lointaines par l'arbre,
   // là où un détour coûterait le plus. Le donjon reste un dédale, mais sans allers-retours absurdes.
@@ -314,7 +334,7 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
       const td = treeDist(a);
       for (let b = a + 1; b < rooms.length; b++) {
         const straight = Math.sqrt(d2(a, b));
-        if (straight > SHAPE.loopReach || !Number.isFinite(td[b])) continue;
+        if (straight > SHAPE.loopReach || !Number.isFinite(td[b]) || isArena(a) || isArena(b)) continue;
         cand.push({ a, b, gain: td[b] / Math.max(6, straight) + rnd() * 0.3 });
       }
     }
@@ -373,7 +393,7 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
   // et celui-là cache toujours un coffre : on ne marche plus jamais pour rien.
   const alcoves: { tx: number; ty: number }[] = [];
   for (let k = 0; k < Math.max(6, Math.round(14 * area)); k++) {
-    const c = centers[ri(0, rooms.length - 1)];
+    const c = centers[hubs[ri(0, hubs.length - 1)]];
     const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][ri(0, 3)];
     const len = ri(10, 20);
     const E = { tx: Math.max(3, Math.min(w - 4, c.tx + dx * len)), ty: Math.max(3, Math.min(h - 4, c.ty + dy * len)) };
@@ -385,8 +405,8 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
   }
 
   // 3) Entrée = salle la plus à gauche ; cœur = salle la plus éloignée (BFS)
-  let entrance = 0;
-  rooms.forEach((r, i) => { if (r.x < rooms[entrance].x) entrance = i; });
+  let entrance = hubs.find((i) => i !== heartHall) ?? 0;
+  rooms.forEach((r, i) => { if (!isArena(i) && i !== heartHall && r.x < rooms[entrance].x) entrance = i; });
   const grid = new Grid(w, h, tiles);
   const dist = bfs(grid, [roomCenter(rooms[entrance])]);
   let heartRoom = entrance === 0 ? 1 : 0, far = -1;
@@ -396,6 +416,8 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
     const d = dist[c.ty * w + c.tx];
     if (d > far) { far = d; heartRoom = i; }
   });
+  // la grande nef réservée, si elle est bien reliée
+  if (heartHall >= 0 && heartHall !== entrance && roomReached(rooms[heartHall], dist, w)) heartRoom = heartHall;
   // Chambre du cœur (08/12) : on l'agrandit vers HEART_ROOM (centrée sur l'ancienne salle, sans toucher les autres),
   // pour une vraie pièce où le cœur trône au centre, sur son piédestal, entre quatre piliers.
   {
@@ -421,9 +443,10 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
       for (let y = best.y; y < best.y + best.h; y++) for (let x = best.x; x < best.x + best.w; x++) tiles[y * w + x] = FLOOR;
       rooms[heartRoom] = best;
     }
-    const hc = roomCenter(rooms[heartRoom]);
-    if (rooms[heartRoom].w >= 13 && rooms[heartRoom].h >= 11)
-      for (const [dx, dy] of [[-4, -3], [4, -3], [-4, 3], [4, 3]]) tiles[(hc.ty + dy) * w + hc.tx + dx] = WALL;
+    const hc = roomCenter(rooms[heartRoom]), hr0 = rooms[heartRoom];
+    // colonnade : deux rangées de piliers de part et d'autre de l'allée qui mène au cœur
+    const pil = hr0.w >= 19 && hr0.h >= 15 ? HEART_ROOM.pillars : hr0.w >= 13 && hr0.h >= 11 ? [[-4, -3], [4, -3], [-4, 3], [4, 3]] : [];
+    for (const [dx, dy] of pil) if (tileInRect(hc.tx + dx, hc.ty + dy, hr0, -1)) tiles[(hc.ty + dy) * w + hc.tx + dx] = WALL;
   }
 
   // 4) Salles spéciales : trésor loin de l'entrée, fontaine à mi-chemin, autel ailleurs
@@ -500,6 +523,21 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
     }
   };
 
+  /** Seuils d'une salle : suites de tuiles praticables juste hors de son bord, côté par côté. */
+  const entranceRuns = (r: Rect) => {
+    const out: number[][] = [];
+    const sides: [number, number][][] = [[], [], [], []];
+    for (let x = r.x; x < r.x + r.w; x++) { sides[0].push([x, r.y - 1]); sides[1].push([x, r.y + r.h]); }
+    for (let y = r.y; y < r.y + r.h; y++) { sides[2].push([r.x - 1, y]); sides[3].push([r.x + r.w, y]); }
+    for (const side of sides) for (let k = 0; k < side.length;) {
+      const t = tiles[side[k][1] * w + side[k][0]];
+      if (t === WALL || t === CHASM) { k++; continue; }
+      let e = k; while (e < side.length && tiles[side[e][1] * w + side[e][0]] !== WALL && tiles[side[e][1] * w + side[e][0]] !== CHASM) e++;
+      out.push(side.slice(k, e).map(([x, y]) => y * w + x));
+      k = e;
+    }
+    return out;
+  };
   // Arènes des leviers : des piliers autour du levier (couvert contre les tirs), et des goulets
   // de 2 tuiles sur les derniers mètres de chaque couloir qui y mène. On reconnaît de loin
   // la salle d'un levier, et on y entre en file sous les coups des défenseurs.
@@ -513,6 +551,19 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
     }
     narrow(r, ARENA.neck);
     commit(before, corrBefore);   // jamais au prix d'une salle coupée du reste : sinon l'arène reste telle quelle
+    // Une seule entrée (09/12) : la porte du levier. Les autres seuils (couloirs qui traversaient l'arène) sont murés,
+    // sauf si cela coupait une salle du reste.
+    const runs = entranceRuns(r);
+    if (runs.length > 1) {
+      const from = bfs(new Grid(w, h, tiles), entryC());
+      const dOf = (run: number[]) => Math.min(...run.map((i) => from[i] < 0 ? 1e9 : from[i]));
+      runs.sort((a, b) => dOf(a) - dOf(b));
+      for (const run of runs.slice(1)) {
+        const b2 = tiles.slice(), c2 = corr.slice();
+        for (const i of run) { tiles[i] = WALL; corr[i] = 0; }
+        commit(b2, c2);
+      }
+    }
   }
 
   // Chemins des objectifs : la descente du champ de distances depuis chaque levier (et le cœur)

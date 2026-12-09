@@ -11,13 +11,14 @@
 export const MAT = { plain: 0, wood: 1, metal: 2, stone: 3, glow: 4, wax: 5, gold: 6, staves: 7, bricks: 8, ceramic: 9, crystal: 10, coins: 11 } as const;
 
 export type ModelKind = "chest" | "barrel" | "crate" | "urn" | "candle" | "lever" | "altar" | "fountain" | "fountainDry" | "well" | "heart" | "pedestal"
-  | "gold" | "sarcophagus" | "stalagmite" | "crystals" | "mushrooms" | "brazier" | "anvil" | "cart";
+  | "gold" | "sarcophagus" | "stalagmite" | "crystals" | "mushrooms" | "brazier" | "anvil" | "cart"
+  | "key" | "keyStand" | "door" | "door1" | "obelisk";
 
 /** Une pièce : triangles (x, y, z, nx, ny, nz lissée, r, g, b, matière), pivot et axe de son animation. */
 export interface PartMesh {
   data: Float32Array;
   count: number;
-  anim?: "lid" | "handle";
+  anim?: "lid" | "handle" | "doorL" | "doorR";
   pivot?: [number, number, number];
 }
 
@@ -426,6 +427,111 @@ function cart(): PartMesh[] {
   return [b.build()];
 }
 
+
+// ── Clés, portes des leviers, obélisques de la chambre du cœur (09/12) ──
+
+/** Clé dorée à gemme cyan, debout (anneau en haut), pour tourner au-dessus de son socle. */
+function key(): PartMesh[] {
+  const b = new Builder([0, 0, 0.25]);
+  const T = 0.03;
+  // anneau : huit segments autour de la gemme
+  const R = 0.1, zc = 0.4;
+  for (let i = 0; i < 8; i++) {
+    const a0 = (i / 8) * Math.PI * 2, a1 = ((i + 1) / 8) * Math.PI * 2;
+    const k = b.n;
+    const L = 2 * R * Math.sin(Math.PI / 8) + 0.012;
+    b.box(-L / 2, -T, -0.024, L / 2, T, 0.024, GOLD, MAT.gold);
+    const am = (a0 + a1) / 2;
+    b.xform(k, rotAround("y", -am + Math.PI / 2, [0, 0, 0]));
+    b.xform(k, (p) => [p[0] + Math.cos(am) * R, p[1], p[2] + zc + Math.sin(am) * R]);
+  }
+  // gemme (losange lumineux)
+  b.lathe(0, 0, [[0, zc - 0.06], [0.05, zc], [0, zc + 0.06]], 4, hex(0x60f0ff), MAT.glow, false, Math.PI / 4);
+  // tige, bague, panneton
+  b.box(-0.022, -0.022, 0.04, 0.022, 0.022, zc - R, GOLD, MAT.gold);
+  b.box(-0.036, -0.03, 0.22, 0.036, 0.03, 0.25, GOLD, MAT.gold);
+  b.box(0.02, -0.02, 0.04, 0.1, 0.02, 0.07, GOLD, MAT.gold);
+  b.box(0.02, -0.02, 0.1, 0.08, 0.02, 0.13, GOLD, MAT.gold);
+  b.box(0.06, -0.02, 0.04, 0.1, 0.02, 0.13, GOLD, MAT.gold);
+  return [b.build()];
+}
+
+/** Socle de la clé : colonne basse de pierre, couronne lumineuse cyan. */
+function keyStand(): PartMesh[] {
+  const b = new Builder([0, 0, 0.2]);
+  b.lathe(0, 0, [[0.26, 0], [0.26, 0.05], [0.18, 0.08], [0.14, 0.1], [0.14, 0.3], [0.2, 0.33], [0.2, 0.38]], 8, STONE_V, MAT.bricks);
+  b.lathe(0, 0, [[0.16, 0.385], [0, 0.385]], 8, hex(0x50e8ff), MAT.glow, false);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    b.box(Math.cos(a) * 0.15 - 0.012, Math.sin(a) * 0.15 - 0.012, 0.12, Math.cos(a) * 0.15 + 0.012, Math.sin(a) * 0.15 + 0.012, 0.28, hex(0x50e8ff), MAT.glow);
+  }
+  return [b.build()];
+}
+
+/**
+ * Porte d'une salle de levier : chambranle de pierre jusqu'au plafond, linteau frappé d'un levier lumineux,
+ * deux battants de bois cerclés de fer, cadenas doré à serrure cyan. Largeur w tuiles (1 ou 2), face avant vers -y.
+ */
+function door(w: number): PartMesh[] {
+  const H = 1.5, hw = w / 2, hd = 1.22;   // hauteur des battants
+  const f = new Builder([0, 0, H / 2]);
+  // chambranle : piédroits et linteau (débordent un peu sur les murs)
+  for (const s of [-1, 1]) f.box(s * hw - 0.1, -0.16, 0, s * hw + 0.1, 0.16, H, STONE_D, MAT.bricks);
+  f.box(-hw - 0.1, -0.16, hd, hw + 0.1, 0.16, H, STONE_D, MAT.bricks);
+  f.box(-hw - 0.12, -0.19, hd - 0.04, hw + 0.12, 0.19, hd + 0.03, STONE, MAT.stone);
+  // blason du levier : plaque sombre, manette et socle lumineux (couleur du levier)
+  f.box(-0.2, -0.2, hd + 0.04, 0.2, -0.16, H - 0.03, hex(0x2a1c30), MAT.stone);
+  const g = new Builder([0, 0, H]);
+  const EM: Col = [1, 0.4, 0.88];   // magenta des leviers (× la lueur : verdit une fois le levier actionné)
+  g.box(-0.1, -0.215, hd + 0.07, 0.1, -0.2, hd + 0.1, EM, MAT.glow);
+  const k = g.n;
+  g.box(-0.012, -0.215, hd + 0.1, 0.012, -0.2, hd + 0.22, EM, MAT.glow);
+  g.box(-0.03, -0.215, hd + 0.2, 0.03, -0.2, hd + 0.24, EM, MAT.glow);
+  g.xform(k, rotAround("y", 0.5, [0, 0, hd + 0.1]));
+  const leaf = (x0: number, x1: number, lock: boolean) => {
+    const b = new Builder([(x0 + x1) / 2, 0, hd / 2]);
+    b.box(x0, -0.05, 0, x1, 0.05, hd, WOOD_R, MAT.wood);
+    for (const z of [0.18, 0.6, 1.02]) b.box(x0, -0.065, z, x1, 0.065, z + 0.06, IRON, MAT.metal);
+    // clous
+    for (const z of [0.21, 0.63, 1.05]) for (const t of [0.15, 0.5, 0.85]) {
+      const x = x0 + (x1 - x0) * t;
+      b.box(x - 0.012, -0.075, z - 0.012, x + 0.012, -0.06, z + 0.012, IRON_L, MAT.metal);
+    }
+    if (lock) {
+      // cadenas sur la jointure, serrure cyan
+      const xs = x1 > 0 ? x0 : x1;
+      b.box(xs - 0.09, -0.13, 0.5, xs + 0.09, -0.06, 0.7, GOLD, MAT.gold);
+      b.box(xs - 0.065, -0.11, 0.7, xs - 0.04, -0.08, 0.8, IRON_L, MAT.metal);
+      b.box(xs + 0.04, -0.11, 0.7, xs + 0.065, -0.08, 0.8, IRON_L, MAT.metal);
+      b.box(xs - 0.065, -0.11, 0.78, xs + 0.065, -0.08, 0.81, IRON_L, MAT.metal);
+      b.box(xs - 0.022, -0.135, 0.55, xs + 0.022, -0.128, 0.64, hex(0x60f0ff), MAT.glow);
+    }
+    return b;
+  };
+  const parts = [f.build(), g.build()];
+  if (w >= 2) {
+    parts.push(leaf(-hw + 0.02, -0.005, false).build("doorL", [-hw + 0.02, 0, 0]));
+    parts.push(leaf(0.005, hw - 0.02, true).build("doorR", [hw - 0.02, 0, 0]));
+  } else parts.push(leaf(-hw + 0.02, hw - 0.02, true).build("doorL", [-hw + 0.02, 0, 0]));
+  return parts;
+}
+
+/** Obélisque de la chambre du cœur : fût de pierre sombre, runes et pointe rougeoyantes. */
+function obelisk(): PartMesh[] {
+  const b = new Builder([0, 0, 0.6]);
+  b.box(-0.24, -0.24, 0, 0.24, 0.24, 0.1, STONE_D, MAT.stone);
+  b.lathe(0, 0, [[0.16, 0.1], [0.12, 1.1]], 4, hex(0x4a3448), MAT.bricks, false, Math.PI / 4);
+  b.lathe(0, 0, [[0.12, 1.1], [0, 1.32]], 4, hex(0xff3050), MAT.glow, false, Math.PI / 4);
+  const R = hex(0xff4060);
+  for (const [nx, ny] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    for (const z of [0.3, 0.55, 0.8]) {
+      const r = 0.155 - (z - 0.1) * 0.04 + 0.004;
+      b.box(nx * r - (ny ? 0.03 : 0.004), ny * r - (nx ? 0.03 : 0.004), z, nx * r + (ny ? 0.03 : 0.004), ny * r + (nx ? 0.03 : 0.004), z + 0.1, R, MAT.glow);
+    }
+  }
+  return [b.build()];
+}
+
 let cache: Record<ModelKind, PartMesh[]> | null = null;
 export function modelMeshes(): Record<ModelKind, PartMesh[]> {
   if (!cache) cache = {
@@ -433,6 +539,7 @@ export function modelMeshes(): Record<ModelKind, PartMesh[]> {
     altar: altar(), fountain: fountain(false), fountainDry: fountain(true), well: well(), heart: heart(), pedestal: pedestal(),
     gold: gold(), sarcophagus: sarcophagus(), stalagmite: stalagmite(), crystals: crystals(), mushrooms: mushrooms(),
     brazier: brazier(), anvil: anvil(), cart: cart(),
+    key: key(), keyStand: keyStand(), door: door(2), door1: door(1), obelisk: obelisk(),
   };
   return cache;
 }

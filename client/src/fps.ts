@@ -42,6 +42,8 @@ export function texFromCanvas(c: HTMLCanvasElement | HTMLImageElement | ImageBit
 
 /** Un objet du monde dessiné face à la caméra. */
 export interface Sprite3D {
+  /** Repère vu au-delà de la lanterne (le cœur au fond de sa nef). */
+  farSee?: boolean;
   tex: Tex;
   x: number; y: number;        // position au sol (px du jeu)
   /** Hauteur affichée, en tuiles. Par défaut : hauteur de la texture × SPRITE_K. */
@@ -288,6 +290,12 @@ export class FpsView {
   /** Prépare les textures du lieu et la carte de lumière fixe. */
   /** Sol propre à certaines cases (salles clés, sol « Wang » du lieu), ou null. */
   private cellFloor: (Tex | null)[] | null = null;
+  /** Murs propres à certaines cases (chambre du cœur : pierre teintée de pourpre), ou null. */
+  private cellWall: (Tex | null)[] | null = null;
+  /** Seuils des portes des leviers : pas de grille dessinée (la porte 3D la remplace). */
+  noBars: Set<number> | null = null;
+  /** Ambiance de la chambre du cœur : 0 → brouillard du lieu, 1 → brouillard cramoisi. */
+  fogShift = 0;
   setLevel(grid: Grid, biome: Biome, seed: number, torches: TorchLight[] = [],
     special: { style: string; rect: { x: number; y: number; w: number; h: number } }[] = [], field?: LightField) {
     this.grid = grid;
@@ -305,6 +313,25 @@ export class FpsView {
     const wang = artWang(biome, "walls")?.get("LLLL");
     if (wang) this.floors = [wang];
     this.cellFloor = null;
+    this.cellWall = null;
+    // chambre du cœur : les murs prennent une teinte pourpre (ambiance à part, façon Dungeon Keeper)
+    const hw = special.find((sp) => sp.style === "heartWalls");
+    if (hw) {
+      const red = this.walls.map((t) => {
+        const px = new Uint32Array(t.px.length);
+        for (let i = 0; i < px.length; i++) {
+          const c = t.px[i], a = c >>> 24, r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
+          const l = (r * 0.3 + g * 0.55 + b * 0.15);
+          px[i] = ((a << 24) | (Math.min(255, Math.round(l * 0.42)) << 16) | (Math.min(255, Math.round(l * 0.34)) << 8) | Math.min(255, Math.round(l * 1.18 + 14))) >>> 0;
+        }
+        return { w: t.w, h: t.h, px };
+      });
+      const cw: (Tex | null)[] = new Array(grid.w * grid.h).fill(null);
+      const R = hw.rect;
+      for (let y = R.y - 1; y <= R.y + R.h; y++) for (let x = R.x - 1; x <= R.x + R.w; x++)
+        if (x >= 0 && y >= 0 && x < grid.w && y < grid.h) cw[y * grid.w + x] = red[((x * 3 + y * 5) & 0x7fffffff) % red.length];
+      this.cellWall = cw;
+    }
     if (special.length) {
       const cf: (Tex | null)[] = new Array(grid.w * grid.h).fill(null);
       let h = seed >>> 0;
@@ -314,7 +341,7 @@ export class FpsView {
         for (let y = sp.rect.y; y < sp.rect.y + sp.rect.h; y++) for (let x = sp.rect.x; x < sp.rect.x + sp.rect.w; x++) {
           if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) continue;
           // le sanctuaire du cœur est un disque de 5,5 cases (comme dans la vue du Maître)
-          if (sp.style === "heart" && Math.hypot(x - (sp.rect.x + 5), y - (sp.rect.y + 5)) >= 5.5) continue;
+          if (sp.style === "heart" && Math.hypot(x - (sp.rect.x + sp.rect.w / 2 - 0.5), y - (sp.rect.y + sp.rect.h / 2 - 0.5)) >= sp.rect.w / 2) continue;
           h = (h * 1103515245 + 12345) >>> 0;
           cf[y * grid.w + x] = set[(h >>> 16) % set.length];
         }
@@ -528,7 +555,7 @@ export class FpsView {
       const d = dx * ox + dy * oy;
       s.out = s.out ?? { sx: 0, sy: 0, scale: 0, visible: false, depth: 0 };
       s.out.visible = false;
-      if (d < 0.15 || d > vis * 1.05) continue;
+      if (d < 0.15 || d > vis * (s.farSee ? 3 : 1.05)) continue;
       list.push({ s, d, lat });
     }
     list.sort((a, b) => b.d - a.d);
@@ -601,7 +628,7 @@ export class FpsView {
     if (this.glDirty) {
       this.glDirty = false;
       gl.setLevel({
-        grid: g, wallH: WALL_H, walls: this.walls, floors: this.floors, cellFloor: this.cellFloor, ceil: this.ceil!,
+        grid: g, wallH: WALL_H, walls: this.walls, floors: this.floors, cellFloor: this.cellFloor, cellWall: this.cellWall, noBars: this.noBars, ceil: this.ceil!,
         water: this.water, lava: this.lava, bars: this.bars!, doors: this.doors, exitTile: this.exitTile,
         abyss: this.abyss, rim: this.rim, bank: this.bank,
       });
@@ -636,7 +663,7 @@ export class FpsView {
       const lat = -dy * ox + dx * oy, d = dx * ox + dy * oy;
       s.out = s.out ?? { sx: 0, sy: 0, scale: 0, visible: false, depth: 0 };
       s.out.visible = false;
-      if (d < 0.15 || d > vis * 1.05) continue;
+      if (d < 0.15 || d > vis * (s.farSee ? 3 : 1.05)) continue;
       list.push({ s, d, lat });
     }
     list.sort((a, b) => b.d - a.d);
@@ -705,7 +732,7 @@ export class FpsView {
     if (this.pan !== 0) for (let x = 0; x < W; x++) if (this.colV[x] < vMin) vMin = this.colV[x];
     gl.render({
       px, py, dx, dy, eye: EYE, hor, vis, t: f.t, plane: this.plane, pan: this.pan, proj: this.proj, hf: this.hf, vmin: vMin,
-      fog: this.fog, lantern: this.lantern, light: lf.out, lightW: lf.w, lightH: lf.h, lightDirty: lf.version !== this.fieldVer,
+      fog: this.fogShift > 0.01 ? mixFog(this.fog, 0xff140630, this.fogShift) : this.fog, lantern: this.lantern, light: lf.out, lightW: lf.w, lightH: lf.h, lightDirty: lf.version !== this.fieldVer,
       dark, grade: this.grade,
       door: (f.exitAlarm ? 5 : 0) + Math.max(0, Math.min(4, f.exitPlanks ?? 4)), sprites: out, models, decals,
     });
@@ -818,6 +845,11 @@ function rgb(r: number, g: number, b: number) {
   return (255 << 24) | ((b > 255 ? 255 : b) << 16) | ((g > 255 ? 255 : g) << 8) | (r > 255 ? 255 : r);
 }
 /** Assombrit une couleur vers le brouillard selon k (0 = brouillard, 1 = couleur, >1 = éclairci). */
+/** Mélange de deux couleurs ABGR. */
+function mixFog(a: number, b: number, k: number) {
+  const ch = (sh: number) => Math.round(((a >>> sh) & 255) * (1 - k) + ((b >>> sh) & 255) * k);
+  return ((255 << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)) >>> 0;
+}
 function mix(c: number, k: number, fog: number) {
   const r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
   const fr = fog & 255, fg = (fog >> 8) & 255, fb = (fog >> 16) & 255;
