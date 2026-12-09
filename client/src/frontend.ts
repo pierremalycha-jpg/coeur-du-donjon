@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────
 //  Habillage « jeu vidéo » : écran de démarrage, intro du studio,
-//  menu principal (héberger / rejoindre / quitter ; Options et
-//  Comment jouer sont dans nav.ts),
+//  menu du village (héberger / rejoindre / quitter ; Options et
+//  Comment jouer sont dans nav.ts, le village dans village/),
 //  liens d'invitation (réseau local et Internet dans l'appli
 //  Windows) et choix de la musique selon l'écran.
 // ─────────────────────────────────────────────────────────────
@@ -36,7 +36,7 @@ export function boot() {
   body.classList.toggle("desktop", isDesktop);
   const params = new URLSearchParams(location.search);
   // un lien d'invitation mène droit au menu, panneau « Rejoindre » ouvert
-  if (params.get("code")) { body.dataset.screen = "menu"; showJoin(true); return; }
+  if (params.get("code")) { body.dataset.screen = "menu"; body.classList.add("vmenu"); showJoin(true); return; }
   if (sessionStorage.getItem("cdd-intro")) { body.dataset.screen = "menu"; return; }
   const run = () => {
     body.dataset.screen = "intro";

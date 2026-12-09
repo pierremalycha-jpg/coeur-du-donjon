@@ -147,6 +147,34 @@ ligne, les contrats remplis et les hauts faits. Test :
 `npm run test:progression` (règles seules), ou
 `npm run test:progression -- http://localhost:2567` (serveur `CDD_TEST=1`).
 
+### Le village : le menu principal en vue du dessus
+
+Après l'intro, on arrive à pied dans **Bourg-sur-Cœur**, un village d'aventuriers
+paisible… bâti, sans le savoir, au-dessus du donjon. On s'y promène (ZQSD,
+flèches ou clic), on parle aux habitants (E ou Espace) et on discute avec les
+autres joueurs connectés au même serveur (Entrée pour une bulle, 1 à 5 pour une
+émote). Échap ouvre l'ancien menu (héberger, rejoindre, options…).
+
+- **Sergente Brunehaut** (tente des expéditions) : liste des **parties publiques**
+  en attente au salon, à rejoindre d'un clic ; monter une expédition publique
+  (visible par tout le village) ou privée (code d'invitation seulement).
+- **Mère Bertille** (taverne) : compte, rumeurs, bières. **Maître Tape-Dur**
+  (forge) : maîtrises et apparence au village. **Firmin** (crieur) : contrats du
+  jour. **Dame Ombeline** (musée) : hauts faits. **Maître Aldric** (tour) :
+  comment jouer, options. **Gaston** se promène.
+- Le **puits** descend dans **l'antre du Maître** : l'Arbre des Ténèbres, le
+  bureau de **Grinche**, le trône (jouer seul contre des héros-bots), et une
+  galerie de statues des boss débloqués. Braseros et or suivent le rang du Maître ;
+  les bannières du village, les maîtrises des héros.
+- Jour et nuit suivent l'heure réelle (lanternes, lucioles, fumée, pluie parfois).
+  Pour tester : `?hour=22`, `?rain=1`.
+
+Le serveur ne fait que relayer (`server/src/rooms/VillageRoom.ts` : positions
+bornées, bulles limitées à 80 caractères et une par seconde, émotes) et publier
+la liste des parties publiques (`registry.ts`). Code client : `client/src/village/`
+(carte, dialogues, PNJ) ; art PixelLab dans `client/public/art/village/`.
+Test : `npm run test:village` (serveur lancé).
+
 La suite est décrite dans [ROADMAP.md](ROADMAP.md).
 
 > **Note** : plusieurs sections ci-dessous datent d'avant la simplification du
@@ -711,6 +739,7 @@ client/     Phaser 3 + Vite
   src/settings.ts    réglages (volumes, secousses, éclairs, curseur), gardés dans le navigateur
   src/profile.ts     profil du joueur : compte (serveur) ou invité (navigateur)
   src/accountui.ts   panneau « Compte » du menu principal
+  src/village/       le village (menu principal) : carte, PNJ, dialogues, ambiance
   src/ui-skin.css    habillage de l'interface (images de public/ui/)
 tools/bots.ts       test de bout en bout : 4 héros-bots (une classe chacun) contre un MJ-bot
 tools/test-boss.ts  test ciblé des trois boss
@@ -720,6 +749,7 @@ tools/test-maitre.ts test de la progression du Maître et de l'incarnation du bo
 tools/test-renommee.ts test de la renommée du Maître entre les parties
 tools/test-lieux.ts  test des quatre lieux sur des centaines de donjons (sans serveur)
 tools/test-mimique.ts test de la Mimique, de la main vue par les héros, de l'eau et de la lave
+tools/test-village.ts test du village partagé (déplacements, bulles, parties publiques)
 ```
 
 **Réseau** : le serveur simule tout à 60 Hz et envoie l'état 30 fois par seconde.

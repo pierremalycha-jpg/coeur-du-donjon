@@ -26,6 +26,7 @@ import { CHASM, FLOOR, GATE, WALL, Grid, LAVA, bfs, nearChasm, biomeOfSeed, flam
 import { stepHero, type HeroInput } from "../../../shared/movement";
 import { HeroBots, botClasses, botName } from "./herobots";
 import { accounts } from "../accounts";
+import { registerGame, unregisterGame } from "./registry";
 import { heroRankOf, heroRenownFor, HERO_RENOWN } from "../../../shared/constants";
 import { sanitizeProfile, type Profile } from "../../../shared/profile";
 import { owns, masteryOf, dayOf, type GameResult } from "../../../shared/progression";
@@ -163,6 +164,18 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const n = Math.floor(Number(options?.solo) || 0);
     if (n > 0) this.soloBots = Math.min(GAME.maxHeroes, n);
     this.state = new GameState();
+    // Partie publique (ouverte depuis le village) : affichée au panneau des expéditions tant qu'elle attend au salon
+    if (options?.public && !n) registerGame(this.roomId, () => {
+      const s = this.state;
+      if (s.phase !== "lobby" || this.locked || this.clients.length >= this.maxClients) return null;
+      const humans = this.humans();
+      if (!humans.length) return null;
+      return {
+        id: this.roomId, host: humans[0].name,
+        heroes: humans.filter((p) => p.role === "hero").length,
+        dm: humans.some((p) => p.role === "dm"), biome: s.biomePick,
+      };
+    });
     this.state.rg = new Reign();
     this.state.rg.build.push(...defaultBuild(this.state.doctrine));
     this.setPatchRate(PATCH_RATE_MS);
@@ -328,6 +341,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (m?.spawn && m.spawn.k in MONSTERS && isNum(m.spawn.x) && isNum(m.spawn.y)) this.spawnMonster(m.spawn.k, m.spawn.x, m.spawn.y, false);
     });
   }
+
+  onDispose() { unregisterGame(this.roomId); }
 
   // ── Connexions ───────────────────────────────────────────────
   onJoin(client: Client, options: any) {

@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/src/ui-skin.css" />
   <link rel="stylesheet" href="/src/menus.css" />
   <link rel="stylesheet" href="/src/hud.css" />
+  <link rel="stylesheet" href="/src/village.css" />
 </head>
 <body data-screen="boot" data-phase="lobby" data-role="none">
   <div id="game"></div>
@@ -31,6 +32,32 @@
     <p class="skip">Clic ou touche pour passer</p>
   </section>
 
+  <!-- ── Le village (menu principal en vue du dessus) ──── -->
+  <section id="village-ui">
+    <div class="v-top">
+      <div id="v-who" class="v-plate"></div>
+      <div class="v-right">
+        <span id="v-where" class="v-chip"></span>
+        <span id="v-online" class="v-chip"></span>
+        <button id="v-menu" class="small">Menu <kbd>Échap</kbd></button>
+      </div>
+    </div>
+    <div class="v-help"><kbd>ZQSD</kbd> marcher · <kbd>E</kbd> parler · <kbd>Entrée</kbd> discuter · <kbd>1</kbd>-<kbd>5</kbd> émotes</div>
+    <div id="v-emotes" aria-label="Émotes">
+      <button data-e="wave" title="Saluer (1)">👋</button><button data-e="laugh" title="Rire (2)">😂</button><button data-e="heart" title="Cœur (3)">❤️</button><button data-e="angry" title="Colère (4)">😠</button><button data-e="zzz" title="Sieste (5)">💤</button>
+    </div>
+    <input id="v-chat" placeholder="Dire quelque chose… (Entrée pour envoyer)" autocomplete="off" aria-label="Discuter" />
+    <div id="v-dialog" hidden>
+      <div id="vd-portrait"></div>
+      <div class="vd-body">
+        <div class="vd-head"><b id="vd-name"></b><small id="vd-role"></small></div>
+        <p id="vd-text"></p>
+        <div id="vd-choices"></div>
+        <span id="vd-more" hidden>▼</span>
+      </div>
+    </div>
+  </section>
+
   <!-- ── Menu principal ─────────────────────────────── -->
   <section id="menu" class="panel-screen">
     <div class="menu-main">
@@ -40,6 +67,7 @@
         <p class="tagline">Brisez le cœur, ou défendez-le.</p>
       </div>
       <nav class="menu-nav main" aria-label="Menu principal">
+        <button id="btn-village" class="mbtn">Retour au village</button>
         <button id="btn-create" class="mbtn">Héberger une partie</button>
         <button id="btn-show-join" class="mbtn">Rejoindre une partie</button>
         <button id="btn-solo" class="mbtn" title="Tu es le Maître du Donjon, face à trois héros-bots">Jouer seul (Maître)</button>

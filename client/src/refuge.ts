@@ -151,13 +151,18 @@ function render() {
 }
 
 export function openRefugeTab(t: Tab) { tab = t; render(); }
+let openFn: () => void = () => {};
+/** Ouvre le Refuge sur un onglet (les PNJ du village y mènent). */
+export function showRefuge(t: Tab = tab) {
+  tab = t;
+  $("rf-quip").textContent = QUIPS[Math.floor(Math.random() * QUIPS.length)];
+  $("rf-msg").textContent = "";
+  openFn();
+  render();
+}
 export function initRefuge(open: () => void) {
-  $("btn-refuge").onclick = () => {
-    $("rf-quip").textContent = QUIPS[Math.floor(Math.random() * QUIPS.length)];
-    $("rf-msg").textContent = "";
-    open();
-    render();
-  };
+  openFn = open;
+  $("btn-refuge").onclick = () => showRefuge();
   for (const t of ["tree", "mastery", "contracts", "achievements"] as Tab[]) $(`rf-tab-${t}`).onclick = () => { tab = t; $("rf-msg").textContent = ""; play("click"); render(); };
   onProfileChange(render);
 }

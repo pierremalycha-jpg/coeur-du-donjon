@@ -25,12 +25,13 @@ import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
 import { Hand, type HandPose } from "./hand";
 import { startMenuFx } from "./menufx";
-import { closeAll, initNav, openOverlay, overlayOpen } from "./nav";
+import { closeAll, initNav, openOverlay, overlayOpen, setVillageMenu } from "./nav";
 import { preloadArt, artPortrait } from "./art";
 import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Settings } from "./settings";
 import { applyLocalResult, prof, toggleStart, currentAccount, isLoggedIn, setAccountEndpoint, setRemoteProfile, onProfileChange } from "./profile";
 import { renderEndReport } from "./endreport";
-import { initRefuge } from "./refuge";
+import { initRefuge, showRefuge } from "./refuge";
+import { VillageScene } from "./village/VillageScene";
 import { owns, nodeOf, classTitle } from "../../shared/progression";
 import { initAccountUi } from "./accountui";
 import { renderEndStats, type EndStats } from "./endstats";
@@ -49,12 +50,13 @@ const client = new Client(endpoint);
 setAccountEndpoint(endpoint);
 
 const scene = new GameScene();
+const village = new VillageScene();
 new Phaser.Game({
   type: Phaser.AUTO,
   parent: "game",
   backgroundColor: "#08070a",
   scale: { mode: Phaser.Scale.RESIZE, width: window.innerWidth, height: window.innerHeight },
-  scene: [scene],
+  scene: [scene, village],
   input: { mouse: { preventDefaultWheel: true } },
 });
 
@@ -133,7 +135,7 @@ document.addEventListener("animationend", (e) => {
 });
 
 // ── Fond animé du menu et du salon ──
-startMenuFx($<HTMLCanvasElement>("menu-fx"), () => body.dataset.screen === "menu" || body.dataset.phase === "lobby");
+startMenuFx($<HTMLCanvasElement>("menu-fx"), () => body.dataset.screen === "game" && body.dataset.phase === "lobby");
 
 // ── Sons d'interface : survol et clic des boutons ──
 let lastHover: Element | null = null;
@@ -200,13 +202,14 @@ function randomName() {
   return `${A[Math.floor(Math.random() * A.length)]} ${B[Math.floor(Math.random() * B.length)]}`.slice(0, 16);
 }
 nameInput.value = localStorage.getItem("cdd-name") || randomName();
+if (!localStorage.getItem("cdd-name")) localStorage.setItem("cdd-name", nameInput.value);   // le village montre ce nom
 nameInput.onchange = () => localStorage.setItem("cdd-name", nameInput.value.trim());
 const codeInput = $<HTMLInputElement>("code");
 const params = new URLSearchParams(location.search);
 if (params.get("code")) codeInput.value = params.get("code")!;
 if (params.get("name")) nameInput.value = params.get("name")!;
 
-async function connect(mode: "create" | "join" | "solo", bots = 3) {
+async function connect(mode: "create" | "join" | "solo", bots = 3, opts: { pub?: boolean; id?: string } = {}) {
   if (!nameInput.value.trim()) nameInput.value = randomName();
   const name = currentAccount()?.name ?? nameInput.value.trim();
   if (!isLoggedIn()) localStorage.setItem("cdd-name", name);
@@ -214,8 +217,9 @@ async function connect(mode: "create" | "join" | "solo", bots = 3) {
   const token = currentAccount()?.token;
   $("menu-msg").textContent = "Connexion…";
   try {
-    if (mode === "create") room = await client.create("dungeon", { name, token });
+    if (mode === "create") room = await client.create("dungeon", { name, token, public: !!opts.pub });
     else if (mode === "solo") room = await client.create("dungeon", { name, token, solo: bots });
+    else if (opts.id) room = await client.joinById(opts.id, { name, token });
     else {
       const inv = parseInvite(codeInput.value);
       if (!inv || !inv.code) { $("menu-msg").textContent = "Colle le lien d'invitation (ou le code) de la partie."; return; }
@@ -227,6 +231,8 @@ async function connect(mode: "create" | "join" | "solo", bots = 3) {
     $("menu-msg").textContent = mode === "join"
       ? "Impossible de rejoindre : code invalide ou partie déjà lancée."
       : `Serveur injoignable (${e?.message ?? e}).`;
+    // lancé depuis le village (menu fermé) : le message passe par un toast
+    if (!body.classList.contains("vmenu")) errorToast($("menu-msg").textContent!);
     return;
   }
   $("menu-msg").textContent = "";
@@ -1603,7 +1609,7 @@ setInterval(applyHandHue, 2000);
 
 // Accès de débogage depuis la console du navigateur : cdd.scene, cdd.room
 preloadArt();
-(window as any).cdd = { scene, get room() { return room; } };
+(window as any).cdd = { scene, village, get room() { return room; } };
 
 // ── Démarrage : intro du studio puis menu ; lien « auto » = on rejoint tout de suite ──
 setToast((m) => toast(m));
@@ -1617,6 +1623,27 @@ initNav({
 });
 initAccountUi();
 initRefuge(() => openOverlay("refuge"));
+
+// ── Le village : le menu principal, en vue du dessus ──
+village.setup(client, {
+  host: (pub) => connect("create", 3, { pub }),
+  joinCode: () => { setVillageMenu(true); $("btn-show-join").click(); },
+  joinGame: (id) => connect("join", 3, { id }),
+  solo: (n) => connect("solo", n),
+  refuge: (t) => showRefuge(t),
+  howto: () => openOverlay("howto"),
+  settings: () => openOverlay("settings"),
+  account: () => openOverlay("account"),
+  blocked: () => overlayOpen() || body.classList.contains("vmenu") || body.dataset.screen !== "menu",
+  menu: () => setVillageMenu(true),
+});
+const syncVillage = () => village.setLive(body.dataset.screen === "menu");
+new MutationObserver(syncVillage).observe(body, { attributes: true, attributeFilter: ["data-screen"] });
+syncVillage();
+// un autre nom, un compte qui change : le village le montre aux autres
+nameInput.addEventListener("change", () => village.renamed());
+let lastAcc = currentAccount()?.name ?? "";
+onProfileChange(() => { const a = currentAccount()?.name ?? ""; if (a !== lastAcc) { lastAcc = a; village.renamed(); } });
 // un achat au Refuge, un compte qui change : le serveur du salon reçoit le profil à jour
 onProfileChange(() => { if (room) sendProfile(); });
 void loadFonts();
