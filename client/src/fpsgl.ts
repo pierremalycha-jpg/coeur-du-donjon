@@ -389,9 +389,10 @@ export class FpsGL {
       gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, S, S, layers.length, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
       gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
       // textures lisses : filtrage bilinéaire et mipmaps (le décor ne « fourmille » plus au loin)
-      // texels nets de près (PS1), mipmaps au loin pour éviter le fourmillement
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      // décor lissé (bilinéaire + mipmaps) : il se distingue des sprites nets, cernés de noir
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      if (this.aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, this.aniso, 4);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
     }

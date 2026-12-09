@@ -838,7 +838,8 @@ export class FpsMode {
       if (sp && img.texture.key === "potion" && (img as any).tintTopLeft === 0xff3048) { sp.bright = true; sp.aura = 0xff3048; lights.push({ x: img.x, y: img.y, r: 1.6 * TILE, k: 0.5 }); }
       // un coffre se repère de loin : petite lueur autour et reflets (dessinés par l'interface)
       if (sp && img.texture.key === "chest") {
-        sp.size = Math.max(sp.size ?? 0, 0.5);
+        // un peu plus petit qu'un monstre : on ne confond pas un coffre avec un ennemi
+        sp.size = Math.min(0.62, Math.max(0.42, (sp.size ?? 0.5) * 0.78));
         lights.push({ x: img.x, y: img.y, r: 2 * TILE, k: 0.45 });
       }
       // coffre doré de la salle au trésor : il brille
@@ -852,7 +853,8 @@ export class FpsMode {
       const sp = add(v.img, v.rx, v.ry, { z: v.z / TILE });
       if (!sp) return;
       const key = v.img.texture.key;
-      sp.size = key === "barrel" ? 0.5 : key === "candle" ? 1.05 : key === "urn" ? 0.55 : 0.45;
+      // caisses, tonneaux, urnes : plus petits que les monstres (lisibilité)
+      sp.size = key === "barrel" ? 0.4 : key === "candle" ? 1.05 : key === "urn" ? 0.44 : 0.36;
       sp.flip = false;
       // posé au sol : ombre de contact et léger enfoncement (sinon l'objet semble flotter)
       if (v.z <= 3) { sp.z = -0.02; decals.push({ x: v.rx, y: v.ry - 2, r: key === "candle" ? 7 : 10, color: 0x000000, a: 0.6 }); }
@@ -899,7 +901,8 @@ export class FpsMode {
       if (sp && v.img.texture.key === "gold") sp.size = 0.35;
       if (sp && f?.kind === "well") { lights.push({ x: f.x, y: f.y, r: (f.v >= 1 ? 3.5 : 2) * TILE, k: f.v >= 1 ? 0.6 : 0.3 }); }
       if (f?.kind === "lever" && f.v < 2 && near(f.x, f.y, 24)) this.beams.push({ x: f.x, y: f.y });
-      for (const d of v.deco) add(d);
+      // mobilier des salles (tombeaux, braseros, étagères…) : un peu plus petit que les monstres
+      for (const d of v.deco) { const ds = add(d); if (ds?.size) ds.size *= 0.8; }
       if (v.glow.visible && near(v.glow.x, v.glow.y)) lights.push({ x: v.glow.x, y: v.glow.y, r: v.glow.displayWidth / 2, k: 0.5 * v.glow.alpha });
     });
     // Salles annexées : l'autel du Maître luit à la couleur de sa fonction ; cercle de purification au sol
