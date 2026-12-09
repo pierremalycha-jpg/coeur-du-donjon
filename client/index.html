@@ -43,6 +43,7 @@
         <button id="btn-create" class="mbtn">Héberger une partie</button>
         <button id="btn-show-join" class="mbtn">Rejoindre une partie</button>
         <button id="btn-solo" class="mbtn" title="Tu es le Maître du Donjon, face à trois héros-bots">Jouer seul (Maître)</button>
+        <button id="btn-refuge" class="mbtn">Le Refuge</button>
         <button id="btn-menu-howto" class="mbtn">Comment jouer</button>
         <button id="btn-menu-settings" class="mbtn">Options</button>
         <button id="btn-quit" class="mbtn desktop-only">Quitter</button>
@@ -218,6 +219,22 @@
   </div>
 
   <!-- ── Options ─────────────────────────────────────── -->
+  <div id="refuge" class="overlay deep">
+    <div class="card">
+      <header class="deep-head"><h2>Le Refuge</h2><span id="rf-shards" class="rf-shards"></span><button id="rf-close" class="small back">Retour</button></header>
+      <p id="rf-quip" class="rf-quip"></p>
+      <div class="rf-tabs" role="tablist">
+        <button id="rf-tab-tree" class="tab" type="button" role="tab">Arbre des Ténèbres</button>
+        <button id="rf-tab-mastery" class="tab" type="button" role="tab">Maîtrises</button>
+        <button id="rf-tab-contracts" class="tab" type="button" role="tab">Contrats</button>
+        <button id="rf-tab-achievements" class="tab" type="button" role="tab">Hauts faits</button>
+      </div>
+      <p id="rf-msg" class="rf-msg" role="status"></p>
+      <div id="rf-body" class="rf-body"></div>
+      <p id="rf-where" class="set-note"></p>
+    </div>
+  </div>
+
   <div id="account" class="overlay deep">
     <div class="card">
       <header class="deep-head"><h2>Compte</h2><button id="acc-close" class="small back">Retour</button></header>

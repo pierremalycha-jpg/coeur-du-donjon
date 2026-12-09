@@ -11,7 +11,8 @@
 //  reprises une fois, puis laissées en place (retour en arrière possible).
 // ─────────────────────────────────────────────────────────────
 import { dmStartValid } from "../../shared/constants";
-import { applyResult, blankProfile, fromLegacy, sanitizeProfile, type GameResult, type Profile } from "../../shared/profile";
+import { blankProfile, buyNode, fromLegacy, sanitizeProfile, settle, type GameResult, type Profile, type SettleReport } from "../../shared/profile";
+import { BUY_ERROR } from "../../shared/progression";
 
 const LOCAL = "cdd-profile", ACC = "cdd-account";
 const readJson = (k: string): unknown => { try { return JSON.parse(localStorage.getItem(k) ?? "null"); } catch { return null; } };
@@ -49,15 +50,13 @@ const listeners: (() => void)[] = [];
 export const onProfileChange = (fn: () => void) => { listeners.push(fn); };
 const changed = () => { for (const f of listeners) f(); };
 
-// ── Invité : gains calculés par le client, comme avant les comptes ──
-/** Ajoute la renommée d'une partie de Maître (invité seulement : un compte est crédité par le serveur). */
-export function addRenown(v: number, won: boolean) {
-  if (account) return;
-  local = applyResult(local, { role: "dm", renown: v, won }); saveLocal(); changed();
-}
-export function addHeroRenown(v: number, won: boolean, cls: string) {
-  if (account) return;
-  local = applyResult(local, { role: "hero", renown: v, won, cls }); saveLocal(); changed();
+// ── Invité : le serveur envoie le résultat de la partie, le navigateur l'applique (même calcul que pour un compte) ──
+/** Applique une partie terminée au profil de ce navigateur (invité seulement : un compte est crédité par le serveur). */
+export function applyLocalResult(r: GameResult, day: string): { before: Profile; after: Profile; report: SettleReport } | null {
+  if (account) return null;
+  const before = local, out = settle(local, r, day);
+  local = out.profile; saveLocal(); changed();
+  return { before, after: local, report: out.report };
 }
 /** Coche ou décoche un talent de départ (le plus ancien cède sa place si tous les emplacements sont pris). */
 export function toggleStart(id: string, slots: number) {
@@ -104,6 +103,17 @@ export async function register(name: string, password: string, importLocal: bool
     return { ok: true };
   } catch (e: any) { return { ok: false, message: offline(e) }; }
 }
+/** Achète un nœud de l'Arbre des Ténèbres (compte : sur le serveur ; invité : dans ce navigateur). */
+export async function buy(id: string): Promise<AccountReply> {
+  if (!account) {
+    const out = buyNode(local, id);
+    if ("error" in out) return { ok: false, message: BUY_ERROR[out.error] };
+    local = out.profile; saveLocal(); changed();
+    return { ok: true };
+  }
+  try { remote = sanitizeProfile((await call("buy", { id })).profile); changed(); return { ok: true }; }
+  catch (e: any) { return { ok: false, message: offline(e) }; }
+}
 export async function logout() {
   if (account) await call("logout", {}).catch(() => { /* jeton déjà oublié côté serveur : sans importance */ });
   account = null; remote = null;
@@ -124,4 +134,4 @@ export function setRemoteProfile(p: unknown) {
   if (!account) return;
   remote = sanitizeProfile(p); changed();
 }
-export type { GameResult, Profile };
+export type { GameResult, Profile, SettleReport };

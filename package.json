@@ -35,7 +35,8 @@
     "test:mouvement": "tsx tools/test-mouvement.ts",
     "test:inventaire": "tsx tools/test-inventaire.ts",
     "test:tenebres": "tsx tools/test-tenebres.ts",
-    "test:comptes": "tsx tools/test-comptes.ts"
+    "test:comptes": "tsx tools/test-comptes.ts",
+    "test:progression": "tsx tools/test-progression.ts"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",

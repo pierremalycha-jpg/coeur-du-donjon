@@ -175,3 +175,18 @@ Le jeu se découvre seul, dans une autre langue, avec un menu complet : il est p
   sont gardés par le serveur qui sert le jeu. Pour qu'un compte suive le joueur quand un ami héberge la partie sur son PC,
   il faut un serveur permanent avec un stockage durable (Render payant avec disque, petit VPS, ou base de données),
   et que les parties hébergées lui envoient les résultats. À décider : où l'héberger, et à quel coût.
+  *Reporté le 09/12 : on reste sur une sauvegarde locale (navigateur, ou fichier du serveur qui héberge).*
+
+**Phase 2 (9 décembre 2026)**
+
+- [x] 2.1 Le Refuge : écran du menu principal (Arbre des Ténèbres, Maîtrises, Contrats, Hauts faits), avec Grinche, comptable du donjon
+- [ ] 2.1 bis Décor du Refuge qui change avec les déblocages (art PixelLab à produire)
+- [x] 2.2 Maîtrise de classe : niveaux 1 à 20 (≈ 25 parties par classe), titres de classe, Éclats par niveau, affichée au salon
+- [ ] 2.2 bis Compétences et passifs alternatifs aux paliers de maîtrise (nouveau code de combat et animations par classe)
+- [x] 2.3 Arbre des Ténèbres : Liche, Reine araignée, Seigneur de guerre, Marquer une proie, Sabotage, Ténèbres ; 12 rangs de Maître ; verrous vérifiés par le serveur
+- [ ] 2.3 bis Variantes de monstres et de pièges, apparences du gantelet et du trône
+- [x] 2.4 Éclats du cœur
+- [x] 2.5 Contrats du jour (3 par camp) et 22 hauts faits
+- [ ] 2.6 Collection (codex à remplir, bestiaire) : il faut d'abord compter les monstres vaincus par sorte
+- **À surveiller** : la simulation de 200 parties laisse environ 6 400 Éclats inutilisés à la fin. L'arbre attend
+  de nouveaux nœuds (2.2 bis, 2.3 bis, Phase 4) pour donner de la valeur aux Éclats sur la durée.

@@ -28,7 +28,10 @@ import { startMenuFx } from "./menufx";
 import { closeAll, initNav, openOverlay, overlayOpen } from "./nav";
 import { preloadArt, artPortrait } from "./art";
 import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Settings } from "./settings";
-import { addRenown, prof, toggleStart, addHeroRenown, currentAccount, isLoggedIn, setAccountEndpoint, setRemoteProfile } from "./profile";
+import { applyLocalResult, prof, toggleStart, currentAccount, isLoggedIn, setAccountEndpoint, setRemoteProfile, onProfileChange } from "./profile";
+import { renderEndReport } from "./endreport";
+import { initRefuge } from "./refuge";
+import { owns, nodeOf, classTitle } from "../../shared/progression";
 import { initAccountUi } from "./accountui";
 import { renderEndStats, type EndStats } from "./endstats";
 import { loadFonts } from "./fonts";
@@ -244,32 +247,18 @@ function onJoined(r: Room<any, any>) {
   scene.attach(r);
   r.onMessage("err", (m: any) => errorToast(m.m));
   r.onMessage("fx", (m: any) => onFx(m));
-  r.onMessage("renown", (m: any) => {
-    // fin de partie : la renommée gagnée rejoint le profil du Maître (gardé dans ce navigateur)
-    // (avec un compte, c'est le serveur qui crédite : on attend le message « profile » pour afficher)
-    const before = prof().dm.xp;
-    addRenown(m.v, !!m.won);
-    lastRenown = { before, ...m };
-    if (!isLoggedIn()) renderRenown();
+  r.onMessage("renown", () => { /* renommée du Maître : désormais dans « result » / « profile » */ });
+  r.onMessage("stats", (m: EndStats) => { lastStats = m; renderBoard(); });
+  // Fin de partie, invité : le serveur envoie le résultat, ce navigateur l'applique à son profil
+  r.onMessage("result", (m: any) => {
+    const out = applyLocalResult(m.result, m.day);
+    if (out) { lastEnd = { r: m.result, ...out }; renderRenown(); }
   });
-  r.onMessage("stats", (m: EndStats) => {
-    lastStats = m; renderBoard();
-    // Renommée du héros : gardée dans ce navigateur, de partie en partie
-    const mine = m.heroes.find((h) => h.id === r.sessionId);
-    if (mine && !mine.bot && !isLoggedIn()) {
-      const before = prof().hero.xp, won = m.winner === "heroes", v = heroRenownFor(mine, won);
-      addHeroRenown(v, won, mine.cls);
-      renderHeroRenown(before, v, mine, won);
-    }
-  });
-  // Compte : le serveur a crédité la partie et renvoie le profil d'avant et d'après
+  // Fin de partie, compte : le serveur a crédité la partie et renvoie le profil d'avant et d'après
   r.onMessage("profile", (m: any) => {
     setRemoteProfile(m.after);
-    if (m.gain?.role === "dm") { if (lastRenown) lastRenown.before = m.before.dm.xp; renderRenown(); }
-    else if (m.gain?.role === "hero") {
-      const mine = lastStats?.heroes.find((h) => h.id === r.sessionId);
-      if (mine) renderHeroRenown(m.before.hero.xp, m.gain.renown, mine, !!m.gain.won);
-    }
+    lastEnd = { r: m.result, before: m.before, after: m.after, report: m.report };
+    renderRenown();
   });
   sendProfile(r);
   // Coupure réseau : le SDK se reconnecte tout seul (le serveur garde la place 20 s).
@@ -297,37 +286,15 @@ function renderBoard() {
   // la fiche détaillée remplace la liste sommaire des joueurs
   $("end-stats").hidden = !!lastStats;
 }
-let lastRenown: { before: number; v: number; lvl: number; kos: number; won: boolean } | null = null;
+let lastEnd: { r: any; before: any; after: any; report: any } | null = null;
+let endShown: unknown = null;
 let profileSentAt = 0;
 function sendProfile(r: Room<any, any> | null = room) {
   profileSentAt = performance.now();
   r?.send("dmprofile", { xp: prof().dm.xp, start: prof().dm.start });
   r?.send("hprofile", { rank: heroRankOf(prof().hero.xp) });
-}
-/** Écran de fin, côté héros : Renommée gagnée, titre, légendaires débloqués. */
-/** Ligne commune aux deux écrans de fin : ce qui reste avant le prochain palier, et un mot pour les invités. */
-function nextStep(left: number, title: string | undefined) {
-  const guest = isLoggedIn() ? "" : `<span class="step guest">Progression gardée dans ce navigateur seulement : crée un compte (menu principal) pour la garder.</span>`;
-  return (title ? `<span class="step">Encore ${left} de renommée pour « ${title} »</span>` : `<span class="step">Rang maximal atteint.</span>`) + guest;
-}
-function renderHeroRenown(before: number, v: number, h: { levers: number; kills: number; heart: number; cls?: string }, won: boolean) {
-  const box = $("end-renown");
-  const H = HERO_RENOWN, r0 = heroRankOf(before), r1 = heroRankOf(prof().hero.xp), next = H.ranks[r1 + 1];
-  const parts = [`partie +${H.base}`];
-  if (h.levers) parts.push(`${h.levers} levier${h.levers > 1 ? "s" : ""} +${H.perLever * h.levers}`);
-  if (h.kills) parts.push(`${h.kills} monstres +${Math.round(H.perKill * Math.min(h.kills, H.maxKills))}`);
-  if (h.heart) parts.push(`cœur +${Math.round(H.perHeart * h.heart)}`);
-  if (won) parts.push(`victoire +${H.win}`);
-  const pct = (xp: number) => next ? Math.max(0, (100 * (xp - H.ranks[r1])) / (next - H.ranks[r1])) : 100;
-  box.innerHTML = `<b>Renommée +${v}</b><small>${parts.join(" · ")}</small>`
-    + `<div class="bar xp"><div style="width:${r1 > r0 ? 0 : pct(before)}%"></div></div>`
-    + `<span style="color:${H.colors[r1]}">${H.titles[r1]} — ${prof().hero.xp}${next ? ` / ${next}` : ""}</span>`
-    + nextStep(next ? next - prof().hero.xp : 0, next ? H.titles[r1 + 1] : undefined)
-    + (h.cls && h.cls in prof().classes ? `<span class="step">Maîtrise ${classOf(h.cls).name} : ${prof().classes[h.cls as HeroClass].games} partie(s)</span>` : "")
-    + (r1 > r0 ? `<span class="rankup">Nouveau titre : ${H.titles[r1]} !${legendaryCount(r1) > legendaryCount(r0) ? " Un nouveau légendaire de chaque sorte rejoint la réserve." : ""}</span>` : "");
-  const fill = box.querySelector<HTMLElement>(".bar > div")!;
-  requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = `${pct(prof().hero.xp)}%`; }));
-  if (r1 > r0) window.setTimeout(() => play("lvl"), 1400);
+  // invité : le profil complet (déblocages, maîtrise) ; un compte est lu sur le serveur, qui ignore ce message
+  if (!isLoggedIn()) r?.send("prof", prof());
 }
 const talIcon = (id: string, cls = "") => `<img class="${cls}" src="/ui/talents/${id}.png" alt="" title="${TALENTS[id]?.name} — ${TALENTS[id]?.desc}">`;
 let metaKey = "";
@@ -366,22 +333,13 @@ function renderMeta(me: any) {
     ? "Joue une partie en Maître pour gagner de la renommée et débloquer tes premiers talents de départ."
     : `Talents de départ : ${prof().dm.start.length}/${R.slots} choisi${R.slots > 1 ? "s" : ""} (acquis dès le début de la partie).`;
 }
+/** Écran de fin : ce que la partie a rapporté (une seule fois par partie : les barres et les sons ne rejouent pas). */
 function renderRenown() {
   const box = $("end-renown");
-  if (!lastRenown) { box.replaceChildren(); return; }
-  const m = lastRenown, r0 = dmRankOf(m.before), r1 = dmRankOf(prof().dm.xp), R = DM_RANKS[r1], next = DM_RANKS[r1 + 1];
-  const parts = [`partie +${RENOWN.base}`, `niveau ${m.lvl} +${RENOWN.perLevel * (m.lvl - 1)}`, `${m.kos} K.O. +${RENOWN.perKo * Math.min(m.kos, 20)}`];
-  if (m.won) parts.push(`victoire +${RENOWN.win}`);
-  const pct = (xp: number) => next ? Math.max(0, (100 * (xp - R.xp)) / (next.xp - R.xp)) : 100;
-  box.innerHTML = `<b>Renommée +${m.v}</b><small>${parts.join(" · ")}</small>`
-    + `<div class="bar xp"><div style="width:${r1 > r0 ? 0 : pct(m.before)}%"></div></div>`
-    + `<span>${R.title} — ${prof().dm.xp}${next ? ` / ${next.xp}` : ""}</span>`
-    + nextStep(next ? next.xp - prof().dm.xp : 0, next?.title)
-    + (r1 > r0 ? `<span class="rankup">Nouveau titre : ${R.title} !${R.unlock.length ? " Talents de départ débloqués : " + DM_RANKS.slice(r0 + 1, r1 + 1).flatMap((x) => x.unlock).map((id) => TALENTS[id].name).join(", ") + "." : ""}</span>` : "");
-  // la barre se remplit une fois l'écran de fin posé
-  const fill = box.querySelector<HTMLElement>(".bar > div")!;
-  requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = `${pct(prof().dm.xp)}%`; }));
-  if (r1 > r0) window.setTimeout(() => play("dmlvl"), 1400);
+  if (!lastEnd) { box.replaceChildren(); endShown = null; return; }
+  if (endShown === lastEnd) return;
+  endShown = lastEnd;
+  renderEndReport(box, lastEnd.r, lastEnd.before, lastEnd.after, lastEnd.report, !isLoggedIn());
 }
 
 // ── Salon ────────────────────────────────────────────────────
@@ -441,7 +399,7 @@ function renderLobby(s: any) {
   const heroes = $("list-heroes"), dm = $("list-dm"), none = $("list-none");
   let nh = 0, nd = 0, key = "";
   s.players.forEach((p: any, id: string) => {
-    key += `${id}:${p.role}:${p.cls}:${p.color}:${p.name}:${p.dmRank}:${p.hRank}:${[...p.dmStart].join()}:${p.ready}|`;
+    key += `${id}:${p.role}:${p.cls}:${p.color}:${p.name}:${p.dmRank}:${p.hRank}:${p.mastery}:${[...p.dmStart].join()}:${p.ready}|`;
     if (p.role === "hero") nh++; else if (p.role === "dm") nd++;
   });
   if (key !== lobbyKey) {
@@ -452,6 +410,13 @@ function renderLobby(s: any) {
       if (p.ready || p.bot) { li.classList.add("ready"); li.title = "Prêt"; }
       if (p.role === "hero") {
         li.append(` — ${classOf(p.cls).name}`);
+        // maîtrise de la classe (phase 2) et son titre
+        if (!p.bot && p.mastery > 1) {
+          const m = document.createElement("small"); m.className = "lmastery";
+          const t = classTitle(p.cls, p.mastery);
+          m.textContent = ` · maîtrise ${p.mastery}${t ? ` (${t})` : ""}`;
+          li.append(m);
+        }
         // titre de Renommée (vision C11-B)
         const tt = document.createElement("small"); tt.textContent = ` · ${HERO_RENOWN.titles[p.hRank] ?? HERO_RENOWN.titles[0]}`;
         tt.style.color = HERO_RENOWN.colors[p.hRank] ?? HERO_RENOWN.colors[0];
@@ -538,7 +503,12 @@ const docPick = DOCTRINE_IDS.map((k) => {
 });
 function renderDocPick(s: any, me: any) {
   const k = (isDoctrine(s.doctrine) ? s.doctrine : "necro") as DoctrineKind;
-  for (const c of docPick) { c.el.classList.toggle("sel", c.k === k); c.el.disabled = me?.role !== "dm"; }
+  for (const c of docPick) {
+    c.el.classList.toggle("sel", c.k === k); c.el.disabled = me?.role !== "dm";
+    const lock = lockOf("doctrine", c.k);
+    markLock(c.el, lock, me?.role === "dm");
+    c.el.title = me?.role === "dm" && lock ? lock : "";
+  }
   const D = DOCTRINES[k];
   const html = `<b>${D.name}</b> — ${D.passive} Pouvoir (J) : ${D.spells.map((x) => SPELLS[x as SpellKind].name).join(", ")}. <i>Faiblesse : ${D.weak}</i>`;
   if ($("doc-desc").innerHTML !== html) $("doc-desc").innerHTML = html;
@@ -550,7 +520,7 @@ function renderBuildPick(s: any, me: any) {
   const dm = me?.role === "dm";
   const pool = powerPool(s.doctrine), build = buildOf(s);
   const cur = buildDraft ?? build;
-  const key = pool.join() + "|" + cur.join() + "|" + dm;
+  const key = pool.join() + "|" + cur.join() + "|" + dm + "|" + prof().unlocks.join();
   if (key === buildKey) return;
   buildKey = key;
   const box = $("build-pick");
@@ -562,6 +532,9 @@ function renderBuildPick(s: any, me: any) {
     el.innerHTML = `<img src="/ui/powers/${k}.png" alt=""><span>${SPELLS[k].name} <kbd>${POWER_KEYS[k].toUpperCase()}</kbd></span>`;
     setTip(el, powerAbility(k, POWER_KEYS[k]));
     el.disabled = !dm;
+    const lock = lockOf("power", k);
+    markLock(el, lock, dm);
+    if (dm && lock) { el.title = lock; el.onclick = () => { errorToast(lock); play("error"); }; box.append(el); continue; }
     el.onclick = () => {
       let next = [...cur];
       if (next.includes(k)) next = next.filter((x) => x !== k);
@@ -598,10 +571,25 @@ function renderTimePick(s: any, me: any) {
 const WAVE_TITLE = `Invasion : une meute de pillards sort d'un terrier et court vers la sortie du donjon (${packSize(1)} pillards, +${INVASION.packPerHero} par héros en plus). Lâche-la loin de la porte. Si assez de pillards s'échappent, le monde extérieur est envahi et tu gagnes. Une meute toutes les ${invasionCd(DURATIONS[0] * 60)} à ${invasionCd(DURATIONS[DURATIONS.length - 1] * 60)} s selon la durée de la partie. Quand la chambre du cœur s'ouvre, elle devient une horde de squelettes qui charge les héros.`;
 const RUSH_TITLE = `Assaut final : une horde de ${packSize(1)} squelettes (+${INVASION.packPerHero} par héros en plus) surgit et charge les héros. Elle peut sortir plus près d'eux que d'habitude.`;
 
+/** Ce choix est-il verrouillé pour moi (Arbre des Ténèbres) ? Rend l'explication, ou "" s'il est libre. */
+function lockOf(kind: "boss" | "doctrine" | "power", ref: string): string {
+  if (owns(prof().unlocks, kind, ref)) return "";
+  const n = nodeOf(`${kind}:${ref}`);
+  return n ? `À débloquer au Refuge (Arbre des Ténèbres) : rang ${n.rank + 1} et ${n.cost} Éclats du cœur.` : "";
+}
+function markLock(el: HTMLElement, lock: string, mine: boolean) {
+  el.classList.toggle("lockd", mine && !!lock);
+  if (mine && lock) el.dataset.lock = lock; else delete el.dataset.lock;
+}
 function renderBossPick(s: any, me: any) {
   const k = (isBoss(s.bossKind) ? s.bossKind : "boss") as BossKind;
   const canPick = me?.role === "dm";
-  for (const c of [...bossPick, ...dmBoss]) { c.el.classList.toggle("sel", c.k === k); c.el.disabled = !canPick; }
+  for (const c of [...bossPick, ...dmBoss]) {
+    c.el.classList.toggle("sel", c.k === k); c.el.disabled = !canPick;
+    const lock = lockOf("boss", c.k);
+    markLock(c.el, lock, canPick);
+    c.el.title = canPick && lock ? `${MONSTERS[c.k].name} — ${lock}` : `${MONSTERS[c.k].name} — ${BOSS_INFO[c.k].desc}`;
+  }
   $("boss-desc").innerHTML = `<b>${MONSTERS[k].name}</b> — ${BOSS_INFO[k].desc}`;
 }
 
@@ -1172,7 +1160,7 @@ function updateHud() {
         s.players.forEach((p: any) => { if (p.role === "dm") who = `${p.name}, ${DM_RANKS[p.dmRank]?.title ?? "Maître"}`; });
         banner(`Le Maître prépare ses pièges…<small>${who || lieu}</small>`, 0);
       }
-      lastRenown = null; renderRenown();
+      lastEnd = null; renderRenown();
       lastStats = null; renderBoard();
     }
     if (s.phase === "end") showEnd(s);
@@ -1608,7 +1596,7 @@ function handFrame() {
 }
 requestAnimationFrame(handFrame);
 // La gemme du gantelet change de couleur avec le rang du Maître
-const HAND_HUES = [0, 0, -60, -60, 55, 55, 130];
+const HAND_HUES = [0, 0, -60, -60, 55, 55, 130, 130, 170, 170, 210, 250];
 const applyHandHue = () => body.style.setProperty("--hand-hue", `${HAND_HUES[dmRankOf(prof().dm.xp)] ?? 0}deg`);
 applyHandHue();
 setInterval(applyHandHue, 2000);
@@ -1628,6 +1616,9 @@ initNav({
   role: () => body.dataset.role ?? "none",
 });
 initAccountUi();
+initRefuge(() => openOverlay("refuge"));
+// un achat au Refuge, un compte qui change : le serveur du salon reçoit le profil à jour
+onProfileChange(() => { if (room) sendProfile(); });
 void loadFonts();
 boot();
 if (params.get("auto") && params.get("code")) void connect("join");

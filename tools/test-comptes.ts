@@ -30,7 +30,7 @@ check("nom trop court refusé", (await api("register", { name: "ab", password: "
 check("nom avec balise refusé", (await api("register", { name: "<b>x</b>", password: "secret123" })).status === 400);
 check("mot de passe trop court refusé", (await api("register", { name: dmName, password: "123" })).status === 400);
 const reg = await api("register", { name: dmName, password: "secret123" });
-check(`création de « ${dmName} » (profil vierge)`, reg.status === 200 && typeof reg.data.token === "string" && reg.data.profile.dm.xp === 0 && reg.data.profile.v === 1);
+check(`création de « ${dmName} » (profil vierge)`, reg.status === 200 && typeof reg.data.token === "string" && reg.data.profile.dm.xp === 0 && reg.data.profile.v === 2);
 check("même nom en majuscules : déjà pris", (await api("register", { name: dmName.toUpperCase(), password: "autre123" })).status === 409);
 check("mauvais mot de passe refusé", (await api("login", { name: dmName, password: "faux" })).status === 401);
 check("compte inconnu : même réponse", (await api("login", { name: "Personne Ici", password: "secret123" })).status === 401);
@@ -81,11 +81,16 @@ while (s.phase !== "end") await sleep(100);
 await sleep(400);
 const pd = profiles.dm[0], ph = profiles.hero[0];
 const want = renownFor(s.dmLevel, s.dmKos, true);
-check(`Maître crédité : +${pd?.gain.renown} (attendu ${want}), ${pd?.before.dm.xp} → ${pd?.after.dm.xp}, 1 partie, 1 victoire`,
-  profiles.dm.length === 1 && pd.gain.renown === want && pd.after.dm.xp === want && pd.after.dm.games === 1 && pd.after.dm.wins === 1);
-check(`héros crédité : +${ph?.gain.renown}, ${ph?.before.hero.xp} → ${ph?.after.hero.xp}, maîtrise du mage ${ph?.before.classes.mage.games} → ${ph?.after.classes.mage.games} parties`,
-  profiles.hero.length === 1 && ph.gain.renown > 0 && ph.after.hero.xp === 300 + ph.gain.renown && ph.after.classes.mage.games === 5 && ph.after.hero.wins === 2);
+check(`Maître crédité : +${pd?.result.renown} (attendu ${want}), ${pd?.before.dm.xp} → ${pd?.after.dm.xp}, 1 partie, 1 victoire`,
+  profiles.dm.length === 1 && pd.result.renown === want && pd.after.dm.xp === want && pd.after.dm.games === 1 && pd.after.dm.wins === 1);
+check(`héros crédité : +${ph?.result.renown}, ${ph?.before.hero.xp} → ${ph?.after.hero.xp}, maîtrise du mage ${ph?.before.classes.mage.games} → ${ph?.after.classes.mage.games} parties`,
+  profiles.hero.length === 1 && ph.result.renown > 0 && ph.after.hero.xp === 300 + ph.result.renown && ph.after.classes.mage.games === 5 && ph.after.hero.wins === 2);
 check("le serveur garde le profil crédité", (await api("me", undefined, dmToken)).data.profile.dm.xp === want);
+check(`Éclats crédités par le serveur : +${pd?.report.shardsTotal} (${pd?.report.shards.map((x: any) => x.label).join(", ")})`,
+  pd.report.shardsTotal >= 35 && pd.after.shards === pd.report.shardsTotal && pd.report.achievements.includes("first-dm-win"));
+const early = await api("buy", { id: "boss:lich" }, dmToken);
+check(`achat trop tôt refusé par le serveur : « ${early.data.message} »`, early.status === 400);
+check("achat sans jeton refusé", (await api("buy", { id: "power:curse" })).status === 401);
 await hero.leave(); await dm.leave();
 
 // ── Sauvegarde sur disque ──

@@ -121,8 +121,33 @@ Code : `shared/profile.ts` (profil versionné, gains), `server/src/accounts.ts`
 `client/src/accountui.ts`. Test : `npm run test:comptes -- http://localhost:2567 <dossier CDD_DATA>`
 (serveur lancé avec `CDD_TEST=1 CDD_DATA=<dossier jetable>`).
 
-La suite (Refuge, maîtrise de classe, déblocages, contrats, univers…) est
-décrite dans [ROADMAP.md](ROADMAP.md).
+### Le Refuge : progression d'une partie à l'autre
+
+Le bouton **Le Refuge** du menu principal rassemble la progression (règles
+dans `shared/progression.ts`, rythme calé sur une centaine de parties). On y
+progresse en **options**, jamais en puissance brute :
+
+- **Arbre des Ténèbres** (Maître) : la Liche, la Reine araignée, la doctrine
+  Seigneur de guerre et les pouvoirs Marquer une proie, Sabotage et Ténèbres
+  s'achètent avec des **Éclats du cœur**, une fois le rang de Maître requis
+  atteint. Au départ : le Gardien, le Nécromant, Gel, Bourrasque et le pouvoir
+  de la doctrine. Le serveur refuse au salon ce qui n'est pas débloqué.
+- **Rangs** : 12 rangs de Maître (jusqu'à 11 000 de renommée) et 10 titres de
+  héros (jusqu'à 6 000).
+- **Maîtrise de classe** : niveaux 1 à 20 par classe (environ 25 parties), un
+  titre de classe aux niveaux 5, 10, 15 et 20, affiché au salon.
+- **Éclats du cœur** : par partie, victoire, première partie du jour, niveau de
+  maîtrise, rang de Maître, contrat rempli, haut fait.
+- **Contrats du jour** : 3 par camp, les mêmes pour tout le monde ce jour-là,
+  renouvelés à minuit.
+- **Hauts faits** : 22, dont des cachés.
+
+L'écran de fin détaille la renommée, la maîtrise, les Éclats gagnés ligne à
+ligne, les contrats remplis et les hauts faits. Test :
+`npm run test:progression` (règles seules), ou
+`npm run test:progression -- http://localhost:2567` (serveur `CDD_TEST=1`).
+
+La suite est décrite dans [ROADMAP.md](ROADMAP.md).
 
 > **Note** : plusieurs sections ci-dessous datent d'avant la simplification du
 > 07/12 et la vue à la première personne (sorts Ténèbres / Malédiction /

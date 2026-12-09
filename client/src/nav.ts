@@ -13,7 +13,7 @@
 import { menuBurst, menuCam } from "./menufx";
 import { play } from "./sfx";
 
-type Overlay = "pause" | "settings" | "howto" | "account";
+type Overlay = "pause" | "settings" | "howto" | "account" | "refuge";
 const body = document.body;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const stack: Overlay[] = [];
@@ -75,7 +75,7 @@ export function closeOverlay() {
       stack.pop();
       el.classList.remove("show", "descend");
       body.classList.remove("deep");
-      const back = id === "settings" ? "btn-menu-settings" : id === "account" ? "btn-account" : "btn-menu-howto";
+      const back = id === "settings" ? "btn-menu-settings" : id === "account" ? "btn-account" : id === "refuge" ? "btn-refuge" : "btn-menu-howto";
       $(back).focus({ preventScroll: true });
     });
     return;
@@ -145,7 +145,8 @@ export function initNav(h: NavHooks) {
   // clic sur le fond sombre d'une fenêtre (en jeu) : on la ferme
   $("btn-account").onclick = () => openOverlay("account");
   $("acc-close").onclick = () => closeOverlay();
-  for (const id of ["pause", "settings", "howto", "account"] as Overlay[]) {
+  $("rf-close").onclick = () => closeOverlay();
+  for (const id of ["pause", "settings", "howto", "account", "refuge"] as Overlay[]) {
     $(id).addEventListener("pointerdown", (e) => { if (e.target === $(id) && !$(id).classList.contains("descend")) closeOverlay(); });
   }
 

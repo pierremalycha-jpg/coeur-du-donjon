@@ -26,7 +26,9 @@ import { CHASM, FLOOR, GATE, WALL, Grid, LAVA, bfs, nearChasm, biomeOfSeed, flam
 import { stepHero, type HeroInput } from "../../../shared/movement";
 import { HeroBots, botClasses, botName } from "./herobots";
 import { accounts } from "../accounts";
-import { heroRankOf, heroRenownFor } from "../../../shared/constants";
+import { heroRankOf, heroRenownFor, HERO_RENOWN } from "../../../shared/constants";
+import { sanitizeProfile, type Profile } from "../../../shared/profile";
+import { owns, masteryOf, dayOf, type GameResult } from "../../../shared/progression";
 
 interface HeroScratch { queue: HeroInput[]; atkCd: number; combo: number; comboT: number; hitN: number; lavaT?: number; kickCd?: number; strug?: number; lastIn?: number }
 interface AllyScratch { atkCd: number; burnless?: boolean }
@@ -119,6 +121,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   hs = new Map<string, HeroScratch>();
   acct = new Map<string, string>();               // sessionId → compte (roadmap 1.2) ; absent = invité
+  guestProf = new Map<string, Profile>();         // profil annoncé par un invité (son navigateur le garde)
+  /** Arbre des Ténèbres : le Maître ne peut choisir que ce qu'il a débloqué (coupé par défaut dans les tests). */
+  locks = process.env.CDD_TEST !== "1";
   ms = new Map<string, MonScratch>();
   ts = new Map<string, TrapScratch>();
   ps = new Map<string, ProjScratch>();
@@ -183,6 +188,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (p?.role !== "dm" || this.state.phase !== "lobby") return;
       const b = buildValid(this.state.doctrine, m?.list);
       if (b.length !== GRIMOIRE.slots) return;
+      const locked = b.find((k) => !this.dmOwns(c.sessionId, "power", k));
+      if (locked) return c.send("err", { m: `${SPELLS[locked].name} se débloque dans l'Arbre des Ténèbres (Refuge).` });
       this.state.rg.build.clear(); this.state.rg.build.push(...b);
       this.unreadyAll();
     });
@@ -190,13 +197,17 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.onMessage("pick", (c, m: any) => this.pickPerk(c.sessionId, m?.id));
     this.onMessage("cls", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
-      if (p && this.state.phase === "lobby" && typeof m?.cls === "string" && m.cls in CLASSES && p.cls !== m.cls) { p.cls = m.cls; p.ready = false; this.checkReady(); }
+      if (p && this.state.phase === "lobby" && typeof m?.cls === "string" && m.cls in CLASSES && p.cls !== m.cls) { p.cls = m.cls; p.ready = false; this.refreshMeta(c.sessionId); this.checkReady(); }
     });
     this.onMessage("in", (c, m: any) => this.onInput(c, m));
     this.onMessage("equip", (c, m: any) => this.onEquip(c, m));
     this.onMessage("siege", (c, m: any) => this.pickSiege(c, m?.k));
     this.onMessage("doctrine", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
+      if (p?.role === "dm" && this.state.phase === "lobby" && isDoctrine(m?.k) && !this.dmOwns(c.sessionId, "doctrine", m.k)) {
+        c.send("err", { m: `La doctrine ${DOCTRINES[m.k as keyof typeof DOCTRINES].name} se débloque dans l'Arbre des Ténèbres (Refuge).` });
+        return;
+      }
       if (p?.role === "dm" && this.state.phase === "lobby" && isDoctrine(m?.k) && this.state.doctrine !== m.k) {
         this.state.doctrine = m.k;
         // le pouvoir de l'ancienne doctrine laisse sa place à celui de la nouvelle
@@ -213,7 +224,14 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (!p || this.state.phase !== "lobby") return;
       // un compte : le serveur connaît la renommée, on ignore ce que le client annonce
       const u = this.accountOf(c.sessionId);
-      p.hRank = u ? heroRankOf(u.profile.hero.xp) : Math.max(0, Math.min(4, Math.floor(Number(m?.rank) || 0)));
+      p.hRank = u ? heroRankOf(u.profile.hero.xp) : Math.max(0, Math.min(HERO_RENOWN.ranks.length - 1, Math.floor(Number(m?.rank) || 0)));
+    });
+    // Profil complet d'un invité (phase 2) : déblocages, maîtrise. Comme le reste du profil invité, on le croit
+    // sur parole (il vit dans son navigateur) ; un compte, lui, est lu sur le serveur.
+    this.onMessage("prof", (c, m: any) => {
+      if (!this.state.players.get(c.sessionId) || this.state.phase !== "lobby" || this.acct.has(c.sessionId)) return;
+      this.guestProf.set(c.sessionId, sanitizeProfile(m));
+      this.refreshMeta(c.sessionId);
     });
     this.onMessage("ready", (c) => {
       const p = this.state.players.get(c.sessionId);
@@ -234,6 +252,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.onMessage("boss", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
       if (p?.role !== "dm" || !isBoss(m?.k) || (this.state.phase !== "lobby" && this.state.phase !== "prep")) return;
+      if (!this.dmOwns(c.sessionId, "boss", m.k)) return c.send("err", { m: `${MONSTERS[m.k as keyof typeof MONSTERS].name} se débloque dans l'Arbre des Ténèbres (Refuge).` });
       if (this.state.phase === "lobby" && this.state.bossKind !== m.k) this.unreadyAll();
       this.state.bossKind = m.k;
     });
@@ -257,6 +276,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (m?.gates) this.openGates();
       // tests des anciens systèmes : donjon sans habitants ni portes scellées
       if (m?.calm) this.testCalm = true;
+      if (typeof m?.locks === "boolean") { this.locks = m.locks; this.enforceDmChoices(); }
       if (m?.unseal) for (const fid of [...this.leverDoors.keys()]) this.unseal(fid);
       if (typeof m?.keys === "number") this.state.rg.keys = m.keys;
       if (this.state.phase === "run" && typeof m?.heart === "number") this.openGates(), this.damageHeart(Math.max(0, this.state.heart.hp - m.heart), false);
@@ -328,6 +348,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       p.hRank = heroRankOf(u.profile.hero.xp);
       p.dmRank = dmRankOf(u.profile.dm.xp);
       p.dmStart.push(...dmStartValid(u.profile.dm.xp, u.profile.dm.start));
+      p.mastery = masteryOf(u.profile.classes[p.cls as keyof typeof u.profile.classes]?.xp ?? 0);
     }
     p.role = "none";
     this.state.players.set(client.sessionId, p);
@@ -383,6 +404,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.state.players.delete(client.sessionId);
     this.hs.delete(client.sessionId);
     this.acct.delete(client.sessionId);
+    this.guestProf.delete(client.sessionId);
     // il ne reste que des bots : plus personne pour jouer
     if (!this.clients.some((c) => c.sessionId !== client.sessionId)) { for (const id of this.bots.ids) this.state.players.delete(id); this.bots.clear(); }
     if (this.state.phase !== "lobby" && this.countRole("hero") === 0) this.toLobby();
@@ -424,6 +446,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (role === "hero" && this.countRole("hero") >= GAME.maxHeroes) return c.send("err", { m: "L'équipe de héros est complète." });
     p.role = role;
     p.ready = false;
+    if (role === "dm") this.enforceDmChoices();
     this.checkReady();
   }
 
@@ -440,6 +463,40 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (u) accounts.setStart(u.id, start);
   }
 
+  /** Profil du joueur : celui de son compte, sinon celui que son navigateur a annoncé (invité). */
+  profileOf(sessionId: string): Profile | null {
+    return this.accountOf(sessionId)?.profile ?? this.guestProf.get(sessionId) ?? null;
+  }
+  /** Le Maître possède-t-il ce boss, cette doctrine, ce pouvoir ? (Arbre des Ténèbres) */
+  dmOwns(sessionId: string, kind: "boss" | "doctrine" | "power", ref: string) {
+    return !this.locks || owns(this.profileOf(sessionId)?.unlocks ?? [], kind, ref);
+  }
+  /** Ce qui se lit du profil dans la liste des joueurs : rangs, talents de départ, maîtrise de la classe choisie. */
+  refreshMeta(sessionId: string) {
+    const p = this.state.players.get(sessionId), prof = this.profileOf(sessionId);
+    if (!p || !prof) return;
+    if (this.acct.has(sessionId)) {
+      p.hRank = heroRankOf(prof.hero.xp);
+      p.dmRank = dmRankOf(prof.dm.xp);
+    }
+    p.mastery = masteryOf(prof.classes[p.cls as keyof typeof prof.classes]?.xp ?? 0);
+    if (p.role === "dm") this.enforceDmChoices();
+  }
+  /** Boss, doctrine et grimoire du Maître ramenés à ce qu'il a débloqué (nouveau Maître, profil arrivé…). */
+  enforceDmChoices() {
+    const s = this.state;
+    let dmId = "";
+    s.players.forEach((p, id) => { if (p.role === "dm" && !p.bot) dmId = id; });
+    if (!dmId || !this.locks || (s.phase !== "lobby" && s.phase !== "prep")) return;
+    if (!this.dmOwns(dmId, "boss", s.bossKind)) s.bossKind = "boss";
+    if (!this.dmOwns(dmId, "doctrine", s.doctrine)) {
+      s.doctrine = "necro";
+      s.rg.build.clear(); s.rg.build.push(...defaultBuild("necro"));
+    }
+    const b = [...s.rg.build];
+    if (b.some((k) => !this.dmOwns(dmId, "power", k))) { s.rg.build.clear(); s.rg.build.push(...defaultBuild(s.doctrine)); }
+  }
+
   /** Compte du joueur, s'il s'est connecté avec un compte valide. */
   accountOf(sessionId: string) {
     const id = this.acct.get(sessionId);
@@ -449,6 +506,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   // ── Cycle de partie ──────────────────────────────────────────
   tryStart() {
     if (this.state.phase !== "lobby") return;
+    this.enforceDmChoices();
     // Les indécis deviennent héros s'il reste de la place
     this.state.players.forEach((p) => {
       if (p.role === "none" && this.countRole("hero") < GAME.maxHeroes) p.role = "hero";
@@ -864,20 +922,27 @@ export class DungeonRoom extends Room<{ state: GameState }> {
    * Chaque joueur connecté reçoit son profil d'avant et d'après pour l'écran de fin.
    */
   creditAccounts(st: ReturnType<DungeonRoom["endStats"]>, winner: "heroes" | "dm") {
-    const s = this.state;
-    for (const [sid, uid] of this.acct) {
-      const p = s.players.get(sid);
-      if (!p) continue;
-      let r: Parameters<typeof accounts.credit>[1] | null = null;
-      if (p.role === "dm") r = { role: "dm", won: winner === "dm", renown: s.dmRenown };
-      else if (p.role === "hero") {
+    const s = this.state, day = dayOf();
+    s.players.forEach((p, sid) => {
+      if (p.bot) return;
+      let r: GameResult | null = null;
+      if (p.role === "dm" && st.dm) {
+        const d = st.dm;
+        r = { role: "dm", won: winner === "dm", renown: s.dmRenown,
+          stats: { lvl: d.lvl, kos: d.kos, traps: d.traps, born: d.born, frozen: d.frozen ?? 0, thrown: d.thrown ?? 0, champs: d.champs ?? 0, lairs: d.lairs } };
+      } else if (p.role === "hero") {
         const h = st.heroes.find((x: any) => x.id === sid);
-        if (h) r = { role: "hero", won: winner === "heroes", renown: heroRenownFor(h, winner === "heroes"), cls: p.cls };
+        if (h) r = { role: "hero", won: winner === "heroes", renown: heroRenownFor(h, winner === "heroes"), cls: p.cls,
+          stats: { kills: h.kills, levers: h.levers, chests: h.chests, heart: h.heart, downs: h.downs, lairs: h.lairs, champs: h.champs ?? 0 } };
       }
-      if (!r) continue;
-      const out = accounts.credit(uid, r);
-      if (out) this.clients.find((c) => c.sessionId === sid)?.send("profile", { ...out, gain: r });
-    }
+      if (!r) return;
+      const client = this.clients.find((c) => c.sessionId === sid);
+      const uid = this.acct.get(sid);
+      // compte : le serveur applique lui-même ; invité : son navigateur applique le même calcul (shared/profile.ts)
+      const out = uid ? accounts.credit(uid, r, day) : null;
+      if (out) client?.send("profile", { ...out, result: r });
+      else client?.send("result", { result: r, day });
+    });
   }
 
   /** Journal des vraies parties : une ligne JSON par partie (dossier CoeurDuDonjon de l'utilisateur, ou CDD_LOG). */

@@ -15,7 +15,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import express, { type Application, type Request, type Response } from "express";
-import { blankProfile, sanitizeProfile, capImport, applyResult, type Profile, type GameResult } from "../../shared/profile";
+import { blankProfile, sanitizeProfile, capImport, settle, buyNode, type Profile, type GameResult, type SettleReport } from "../../shared/profile";
+import { BUY_ERROR, dayOf } from "../../shared/progression";
 
 export const ACCOUNT = {
   nameMin: 3, nameMax: 16,
@@ -129,14 +130,24 @@ export class AccountStore {
   }
   byId(id: string): UserRec | null { return this.db.users[id] ?? null; }
 
-  /** Crédite une partie terminée. Rend le profil d'avant et celui d'après. */
-  credit(id: string, r: GameResult): { before: Profile; after: Profile } | null {
+  /** Crédite une partie terminée (`day` : jour local du serveur). Rend le profil d'avant, celui d'après et le compte rendu. */
+  credit(id: string, r: GameResult, day: string = dayOf()): { before: Profile; after: Profile; report: SettleReport } | null {
     const u = this.db.users[id];
     if (!u) return null;
-    const before = u.profile;
-    u.profile = applyResult(before, r);
+    const before = u.profile, out = settle(before, r, day);
+    u.profile = out.profile;
     this.save();
-    return { before, after: u.profile };
+    return { before, after: u.profile, report: out.report };
+  }
+  /** Achète un nœud de l'Arbre des Ténèbres. */
+  buy(id: string, node: unknown): { profile: Profile } | { message: string } {
+    const u = this.db.users[id];
+    if (!u || typeof node !== "string") return { message: BUY_ERROR.unknown };
+    const out = buyNode(u.profile, node);
+    if ("error" in out) return { message: BUY_ERROR[out.error] };
+    u.profile = out.profile;
+    this.save();
+    return out;
   }
   /** Talents de départ choisis par le Maître (déjà validés contre sa renommée). */
   setStart(id: string, start: string[]) {
@@ -211,5 +222,12 @@ export function mountAccountRoutes(app: Application, store: AccountStore = accou
     res.json(publicUser(u));
   });
   r.post("/logout", (req, res) => { store.logout(bearer(req)); res.json({ ok: true }); });
+  r.post("/buy", (req, res) => {
+    const u = store.byToken(bearer(req));
+    if (!u) return res.status(401).json({ error: "session", message: "Session expirée : reconnecte-toi." });
+    const out = store.buy(u.id, req.body?.id);
+    if ("message" in out) return res.status(400).json({ error: "buy", message: out.message });
+    res.json({ profile: out.profile });
+  });
   app.use("/api/account", r);
 }
