@@ -148,9 +148,30 @@ Le jeu a un univers, un but quotidien et des parties qui varient.
 **Troisième jalon (« Seul dans le noir »)** : 3.2 + 3.5 + 3.4.
 Le jeu se découvre seul, dans une autre langue, avec un menu complet : il est prêt pour un public plus large.
 
-## Questions à trancher
+## Décisions (9 décembre 2026)
 
-1. **Sauvegarde** : un code de récupération suffit-il pour commencer, ou faut-il tout de suite de vrais comptes (e-mail ou Discord) ?
-2. **Rythme** : combien de parties pour tout débloquer ? (Repère courant : 40 à 60 heures pour l'essentiel, plus pour la collection complète.)
-3. **Déblocage des boss** : faut-il retirer la Liche et la Reine au départ (plus de progression, mais moins de variété pour un nouveau Maître) ?
-4. **Univers** : ton sérieux et sombre, ou une pointe d'humour (le gantelet qui gifle ses monstres va déjà dans ce sens) ?
+| Question | Décision | Conséquence dans la roadmap |
+|---|---|---|
+| Sauvegarde | **De vrais comptes** (nom de joueur + mot de passe) | 1.2 crée les comptes côté serveur ; le serveur calcule et crédite les gains. Jouer sans compte reste possible (progression gardée dans le navigateur, reprise à la création du compte) |
+| Rythme | **40 à 60 h, une centaine de parties ou plus** pour l'essentiel | Les paliers de 2.2 et 2.3 sont calés sur environ 100 parties par camp (la renommée actuelle plafonne vers 15 parties) |
+| Boss | **À débloquer** : le Gardien au départ, la Liche et la Reine se gagnent | 2.3 |
+| Ton | **Sombre avec une pointe d'humour**, dans l'esprit des jeux de gestion de méchant des années 90 : un Maître qui commente, des monstres qui râlent, des blagues et des **secrets cachés** | 3.1, et une nouvelle ligne 3.8 ci-dessous |
+
+### 3.8 Humour et secrets *(ajouté suite aux décisions)*
+
+- **Un conseiller du Maître** (un diablotin sarcastique) qui commente la partie : « Encore un héros qui ouvre un coffre sans regarder. Je les adore. »
+- **Des répliques des héros** à la mort, à la découverte d'une mimique, à l'ouverture d'un coffre vide.
+- **Des monstres qui ont une vie** : un squelette qui cherche son os, un ogre qui fait la sieste en préparation, des syndicats de gobelins qui réclament une pause.
+- **Des secrets cachés** : une salle introuvable, un code au menu, un poulet à frapper 50 fois, des répliques rares (1 sur 100), un hommage au studio La Brochette.
+- **Des hauts faits drôles** (« Mordu : ouvrir 10 mimiques », « Ménage de printemps : finir une partie sans poser de monstre »).
+
+## Avancement
+
+- [x] 1.1 Profil unifié et versionné (`shared/profile.ts`)
+- [x] 1.2 Comptes côté serveur, gains calculés et crédités par le serveur
+- [x] 1.3 Écran de fin : reste à gagner avant le prochain titre, maîtrise de la classe jouée, rappel aux invités
+- [ ] 1.4 README : comptes et roadmap documentés ; réécriture des sections d'avant le 07/12 encore à faire
+- [ ] 1.5 **Serveur de comptes central** (nouveau, découle du choix des vrais comptes) : aujourd'hui, les comptes
+  sont gardés par le serveur qui sert le jeu. Pour qu'un compte suive le joueur quand un ami héberge la partie sur son PC,
+  il faut un serveur permanent avec un stockage durable (Render payant avec disque, petit VPS, ou base de données),
+  et que les parties hébergées lui envoient les résultats. À décider : où l'héberger, et à quel coût.

@@ -25,6 +25,8 @@ import { ringField, WATER } from "../../../shared/dungeon";
 import { CHASM, FLOOR, GATE, WALL, Grid, LAVA, bfs, nearChasm, biomeOfSeed, flameDir, generateDungeon, lineOfSight, lineOfWalk, moveCircle, roomCenter, tileInRect, type Dungeon } from "../../../shared/dungeon";
 import { stepHero, type HeroInput } from "../../../shared/movement";
 import { HeroBots, botClasses, botName } from "./herobots";
+import { accounts } from "../accounts";
+import { heroRankOf, heroRenownFor } from "../../../shared/constants";
 
 interface HeroScratch { queue: HeroInput[]; atkCd: number; combo: number; comboT: number; hitN: number; lavaT?: number; kickCd?: number; strug?: number; lastIn?: number }
 interface AllyScratch { atkCd: number; burnless?: boolean }
@@ -116,6 +118,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   uid = 1;
 
   hs = new Map<string, HeroScratch>();
+  acct = new Map<string, string>();               // sessionId → compte (roadmap 1.2) ; absent = invité
   ms = new Map<string, MonScratch>();
   ts = new Map<string, TrapScratch>();
   ps = new Map<string, ProjScratch>();
@@ -207,7 +210,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // Renommée du héros (vision C11-B) : annoncée au salon ; elle ne donne que des titres et des légendaires de plus
     this.onMessage("hprofile", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
-      if (p && this.state.phase === "lobby") p.hRank = Math.max(0, Math.min(4, Math.floor(Number(m?.rank) || 0)));
+      if (!p || this.state.phase !== "lobby") return;
+      // un compte : le serveur connaît la renommée, on ignore ce que le client annonce
+      const u = this.accountOf(c.sessionId);
+      p.hRank = u ? heroRankOf(u.profile.hero.xp) : Math.max(0, Math.min(4, Math.floor(Number(m?.rank) || 0)));
     });
     this.onMessage("ready", (c) => {
       const p = this.state.players.get(c.sessionId);
@@ -313,6 +319,16 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.color = color;
     const raw = typeof options?.name === "string" ? options.name : "";
     p.name = raw.replace(/[<>]/g, "").trim().slice(0, 16) || `Joueur ${color + 1}`;
+    // Compte (roadmap 1.2) : on joue sous son nom de compte, et la renommée vient du serveur
+    const u = accounts.byToken(options?.token);
+    if (u && [...this.acct.values()].includes(u.id)) throw new Error("Ce compte est déjà dans la partie.");
+    if (u) {
+      this.acct.set(client.sessionId, u.id);
+      p.name = u.name;
+      p.hRank = heroRankOf(u.profile.hero.xp);
+      p.dmRank = dmRankOf(u.profile.dm.xp);
+      p.dmStart.push(...dmStartValid(u.profile.dm.xp, u.profile.dm.start));
+    }
     p.role = "none";
     this.state.players.set(client.sessionId, p);
     this.hs.set(client.sessionId, { queue: [], atkCd: 0, combo: 0, comboT: 0, hitN: 0 });
@@ -366,6 +382,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (this.state.players.get(client.sessionId)?.role === "dm") this.release();
     this.state.players.delete(client.sessionId);
     this.hs.delete(client.sessionId);
+    this.acct.delete(client.sessionId);
     // il ne reste que des bots : plus personne pour jouer
     if (!this.clients.some((c) => c.sessionId !== client.sessionId)) { for (const id of this.bots.ids) this.state.players.delete(id); this.bots.clear(); }
     if (this.state.phase !== "lobby" && this.countRole("hero") === 0) this.toLobby();
@@ -414,10 +431,19 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   setDmProfile(c: Client, m: any) {
     const p = this.state.players.get(c.sessionId);
     if (!p || this.state.phase !== "lobby") return;
-    const xp = Math.max(0, Math.min(1e6, Math.floor(Number(m?.xp) || 0)));
+    const u = this.accountOf(c.sessionId);
+    const xp = u ? u.profile.dm.xp : Math.max(0, Math.min(1e6, Math.floor(Number(m?.xp) || 0)));
+    const start = dmStartValid(xp, m?.start);
     p.dmRank = dmRankOf(xp);
     p.dmStart.clear();
-    p.dmStart.push(...dmStartValid(xp, m?.start));
+    p.dmStart.push(...start);
+    if (u) accounts.setStart(u.id, start);
+  }
+
+  /** Compte du joueur, s'il s'est connecté avec un compte valide. */
+  accountOf(sessionId: string) {
+    const id = this.acct.get(sessionId);
+    return id ? accounts.byId(id) : null;
   }
 
   // ── Cycle de partie ──────────────────────────────────────────
@@ -829,7 +855,29 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.tell(winner === "heroes" ? "Le cœur du donjon vole en éclats." : why === "invasion" ? "Les pillards du Maître envahissent le monde extérieur." : "Le temps est écoulé : le cœur bat encore.", "end");
     const st = this.endStats();
     this.broadcast("stats", st);
+    this.creditAccounts(st, winner);
     this.writeJournal(st);
+  }
+
+  /**
+   * Comptes (roadmap 1.2) : le serveur calcule lui-même ce que la partie rapporte et le crédite.
+   * Chaque joueur connecté reçoit son profil d'avant et d'après pour l'écran de fin.
+   */
+  creditAccounts(st: ReturnType<DungeonRoom["endStats"]>, winner: "heroes" | "dm") {
+    const s = this.state;
+    for (const [sid, uid] of this.acct) {
+      const p = s.players.get(sid);
+      if (!p) continue;
+      let r: Parameters<typeof accounts.credit>[1] | null = null;
+      if (p.role === "dm") r = { role: "dm", won: winner === "dm", renown: s.dmRenown };
+      else if (p.role === "hero") {
+        const h = st.heroes.find((x: any) => x.id === sid);
+        if (h) r = { role: "hero", won: winner === "heroes", renown: heroRenownFor(h, winner === "heroes"), cls: p.cls };
+      }
+      if (!r) continue;
+      const out = accounts.credit(uid, r);
+      if (out) this.clients.find((c) => c.sessionId === sid)?.send("profile", { ...out, gain: r });
+    }
   }
 
   /** Journal des vraies parties : une ligne JSON par partie (dossier CoeurDuDonjon de l'utilisateur, ou CDD_LOG). */

@@ -56,7 +56,10 @@
       <p id="menu-msg" class="msg"></p>
     </div>
     <div class="menu-foot">
-      <label class="who"><span>Joueur</span><input id="name" maxlength="16" autocomplete="off" aria-label="Ton nom" /></label>
+      <div class="who-row">
+        <label class="who"><span>Joueur</span><input id="name" maxlength="16" autocomplete="off" aria-label="Ton nom" /></label>
+        <button id="btn-account" class="acc-btn" type="button">Invité · Se connecter</button>
+      </div>
       <p class="credit">La Brochette production</p>
     </div>
   </section>
@@ -215,6 +218,33 @@
   </div>
 
   <!-- ── Options ─────────────────────────────────────── -->
+  <div id="account" class="overlay deep">
+    <div class="card">
+      <header class="deep-head"><h2>Compte</h2><button id="acc-close" class="small back">Retour</button></header>
+      <div id="acc-out">
+        <div class="acc-tabs" role="tablist">
+          <button id="acc-tab-login" class="tab on" type="button" role="tab" aria-selected="true">Se connecter</button>
+          <button id="acc-tab-new" class="tab" type="button" role="tab" aria-selected="false">Créer un compte</button>
+        </div>
+        <form id="acc-form" novalidate>
+          <label class="set"><span>Nom de joueur</span><input id="acc-name" maxlength="16" autocomplete="username" /></label>
+          <label class="set"><span>Mot de passe</span><input id="acc-pass" type="password" maxlength="128" autocomplete="current-password" /></label>
+          <label class="set acc-new"><span>Confirme le mot de passe</span><input id="acc-pass2" type="password" maxlength="128" autocomplete="new-password" /></label>
+          <label class="set check acc-new" id="acc-import-row"><input type="checkbox" id="acc-import" checked /> <span id="acc-import-txt">Reprendre la progression de ce navigateur</span></label>
+          <p id="acc-msg" class="set-note acc-msg" role="alert"></p>
+          <button id="acc-submit" class="primary" type="submit">Se connecter</button>
+        </form>
+        <p class="set-note">Sans compte, ta progression reste dans ce navigateur. Un compte la garde sur le serveur :
+          tu la retrouves partout où tu joues sur ce serveur, et personne ne peut la gonfler.</p>
+      </div>
+      <div id="acc-in" hidden>
+        <p class="acc-who">Connecté : <b id="acc-who"></b></p>
+        <div id="acc-summary" class="acc-summary"></div>
+        <button id="acc-logout" class="mbtn" type="button">Se déconnecter</button>
+      </div>
+    </div>
+  </div>
+
   <div id="settings" class="overlay deep">
     <div class="card">
       <header class="deep-head"><h2>Options</h2><button id="set-close" class="small back">Retour</button></header>

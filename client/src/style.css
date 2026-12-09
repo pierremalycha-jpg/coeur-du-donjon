@@ -574,3 +574,5 @@ body.desktop .desktop-only { display: inline-block; }
 #btn-shop b { color: var(--gold, #ffd060); font-weight: normal; margin-left: 4px; }
 #btn-shop.ready { box-shadow: 0 0 10px rgba(255, 208, 96, .55); }
 #hh-perks { color: #c9a0ff; font-size: 12px; }
+#end-renown .step { display: block; font-size: 12.5px; color: var(--muted); }
+#end-renown .step.guest { color: #c9a86a; }

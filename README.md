@@ -93,6 +93,42 @@ partout : `docker build -t cdd . && docker run -p 80:2567 cdd`).
 seul et retrouve sa place (le serveur la garde 20 s). Ses coéquipiers le voient
 « déconnecté » en attendant.
 
+## Comptes et progression
+
+Depuis le menu principal (en bas, à côté du nom), **Compte** permet de créer un
+compte (nom de joueur + mot de passe) ou de s'y connecter. Avec un compte :
+
+- on joue sous son nom de compte ;
+- la **renommée** (Maître et héros) et la **maîtrise de chaque classe** sont
+  gardées **sur le serveur** : c'est lui qui calcule et crédite les gains de fin
+  de partie, le client ne peut plus les gonfler ;
+- à la création, la progression déjà gardée dans le navigateur peut être
+  reprise (plafonnée : l'équivalent d'une quarantaine de parties par camp).
+
+Sans compte, on joue en **invité** : la progression reste dans le navigateur
+(clé `cdd-profile`), comme avant.
+
+Les comptes sont gardés par **le serveur qui sert le jeu**, dans
+`~/CoeurDuDonjon/comptes.json` (ou `$CDD_DATA/comptes.json`). Les mots de
+passe sont hachés (scrypt) et les jetons de session aussi ; le fichier est
+réécrit de façon atomique. Conséquence : un compte créé sur un serveur n'existe
+pas sur le PC d'un ami qui héberge sa propre partie (on y joue en invité), et
+sur l'offre gratuite de Render le disque est effacé à chaque redémarrage
+(il faut un disque persistant ou une base de données pour y garder les comptes).
+
+Code : `shared/profile.ts` (profil versionné, gains), `server/src/accounts.ts`
+(comptes, routes `/api/account/*`), `client/src/profile.ts` et
+`client/src/accountui.ts`. Test : `npm run test:comptes -- http://localhost:2567 <dossier CDD_DATA>`
+(serveur lancé avec `CDD_TEST=1 CDD_DATA=<dossier jetable>`).
+
+La suite (Refuge, maîtrise de classe, déblocages, contrats, univers…) est
+décrite dans [ROADMAP.md](ROADMAP.md).
+
+> **Note** : plusieurs sections ci-dessous datent d'avant la simplification du
+> 07/12 et la vue à la première personne (sorts Ténèbres / Malédiction /
+> Éboulement, bibliothèque, prison, touches du Maître). Leur réécriture est la
+> tâche 1.4 de la roadmap, en cours.
+
 ## Contrôles
 
 | Héros | |
@@ -632,7 +668,9 @@ shared/     code commun client + serveur
   constants.ts   TOUT l'équilibrage (PV, dégâts, coûts, durées…)
   dungeon.ts     génération procédurale, collisions, ligne de vue, BFS
   movement.ts    déplacement du héros (même code des deux côtés)
+  profile.ts     profil du joueur (versionné), gains d'une partie, reprise plafonnée
 server/     Colyseus 0.18 — serveur qui fait autorité
+  src/accounts.ts            comptes : mots de passe, sessions, profils, routes /api/account
   src/rooms/DungeonRoom.ts   phases, combat, IA des monstres, pièges, MJ
   src/rooms/schema.ts        état synchronisé
 client/     Phaser 3 + Vite
@@ -646,7 +684,8 @@ client/     Phaser 3 + Vite
   src/hand.ts        main du Maître (gantelet qui remplace le curseur)
   src/menufx.ts      fond animé du menu (torches, braises)
   src/settings.ts    réglages (volumes, secousses, éclairs, curseur), gardés dans le navigateur
-  src/profile.ts     renommée du Maître (titre, talents de départ), gardée dans le navigateur
+  src/profile.ts     profil du joueur : compte (serveur) ou invité (navigateur)
+  src/accountui.ts   panneau « Compte » du menu principal
   src/ui-skin.css    habillage de l'interface (images de public/ui/)
 tools/bots.ts       test de bout en bout : 4 héros-bots (une classe chacun) contre un MJ-bot
 tools/test-boss.ts  test ciblé des trois boss
@@ -722,6 +761,8 @@ npx tsx tools/bots.ts http://localhost:2567 4 spider incarne
 (`npm run test:boss -- lich` teste un seul boss : `boss`, `lich` ou `spider`.)
 
 ## Pistes pour la suite
+
+La feuille de route complète est dans [ROADMAP.md](ROADMAP.md). Pistes plus anciennes :
 
 - Donjon à étages : enchaîner deux lieux, avec un escalier gardé entre les deux
 - Interactions de terrain : le givre du mage gèle l'eau, les flèches enflammées au-dessus de la lave, monstres propres à chaque lieu (rats d'égout, salamandres)
