@@ -296,7 +296,7 @@ export class GameScene extends Phaser.Scene {
   // Main du Maître : ce qu'elle survole (piège à saisir, monstre à gifler) et ce qu'elle tient
   hover: { t: "trap" | "mon" | "prop"; id: string; x: number; y: number; r: number } | null = null;
   /** Caisses et tonneaux du décor (ombre au sol + caisse, soulevée ou en vol). */
-  props = new Map<string, { img: Phaser.GameObjects.Image; shadow: Phaser.GameObjects.Ellipse; z: number; rx: number; ry: number }>();
+  props = new Map<string, { img: Phaser.GameObjects.Image; shadow: Phaser.GameObjects.Ellipse; halo: Phaser.GameObjects.Image; z: number; rx: number; ry: number }>();
   /** Champions : nom au-dessus de la tête. */
   champLabels = new Map<string, Phaser.GameObjects.Text>();
   onHand: (ev: "place" | "grab" | "slap" | "cancel") => void = () => {};
@@ -968,7 +968,7 @@ export class GameScene extends Phaser.Scene {
     this.hover = null;
     for (const v of this.heroes.values()) v.c.destroy();
     for (const v of this.monsters.values()) { v.img.destroy(); v.bar.destroy(); v.tele.destroy(); }
-    for (const v of this.props.values()) { v.img.destroy(); v.shadow.destroy(); }
+    for (const v of this.props.values()) { v.img.destroy(); v.shadow.destroy(); v.halo.destroy(); }
     this.props.clear();
     for (const l of this.champLabels.values()) l.destroy();
     this.champLabels.clear();
@@ -3144,7 +3144,9 @@ export class GameScene extends Phaser.Scene {
       if (!v) {
         v = {
           img: this.add.image(pr.x, pr.y, this.textures.exists(pr.kind) ? pr.kind : "crate").setOrigin(0.5, pr.kind === "candle" ? 0.85 : 0.5).setDepth(7).setFlipX(Math.random() < 0.5),
-          shadow: this.add.ellipse(pr.x, pr.y + 9, 24, 9, 0x000000, 0.35).setDepth(3),
+          shadow: this.add.ellipse(pr.x, pr.y + 9, 24, 9, 0x000000, 0.6).setDepth(3),
+          // halo violet de la main (comme le contour violet que les héros voient autour de la caisse en 3D)
+          halo: this.add.image(pr.x, pr.y, "glow_w").setDepth(40.5).setBlendMode(Phaser.BlendModes.ADD).setTint(0x9a6cff).setScale(0.9).setVisible(false),
           z: pr.z, rx: pr.x, ry: pr.y,
         };
         this.props.set(id, v);
@@ -3158,11 +3160,14 @@ export class GameScene extends Phaser.Scene {
       // tenue par la main : lueur violette (les héros voient qu'elle va partir)
       if (pr.st === 1) v.img.setTint(Math.floor(this.time.now / 120) % 2 ? 0xd8b8ff : 0xffffff); else v.img.clearTint();
       if (this.role === "dm" && this.hover?.t === "prop" && this.hover.id === id) v.img.setTint(0xe0c8ff);
-      v.shadow.setPosition(ix, iy + 9).setScale(Math.max(0.4, 1 - v.z / 160)).setAlpha(0.35 + Math.min(0.25, v.z / 300));
+      // ombre au sol : plus nette quand la caisse quitte le sol (on voit où elle va retomber) ; avant le 09/12 l'opacité
+      // était appliquée deux fois (0,35 × 0,35) et l'ombre ne se voyait pas
+      v.shadow.setPosition(ix, iy + 9).setScale(Math.max(0.4, 1 - v.z / 160)).setAlpha(v.z > 4 ? 1 : 0.6);   // × l'opacité du remplissage (0,6)
       const vis = this.heroCanSee(ix, iy);
       v.img.setVisible(vis); v.shadow.setVisible(vis);
+      v.halo.setVisible(vis && pr.st >= 1).setPosition(v.img.x, v.img.y).setAlpha(0.45 + 0.2 * Math.sin(this.time.now / 110));
     });
-    for (const [id, v] of this.props) if (!seen.has(id)) { v.img.destroy(); v.shadow.destroy(); this.props.delete(id); }
+    for (const [id, v] of this.props) if (!seen.has(id)) { v.img.destroy(); v.shadow.destroy(); v.halo.destroy(); this.props.delete(id); }
     if (this.tool?.a === "throw" && !s.props?.has(this.tool.id)) this.setTool(null);
   }
 

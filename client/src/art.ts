@@ -9,6 +9,7 @@
 //  Chargées au démarrage ; tant qu'une image manque, le jeu garde ses
 //  dessins faits en code.
 // ─────────────────────────────────────────────────────────────
+import { bakeCanvas } from "./modelbake";
 import type Phaser from "phaser";
 import type { Tex } from "./fps";
 
@@ -421,6 +422,13 @@ export function objArt(k: string) { return objImages.get(k) ?? null; }
 const EXTRA_ART: Record<string, number> = { well: 64, urn: 24, candle: 40, arrow_back: 12, arrow_head: 12 };
 for (const k of Object.keys(EXTRA_ART)) loadImage(`art/obj/${k}.png`).then((im) => objImages.set(k, im)).catch(() => {});
 
+/**
+ * Objets rendus depuis leur modèle 3D FPS : hauteur affichée dans la vue du Maître (px du monde).
+ * Même ordre de taille que chez les héros : caisse < tonneau < coffre (37 × 35), l'urne reste petite.
+ */
+const BAKED_H = { crate: 31, barrel: 33, urn: 26 } as const;
+const baked = new Map<string, HTMLCanvasElement | null>();
+
 /** Remplace une texture Phaser par une image fine affichée à la taille logique lw × lh. */
 export function hiResTex(scene: Phaser.Scene, key: string, src: HTMLImageElement | HTMLCanvasElement, lw: number, lh: number) {
   if (scene.textures.exists(key)) scene.textures.remove(key);
@@ -496,6 +504,12 @@ export function applyObjArt(scene: Phaser.Scene) {
   for (const [k, h] of Object.entries(EXTRA_ART)) {
     const im = objImages.get(k);
     if (im) hiResTex(scene, k, im, Math.round(h * im.width / im.height), h);
+  }
+  // caisses, tonneaux, urnes : les mêmes volumes 3D que chez les héros, vus de trois quarts (modelbake.ts)
+  for (const [k, h] of Object.entries(BAKED_H) as [keyof typeof BAKED_H, number][]) {
+    let b = baked.get(k);
+    if (b === undefined) { b = bakeCanvas(k)?.canvas ?? null; baked.set(k, b); }
+    if (b) hiResTex(scene, k, b, Math.round(h * b.width / b.height), h);
   }
   // décors debout : une texture par décor, à sa hauteur affichée
   for (const list of Object.values(DECOS)) for (const d of list) {
