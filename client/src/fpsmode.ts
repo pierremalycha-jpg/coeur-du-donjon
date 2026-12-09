@@ -515,6 +515,8 @@ export class FpsMode {
     this.dashFx = Math.max(0, this.dashFx - dt * 3.2);
     const fovNow = Math.round((settings.fov + 8 * Math.sin(Math.min(1, this.dashFx) * Math.PI * 0.5) * Math.min(1, settings.shake + 0.3)) * 4) / 4;
     if (fovNow !== this.fovSet) { view.setFov(fovNow); this.fovSet = fovNow; }
+    // décor 3D activé ou coupé dans les Options : la vue est recréée à l'image suivante
+    if (view.wantGL !== settings.fps3d) { this.rebuildView(); this.fovSet = NaN; return; }
     // à-coups de caméra : ressort amorti (coups portés et reçus)
     const kd = Math.min(dt, 0.05);
     this.kickVP += (-this.kickP * 260 - this.kickVP * 26) * kd; this.kickP += this.kickVP * kd;
