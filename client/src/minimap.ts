@@ -9,6 +9,7 @@
 import { HERO_COLORS, TILE, isBoss, isChamp, CHAMP_INFO, type ChampKind } from "../../shared/constants";
 import { CHASM, FLOOR, GATE, LAVA, WALL, WATER, lineOfSight } from "../../shared/dungeon";
 import { LAIR_TINT, type GameScene } from "./GameScene";
+import { LEG, decodeGear } from "../../shared/loot";
 import "./minimap.css";
 
 const PX = 4;   // pixels de canevas par tuile (les points restent nets une fois réduits)
@@ -104,7 +105,7 @@ export function installMinimap(scene: GameScene) {
     body.classList.toggle("mm-big", on);
     legend.innerHTML = !on ? "" : role === "dm"
       ? `<span><i class="lg hero"></i>Héros</span><span><i class="lg mon"></i>Monstres</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg mimic"></i>Mimiques</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg key"></i>Clés et portes</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg well"></i>Puits de mana</span><span><i class="lg scout"></i>Pillards</span><span class="hint">Clic : y aller · Tab : fermer</span>`
-      : `<span><i class="lg me"></i>Toi</span><span><i class="lg hero"></i>Équipe</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg well"></i>Puits du Maître</span><span><i class="lg scout"></i>Pillards</span><span><i class="lg exit"></i>Sortie</span><span class="hint">Tab : fermer la fiche</span>`;
+      : `<span><i class="lg me"></i>Toi</span><span><i class="lg hero"></i>Équipe</span><span><i class="lg chest"></i>Coffres</span><span><i class="lg legend"></i>Légendaire</span><span><i class="lg lever"></i>Leviers</span><span><i class="lg key"></i>Clés</span><span><i class="lg heart"></i>Cœur</span><span><i class="lg lair"></i>Repaires</span><span><i class="lg well"></i>Puits du Maître</span><span><i class="lg scout"></i>Pillards</span><span><i class="lg exit"></i>Sortie</span><span class="hint">Tab : fermer la fiche</span>`;
   }
 
   // Tab : agrandir / réduire ; Échap ferme la grande carte avant le menu de pause
@@ -171,6 +172,20 @@ export function installMinimap(scene: GameScene) {
     // coffres : toujours visibles (c'est l'appât de l'exploration) ; potions une fois vues
     s.pickups.forEach((pk: any, id: string) => {
       if (pk.kind === "potion" || pk.kind === "orb") { if (seenAt(pk.x, pk.y)) dot(pk.x, pk.y, 3, "#e05a6a"); return; }
+      if (pk.kind === "item") {
+        // objet au sol (09/12) : un légendaire brille partout sur la carte (étoile orange qui pulse) ; un rare, une fois vu
+        const r = (scene.pickups.get(id) as any)?.rar ?? decodeGear(pk.data)?.r ?? 0;
+        if (r >= LEG) {
+          const x = P(pk.x), y = P(pk.y), R0 = (big ? 13 + 5 * blink : 7 + 4 * blink) * K;
+          const gr = ctx.createRadialGradient(x, y, 0, x, y, R0 * 2.4);
+          gr.addColorStop(0, `rgba(255, 170, 60, ${0.55 + 0.35 * blink})`); gr.addColorStop(1, "rgba(255, 140, 40, 0)");
+          ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, R0 * 2.4, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath();
+          for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 - Math.PI / 2, rr = i % 2 ? R0 * 0.38 : R0; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+          ctx.closePath(); ctx.fillStyle = "#ffb040"; ctx.fill(); ctx.lineWidth = 1.5 * K; ctx.strokeStyle = "#000"; ctx.stroke();
+        } else if (seenAt(pk.x, pk.y)) dot(pk.x, pk.y, r >= 1 ? 3.5 : 2.5, r >= 1 ? "#5fa8ff" : "#e8e2d4");
+        return;
+      }
       const mimic = role === "dm" && scene.mimicIds.has(id);
       // coffres en rose (comme la légende), coffre doré en or, coffre à clé en cyan et plus gros
       if (pk.kind === "chest_key") { square(pk.x, pk.y, 7, "#8fe6ff"); return; }
@@ -242,6 +257,12 @@ export function installMinimap(scene: GameScene) {
         ctx.strokeStyle = "rgba(255, 240, 200, .6)"; ctx.lineWidth = 1.5; ctx.stroke();
       }
       dot(x, y, me ? 7 : 6, p.alive ? col : "#555", me ? "#fff" : "#000");
+      // grande carte : le nom de chaque joueur à côté de son point
+      if (big && !me && p.name) {
+        ctx.font = `bold ${Math.round(Math.max(18, cv.width / 70))}px sans-serif`; ctx.textAlign = "center";
+        ctx.lineWidth = 4; ctx.strokeStyle = "#000"; ctx.strokeText(p.name, P(x), P(y) - 12 * K);
+        ctx.fillStyle = p.alive ? col : "#aaa"; ctx.fillText(p.name, P(x), P(y) - 12 * K);
+      }
     });
     // champ de la caméra
     if (scene.fps.active) return;

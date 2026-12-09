@@ -2,7 +2,7 @@
 //  Scène de jeu : rendu de l'état serveur, prédiction locale du
 //  héros, contrôles du Maître du Donjon, brouillard, effets.
 // ─────────────────────────────────────────────────────────────
-import { RARITY_COLORS, RARITY_CSS, SLOT_NAMES, decodeGear, type GearSlot } from "../../shared/loot";
+import { GEAR_ICONS, LEG, RARITY_COLORS, RARITY_CSS, SLOT_NAMES, decodeGear, gearIcon, type GearSlot } from "../../shared/loot";
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import {
@@ -19,7 +19,9 @@ import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../sha
 import { HERO_FRAMES, MON_FRAMES, heroTexKey, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
 import type { HeroDir } from "./pixelart";
 import { PIXEL_FONT } from "./fonts";
-import { LOOKS } from "./biomes";
+import { LOOKS, lightLook } from "./biomes";
+import { LR, LIGHT_MAX, buildLightField, type LightField, type TorchLight } from "./lightmap";
+import { DARK } from "./look";
 import { installPostFx, type GlowPipeline, type ToonPipeline } from "./postfx";
 import { duckSwish, footstep, play, playPan, setListener, setMusicLevel, startAmbience, startMusic, stopAmbience, stopMusic } from "./sfx";
 import type { FloorStyle } from "./pixelart";
@@ -27,6 +29,8 @@ import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
 import { applyObjArt, artAttackK, artSpecial, objAnimKey, artTexKey, seedOf, artExtraKey, KICK_ANIM_T } from "./art";
 import { preloadFx, makeFxAnims, playFx, hasFx } from "./vfx";
+/** Voile de lumière de la vue de dessus : clarté loin des feux, et part de la lumière des feux ajoutée. */
+const VEIL = { ambient: 0.7, gain: 0.5 };
 /** Durée du geste d'attaque des héros (pixel art). */
 const HERO_ATK_T = 0.32;
 /** Hauteur du pixel art dans la vue du Maître, rapportée à l'ancien dessin. */
@@ -54,6 +58,7 @@ export const TOOLS: Tool[] = [
   // grimoire du 08/12 : seuls les pouvoirs choisis au salon (3, puis 4 avec le marchand) apparaissent
   { a: "spell", k: "curse", label: SPELLS.curse.name, key: "k" },
   { a: "spell", k: "sabotage", label: SPELLS.sabotage.name, key: "l" },
+  { a: "spell", k: "dark", label: SPELLS.dark.name, key: "o" },
   { a: "wave", k: "scout", label: "Meute de pillards", key: "v" },
   // territoire (une seule sorte de salle annexée), herses (préparation), pouvoir de doctrine
   { a: "annex", k: "nest", label: "Nid", key: "c" },
@@ -311,6 +316,7 @@ export class GameScene extends Phaser.Scene {
   preload() {
     preloadFx(this);
     for (const n of ITEM_ICONS) this.load.image(`it_${n}`, `/ui/items/${n}.png`);
+    for (const p of GEAR_ICONS) this.load.image(`ui_${p}`, `/ui/${p}.png`);
     for (const n of ["open", "pinch", "slap", "cast", "fist"]) this.load.image(`hand_${n}`, `/ui/hand/${n}.png`);
   }
 
@@ -393,9 +399,9 @@ export class GameScene extends Phaser.Scene {
     this.applyFx();
     this.fps.install();
     // un changement des réglages d'effets remet la réduction automatique à zéro : le joueur vient de dire ce qu'il veut voir
-    let fxKey = `${settings.glow}${settings.toon}${settings.fxAuto}`;
+    let fxKey = `${settings.glow}${settings.toon}${settings.fxAuto}${settings.aa}`;
     onSettings(() => {
-      const k = `${settings.glow}${settings.toon}${settings.fxAuto}`;
+      const k = `${settings.glow}${settings.toon}${settings.fxAuto}${settings.aa}`;
       if (k !== fxKey) { fxKey = k; this.fxLimit = 2; this.perf.strikes = 0; }
       this.applyFx();
     });
@@ -407,8 +413,8 @@ export class GameScene extends Phaser.Scene {
     const { glow, toon } = this.fxp, g = LOOKS[this.biome].grade;
     const lim = settings.fxAuto ? this.fxLimit : 2;
     glow.active = settings.glow && lim >= 2;
-    toon.active = (settings.glow || settings.toon) && lim >= 1;
-    toon.toon = settings.toon;
+    toon.active = (settings.glow || settings.toon || settings.aa) && lim >= 1;
+    toon.toon = settings.toon; toon.aa = settings.aa;
     toon.tint = g.tint; toon.sat = g.sat; toon.contrast = g.contrast;
     toon.heat = this.reducedMotion ? 0 : g.heat;
     // dernier palier de la réduction automatique : on retire aussi la brume et les poussières, coûteuses à remplir
@@ -523,7 +529,8 @@ export class GameScene extends Phaser.Scene {
     }
     // caméra centrée sur le boss (légère avance vers la souris)
     // le panneau du Maître occupe le bas de l'écran : on remonte le boss d'autant
-    const hud = (document.getElementById("dm-hud")?.offsetHeight ?? 0) / 2 / cam.zoom;
+    if (this.time.now - this.hudHAt > 500) { this.hudHAt = this.time.now; this.hudH = document.getElementById("dm-hud")?.offsetHeight ?? 0; }
+    const hud = this.hudH / 2 / cam.zoom;
     const tx = v.rx + Math.cos(aim) * 40 - cam.width / 2, ty = v.ry + hud + Math.sin(aim) * 40 - cam.height / 2;
     const kk = lerpK(dt, 8);
     cam.scrollX += (tx - cam.scrollX) * kk; cam.scrollY += (ty - cam.scrollY) * kk;
@@ -586,6 +593,7 @@ export class GameScene extends Phaser.Scene {
       this.tweens.add(l.flicker
         ? { targets: gl, alpha: { from: l.alpha * 0.65, to: l.alpha }, scale: { from: l.scale * 0.94, to: l.scale * 1.1 }, duration: 140 + Math.random() * 160, yoyo: true, repeat: -1, ease: "Sine.easeInOut", delay: Math.random() * 300 }
         : { targets: gl, alpha: { from: l.alpha * 0.6, to: l.alpha }, duration: 1300 + Math.random() * 1400, yoyo: true, repeat: -1, ease: "Sine.easeInOut", delay: Math.random() * 1500 });
+      (gl as any).fire = l.flicker;
       this.torchGlows.push(gl);
     }
     // torches PixelLab animées sur les faces de mur (dans la vue FPS : posées juste devant le mur, à mi-hauteur)
@@ -714,7 +722,7 @@ export class GameScene extends Phaser.Scene {
       this.cullT = 0.25;
       const wv = this.cameras.main.worldView, m = 160;
       const inView = (x: number, y: number) => x > wv.x - m && x < wv.right + m && y > wv.y - m && y < wv.bottom + m;
-      for (const g of this.torchGlows) g.setVisible(inView(g.x, g.y));
+      for (const g of this.torchGlows) g.setVisible(inView(g.x, g.y) && !(this.darkK > 0.5 && (g as any).fire !== false));
       for (const t of this.terrainFx) { const v = inView(t.img.x, t.img.y); t.img.setVisible(v); t.glow?.setVisible(v); }
     }
     const cam = this.cameras.main, w = cam.width, h = cam.height, z = cam.zoom, now = this.time.now;
@@ -777,8 +785,9 @@ export class GameScene extends Phaser.Scene {
     if (clock - pf.t >= 2000) {
       const fps = pf.frames * 1000 / (clock - pf.t);
       pf.t = clock; pf.frames = 0;
-      pf.strikes = fps < 22 && !document.hidden && settings.fxAuto && (settings.glow || settings.toon) ? pf.strikes + 1 : 0;
-      if (pf.strikes >= 3 && settings.fxAuto && this.fxp && this.fxLimit > 0 && (settings.glow || settings.toon)) {
+      const heavy = settings.glow || settings.toon || settings.aa;
+      pf.strikes = fps < 22 && !document.hidden && settings.fxAuto && heavy ? pf.strikes + 1 : 0;
+      if (pf.strikes >= 3 && settings.fxAuto && this.fxp && this.fxLimit > 0 && heavy) {
         pf.strikes = 0;
         this.fxLimit = settings.glow && this.fxLimit === 2 ? 1 : 0;
         this.applyFx();
@@ -932,6 +941,7 @@ export class GameScene extends Phaser.Scene {
     this.fps.deactivate(keepLock);
     this.mapImg?.destroy(); this.mapImg = undefined;
     this.fog?.destroy(); this.fog = undefined;
+    this.lightVeil?.destroy(); this.lightVeil = undefined; this.lightField = undefined; this.lightKey = "";
     this.fogRim?.destroy(); this.fogRim = undefined;
     this.heartImg?.destroy(); this.heartImg = undefined;
     this.heartGlow?.destroy(); this.heartGlow = undefined;
@@ -1048,11 +1058,20 @@ export class GameScene extends Phaser.Scene {
     this.drawExit();
     this.updateHeart(dt);
     // flammes des torches (7 images, ~9 par seconde, chacune décalée)
+    const snuffed = this.darkK > 0.5;
     for (const t of this.torchImgs) {
       const k = objAnimKey(this, "torch", this.time.now / 110 + (t as any).animT, [0, 1, 2, 3, 4, 5, 6]);
       if (k && t.texture.key !== k) t.setTexture(k);
+      // Ténèbres : la flamme est soufflée (torche éteinte, sombre), elle reprend à la fin du sort
+      const tt = t as any;
+      if (tt.snuffed !== snuffed) {
+        if (tt.baseTint === undefined) tt.baseTint = t.tintTopLeft;
+        tt.snuffed = snuffed;
+        if (snuffed) t.setTint(0x2c2638); else if (tt.baseTint !== 0xffffff) t.setTint(tt.baseTint); else t.clearTint();
+      }
     }
     this.updateAmbience(dt);
+    this.updateLighting(dt);
     this.updateFog();
     this.drawOverlay();
     if (this.possessed) this.updatePossess(dt);
@@ -1152,7 +1171,7 @@ export class GameScene extends Phaser.Scene {
       if (this.wantKick && this.localKickCd <= 0 && this.canMove(meP) && this.pred.frozen <= 0 && !(meP.held > 0)) {
         // coup de pied : le geste part tout de suite, le serveur juge ce qu'il touche
         inp.b = 1;
-        this.localKickCd = KICK.cd;
+        this.localKickCd = KICK.cd * (this.state.players.get(this.me)?.relics?.includes?.("colossus") ? RELIC.colossusCd : 1);
         this.fps.onKick();
         if (!this.fps.active) this.kickArc(this.me, aim);
         play("swing", undefined, 0.7);
@@ -2007,11 +2026,20 @@ export class GameScene extends Phaser.Scene {
       (p) => {
         const orb = p.kind === "orb";
         if (p.kind === "item") {
-          // objet au sol : son icône, teintée d'un halo à la couleur de sa rareté
+          // objet au sol : l'icône de son modèle (09/12), halo à la couleur de sa rareté ;
+          // un légendaire porte une aura dorée qui pulse et une colonne de lumière
           const g = decodeGear(p.data);
-          const ic = g ? (g.leg ?? (g.s === "weapon" ? "blade" : g.s === "armor" ? "aegis" : "lantern")) : "blade";
-          const im = this.add.image(p.x, p.y, `it_${ic}`).setDepth(4).setScale(0.32);
+          const key = `ui_${g ? gearIcon(g) : "gear/sword"}`;
+          const im = this.add.image(p.x, p.y, key).setDepth(4);
+          im.setScale((key.startsWith("ui_items/") ? 30 : 30) / im.width * ((g?.r ?? 0) >= LEG ? 1.2 : 1));
           (im as any).rar = g?.r ?? 0;
+          if ((g?.r ?? 0) >= 1) {
+            const leg = g!.r >= LEG;
+            const aura = this.add.image(p.x, p.y, "glow_w").setDepth(3.9).setBlendMode(Phaser.BlendModes.ADD)
+              .setTint(RARITY_COLORS[g!.r]).setScale(leg ? 1.6 : 0.9).setAlpha(leg ? 0.8 : 0.45);
+            (im as any).aura = aura;
+            im.once("destroy", () => aura.destroy());
+          }
           return im;
         }
         const img = this.add.image(p.x, p.y, p.kind === "potion" || orb ? "potion" : "chest").setDepth(4);
@@ -2022,6 +2050,11 @@ export class GameScene extends Phaser.Scene {
       },
       (img, p, id) => {
         if (p.kind === "potion" || p.kind === "orb" || p.kind === "item") img.y = p.y + Math.sin(this.time.now / 250) * 2;
+        const aura = (img as any).aura as Phaser.GameObjects.Image | undefined;
+        if (aura) {
+          const leg = (img as any).rar >= LEG, k = Math.sin(this.time.now / (leg ? 180 : 300));
+          aura.setVisible(this.heroCanSee(p.x, p.y) || this.role === "dm").setScale((leg ? 1.6 : 0.9) + k * (leg ? 0.35 : 0.1)).setAlpha((leg ? 0.7 : 0.4) + 0.2 * k);
+        }
         else if (this.role === "dm") {
           // le Maître voit ses coffres piégés : dents visibles, teinte violette, respiration
           const mim = this.mimicIds.has(id);
@@ -2033,7 +2066,7 @@ export class GameScene extends Phaser.Scene {
         }
         const vis = this.heroCanSee(p.x, p.y);
         img.setVisible(vis);
-        if (vis && p.kind === "item" && ((img as any).rar ?? 0) >= 2 && Math.random() < dt * 1.5) this.ember(p.x, p.y - 2, RARITY_COLORS[(img as any).rar], 22);
+        if (vis && p.kind === "item" && ((img as any).rar ?? 0) >= 1 && Math.random() < dt * ((img as any).rar >= LEG ? 9 : 1.5)) this.ember(p.x + (Math.random() - 0.5) * 14, p.y - 2, RARITY_COLORS[(img as any).rar], (img as any).rar >= LEG ? 44 : 22);
         if (vis && p.kind === "orb" && Math.random() < dt * 5) this.ember(p.x, p.y - 2, 0xff4060, 18);
         if (vis && p.kind === "chest_gold" && Math.random() < dt * 4) this.ember(p.x, p.y - 4, 0xffe080, 26);
         if (vis && p.kind === "chest_key" && Math.random() < dt * 7) this.ember(p.x, p.y - 4, 0x8fe6ff, 34);
@@ -2449,6 +2482,65 @@ export class GameScene extends Phaser.Scene {
       this.heartRing.fillCircle(h.x, h.y, GAME.heartPulseRange * prog);
     }
     void dt;
+  }
+
+  // ── Éclairage du donjon (09/12) : le même champ de lumière que la vue des héros ─────────
+  lightField?: LightField;
+  private lightKey = "";
+  private lightVeil?: Phaser.GameObjects.Image;
+  private lightSeen = "";
+  /** Ténèbres du Maître, lissées (0 → 1) : les torches s'éteignent vite et se rallument plus doucement. */
+  darkK = 0;
+  private hudH = 0; private hudHAt = -1e9;
+  /** Feux du lieu : torches et braseros (soufflés par les Ténèbres), cristaux et champignons (lueurs naturelles). */
+  torchList(): TorchLight[] {
+    return this.torchGlows.map((g) => {
+      const fire = (g as any).fire !== false, big = g.scaleX >= 2;
+      return { x: g.x, y: g.y, color: g.tintTopLeft, fire, r: fire ? (big ? 5 : 4.2) : 2.2 + g.scaleX * 0.5, k: fire ? (big ? 0.85 : 0.75) : 0.3 + 0.25 * g.alpha };
+    });
+  }
+  /** Champ de lumière du niveau en cours (créé à la demande, partagé par les deux vues). */
+  lighting(): LightField | undefined {
+    if (!this.grid) return undefined;
+    if (this.lightKey !== this.mapKey || !this.lightField) {
+      this.lightKey = this.mapKey;
+      this.lightField = buildLightField(this.grid, TILE, this.torchList(), lightLook(this.biome));
+      this.lightSeen = "";
+    }
+    this.lightField.grid = this.grid;
+    return this.lightField;
+  }
+  /**
+   * Vue de dessus (Maître, héros hors FPS) : le champ de lumière devient un voile multiplié sur la carte.
+   * Loin des feux le donjon reste lisible mais plus sombre ; près d'eux il prend leur couleur.
+   * Sous les Ténèbres, les torches s'éteignent et le voile s'assombrit : le Maître voit son sort agir.
+   */
+  updateLighting(dt: number) {
+    const to = (this.state?.dark ?? 0) > 0 ? 1 : 0;
+    this.darkK += Math.max(-dt / DARK.fade, Math.min(dt / (DARK.fade * 0.5), to - this.darkK));
+    if (this.fxp) this.fxp.toon.dark = this.darkK;
+    const lf = this.mapKey ? this.lighting() : undefined;
+    if (!lf || this.fps.active) { this.lightVeil?.setVisible(false); return; }
+    lf.beginFrame();
+    lf.bake(1 - this.darkK * (1 - DARK.torchLeft));
+    const amb = Math.round((1 - DARK.dmDim * this.darkK) * 50) / 50;
+    const seen = `${lf.version}:${amb}`;
+    const key = "lightveil";
+    let tex = this.textures.exists(key) ? this.textures.get(key) as Phaser.Textures.CanvasTexture : null;
+    if (tex && (tex.width !== lf.w || tex.height !== lf.h)) { this.lightVeil?.destroy(); this.lightVeil = undefined; this.textures.remove(key); tex = null; }
+    if (!tex) { tex = this.textures.createCanvas(key, lf.w, lf.h)!; this.lightSeen = ""; }
+    if (!this.lightVeil) this.lightVeil = this.add.image(0, 0, key).setOrigin(0).setScale(TILE / LR).setDepth(39).setBlendMode(Phaser.BlendModes.MULTIPLY);
+    this.lightVeil.setVisible(true);
+    if (seen === this.lightSeen) return;
+    this.lightSeen = seen;
+    const im = tex.context.createImageData(lf.w, lf.h), d = im.data, src = lf.out;
+    const A = VEIL.ambient * amb * 255, G = VEIL.gain * LIGHT_MAX;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = A + src[i] * G, g = A + src[i + 1] * G, b = A + src[i + 2] * G;
+      d[i] = r > 255 ? 255 : r; d[i + 1] = g > 255 ? 255 : g; d[i + 2] = b > 255 ? 255 : b; d[i + 3] = 255;
+    }
+    tex.context.putImageData(im, 0, 0);
+    tex.refresh();
   }
 
   // ── Brouillard de guerre (héros uniquement) ──────────────────
@@ -3379,17 +3471,23 @@ export class GameScene extends Phaser.Scene {
       case "open":
         // coffre ouvert : éclat à la couleur de la rareté
         this.burst(m.x, m.y, RARITY_COLORS[m.r] ?? 0xffd060, 10 + 6 * m.r, 140);
-        if (m.r >= 2) this.ring(m.x, m.y, 40, RARITY_COLORS[m.r], 500);
+        if (m.r >= 1) this.ring(m.x, m.y, 40, RARITY_COLORS[m.r], 500);
+        if (m.r >= LEG) { this.ring(m.x, m.y, 70, RARITY_COLORS[m.r], 900); this.burst(m.x, m.y, 0xfff0b0, 26, 220); }
         play("chest", m);
-        play(m.r >= 2 ? "rare" : "coin", m, 0.7);
+        play(m.r >= 1 ? "rare" : "coin", m, 0.7);
         break;
       case "drop":
-        if (m.r >= 2 && this.heroCanSee(m.x, m.y)) this.ring(m.x, m.y, 26, RARITY_COLORS[m.r], 400);
+        if (m.r >= 1 && this.heroCanSee(m.x, m.y)) this.ring(m.x, m.y, 26, RARITY_COLORS[m.r], 400);
+        if (m.r >= LEG) {
+          // légendaire : colonne de lumière, annonce et balise sur la carte (minimap)
+          if (this.heroCanSee(m.x, m.y)) { this.ring(m.x, m.y, 60, RARITY_COLORS[m.r], 900); this.burst(m.x, m.y, 0xffd080, 30, 260); }
+          this.fps.onLegend?.(m.x, m.y);
+        }
         break;
       case "equip": {
         const v = this.heroes.get(m.id);
-        if (v) this.floatText(v.rx, v.ry - 30, m.n, RARITY_CSS[m.r] ?? "#ffd060", m.r >= 2 ? 16 : 14, 1600);
-        if (m.id === this.me) { play(m.r >= 2 ? "rare" : "coin"); this.fps.onItem({ id: m.id, k: m.k, n: m.n, d: SLOT_NAMES[m.s as GearSlot] ?? "", color: RARITY_CSS[m.r], x: v?.rx ?? 0, y: v?.ry ?? 0 }); }
+        if (v) this.floatText(v.rx, v.ry - 30, m.n, RARITY_CSS[m.r] ?? "#ffd060", m.r >= 1 ? 16 : 14, 1600);
+        if (m.id === this.me) { play(m.r >= 1 ? "rare" : "coin"); this.fps.onItem({ id: m.id, k: m.k, tex: m.ic ? `ui_${m.ic}` : "", n: m.n, d: SLOT_NAMES[m.s as GearSlot] ?? "", color: RARITY_CSS[m.r], x: v?.rx ?? 0, y: v?.ry ?? 0 }); }
         break;
       }
       case "item": {

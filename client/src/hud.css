@@ -196,9 +196,8 @@ body #palette .slot > span.champ-badge { display: block; position: absolute; rig
 
 /* Butin à raretés (vision C1) */
 #hh-gear .gear.r0 { border-color: #9a9488; }
-#hh-gear .gear.r1 { border-color: #6a9cff; box-shadow: 0 0 8px rgba(106, 156, 255, .4); }
-#hh-gear .gear.r2 { border-color: #ffd84a; box-shadow: 0 0 8px rgba(255, 216, 74, .4); }
-#hh-gear .gear.r3 { border-color: #ff8a2a; box-shadow: 0 0 10px rgba(255, 138, 42, .55); }
+#hh-gear .gear.r1 { border-color: #5fa8ff; box-shadow: 0 0 8px rgba(95, 168, 255, .45); }
+#hh-gear .gear.r2 { border-color: #ff9a2a; box-shadow: 0 0 10px rgba(255, 154, 42, .6); }
 #hh-gear .gear.rx { opacity: .35; }
 #hh-gear .gear.cd img { filter: grayscale(1) brightness(.6); }
 #loot-card { position: fixed; left: calc(50% + 70px); top: 30%; z-index: 30; min-width: 230px; max-width: 300px;
@@ -216,7 +215,10 @@ body #palette .slot > span.champ-badge { display: block; position: absolute; rig
 #loot-card .lc-foot { margin-top: 6px; color: #9a8aa8; font-size: 12px; }
 #loot-card .lc-foot em { color: #7dff8a; font-style: normal; }
 #loot-card kbd { border: 1px solid #9a8aa8; border-radius: 3px; padding: 0 4px; color: #fff; }
-#loot-card .lc-hold { position: absolute; left: 0; bottom: 0; height: 3px; width: calc(var(--hold, 0) * 100%); background: var(--rar); }
+#loot-card .lc-head img { width: 44px; height: 44px; }
+#loot-card.leg { border-width: 2px; animation: lcLeg 1.2s ease-in-out infinite alternate; }
+@keyframes lcLeg { from { box-shadow: 0 0 14px rgba(255, 154, 42, .45); } to { box-shadow: 0 0 34px rgba(255, 154, 42, .9); } }
+#loot-card.taken { opacity: .55; }
 
 /* ── Siège du cœur : trois défenses au choix (Maître) ── */
 #siege-pick { position: absolute; top: 330px; left: 50%; transform: translateX(-50%); display: none; flex-direction: column; align-items: center; gap: 6px; padding: 10px 14px; background: rgba(20, 8, 16, .88); border: 1px solid #c04060; border-radius: 8px; box-shadow: 0 0 24px rgba(200, 40, 80, .35); pointer-events: auto; z-index: 6; }

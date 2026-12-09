@@ -555,6 +555,7 @@ body.desktop .desktop-only { display: inline-block; }
 /* ── Vue à la première personne des héros ── */
 #game canvas.fps-view, #game canvas.fps-hud { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #game canvas.fps-view { image-rendering: pixelated; z-index: 1; }
+#game canvas.fps-view.smooth { image-rendering: auto; }
 #game canvas.fps-hud { z-index: 2; }
 
 /* ── 08/12 : Prêt au salon, grimoire, marchand, points de compétence au camp ── */

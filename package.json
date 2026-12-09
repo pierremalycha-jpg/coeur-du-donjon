@@ -32,7 +32,9 @@
     "test:retours": "tsx tools/test-retours.ts",
     "test:pied-main": "tsx tools/test-pied-main.ts",
     "test:puits": "tsx tools/test-puits.ts",
-    "test:mouvement": "tsx tools/test-mouvement.ts"
+    "test:mouvement": "tsx tools/test-mouvement.ts",
+    "test:inventaire": "tsx tools/test-inventaire.ts",
+    "test:tenebres": "tsx tools/test-tenebres.ts"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",

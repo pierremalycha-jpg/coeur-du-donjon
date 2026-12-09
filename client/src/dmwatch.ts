@@ -14,6 +14,8 @@ const hex = (c: number) => "#" + c.toString(16).padStart(6, "0");
 const NUM = ["zéro", "un", "deux", "trois", "quatre", "cinq"];
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
+let measuredAt = -1e9;
+let measured: { hud: DOMRect | null; top: DOMRect | null; minimap: DOMRect | null } = { hud: null, top: null, minimap: null };
 export function installDmWatch(scene: GameScene) {
   const body = document.body;
   const hud = document.getElementById("hud") ?? body;
@@ -152,13 +154,18 @@ export function installDmWatch(scene: GameScene) {
     const cam = scene.cameras.main, wv = cam.worldView, z = cam.zoom;
     const W = window.innerWidth, H = window.innerHeight;
     // on évite le panneau du Maître en bas de l'écran
-    const hudEl = document.getElementById("dm-hud");
-    const hudTop = hudEl && hudEl.offsetParent ? hudEl.getBoundingClientRect().top : H;
+    // les mesures de l'interface forcent une mise en page : on ne les refait que deux fois par seconde
+    const nowMs = performance.now();
+    if (nowMs - measuredAt > 500) {
+      measuredAt = nowMs;
+      const rect = (id: string) => { const e = document.getElementById(id); return e && e.offsetParent ? e.getBoundingClientRect() : null; };
+      measured = { hud: rect("dm-hud"), top: rect("top"), minimap: rect("minimap") };
+    }
+    const hudTop = measured.hud ? measured.hud.top : H;
     const L = 30, T = 30, R = W - 30, B = Math.min(H - 30, hudTop - 26);
     const cx = W / 2, cy = (T + B) / 2;
     // ni sur le chrono / la barre du cœur, ni sur la minimap et le journal
-    const rectOf = (id: string) => { const e = document.getElementById(id); return e && e.offsetParent ? e.getBoundingClientRect() : null; };
-    const top = rectOf("top"), mm = rectOf("minimap");
+    const top = measured.top, mm = measured.minimap;
     const seen = new Set<string>();
     const place = (key: string, x: number, y: number, col: string, glyph: string, sub: string, title: string, cls: string) => {
       const sx = (x - wv.x) * z, sy = (y - wv.y) * z;

@@ -13,6 +13,9 @@ import { parseHex, type PixImage } from "./pixelart";
 import { FpsGL, type GLDecal, type GLModel, type GLSprite } from "./fpsgl";
 import type { ModelKind } from "./fpsmodels";
 import { settings } from "./settings";
+import { LightField, buildLightField, type TorchLight } from "./lightmap";
+import { lightLook } from "./biomes";
+import { DARK } from "./look";
 
 /** Texture lisible pixel par pixel (ABGR 32 bits, petit-boutiste). */
 export interface Tex { w: number; h: number; px: Uint32Array }
@@ -95,6 +98,8 @@ export interface FpsFrame {
   t: number;                   // temps (s) pour les animations du sol
   /** Lumières ponctuelles du moment (feu, sorts, héros) : px du jeu. */
   lights?: { x: number; y: number; r: number; k: number; color?: number }[];
+  /** Ténèbres du Maître (0..1) : les torches s'éteignent, l'image se refroidit. */
+  dark?: number;
   decals?: Decal[];
   /** Porte du donjon : planches de barricade restantes (0-4), alerte (pillards en route). */
   exitPlanks?: number;
@@ -119,9 +124,13 @@ export const paniniForFov = (deg: number) => Math.max(0, Math.min(1, (deg - 85) 
 const SPRITE_NEAR = 1.0;
 
 export class FpsView {
+  /** Toile affichée : celle du rendu 3D (WebGL, sans copie), ou la toile 2D du raycaster logiciel. */
   readonly canvas: HTMLCanvasElement;
   readonly W: number; readonly H: number;
+  /** Où dessiner l'arme du héros : en 3D, un calque transparent hors écran, composé par la passe finale. */
   readonly ctx: CanvasRenderingContext2D;
+  private overlay?: HTMLCanvasElement;
+  private ovUsed = false;
   private img: ImageData;
   private buf: Uint32Array;
   private depth: Float32Array;
@@ -152,11 +161,12 @@ export class FpsView {
   private fog = 0xff000000;
   /** Couleur des lumières (« Nuit de Velours ») : lanterne du héros et torches du lieu, en facteurs par canal. */
   private lantern: [number, number, number] = [1, 1, 1];
-  private torchCol: [number, number, number] = [1, 1, 1];
   private tR = 1; private tG = 1; private tB = 1;
-  /** Lumière fixe par tuile (lave, torches) : 0..1. */
-  private lightMap?: Float32Array;
-  private dynLight?: Float32Array;
+  /** Champ de lumière du niveau (torches, lueurs, lumières mobiles), en couleur, arrêté par les murs. */
+  field?: LightField;
+  private grade: { tint: [number, number, number]; sat: number; contrast: number } = { tint: [1, 1, 1], sat: 1, contrast: 1 };
+  private lrgb: [number, number, number] = [0, 0, 0];
+  private fieldVer = -1;
   private exitTile = -1;
   private doors: Tex[] = [];
   private cam = { px: 0, py: 0, dx: 1, dy: 0, plx: 0, ply: PLANE, hor: 0, eye: EYE_H };
@@ -170,27 +180,54 @@ export class FpsView {
   constructor(parent: HTMLElement, W = 400, H = 225) {
     this.W = W; this.H = H;
     this.proj = (W / 2) / this.plane;
-    this.canvas = document.createElement("canvas");
-    this.canvas.width = W; this.canvas.height = H;
+    this.wantGL = settings.fps3d;
+    if (this.wantGL) {
+      try { this.gl = new FpsGL(W, H); } catch (e) { console.warn("Décor 3D indisponible, raycaster logiciel :", e); }
+    }
+    if (this.gl) {
+      this.canvas = this.gl.canvas;
+      this.overlay = document.createElement("canvas");
+      this.overlay.width = W; this.overlay.height = H;
+      this.ctx = this.overlay.getContext("2d")!;
+    } else {
+      this.canvas = document.createElement("canvas");
+      this.canvas.width = W; this.canvas.height = H;
+      this.ctx = this.canvas.getContext("2d", { alpha: false })!;
+    }
     this.canvas.className = "fps-view";
     parent.appendChild(this.canvas);
-    this.ctx = this.canvas.getContext("2d", { alpha: false })!;
-    this.img = this.ctx.createImageData(W, H);
+    this.img = this.ctx.createImageData(this.gl ? 1 : W, this.gl ? 1 : H);
     this.buf = new Uint32Array(this.img.data.buffer);
     this.depth = new Float32Array(W * H);
     this.colDepth = new Float32Array(W);
     this.colTan = new Float32Array(W); this.colV = new Float32Array(W);
     this.rdx = new Float32Array(W); this.rdy = new Float32Array(W);
-    this.wantGL = settings.fps3d;
-    if (this.wantGL) {
-      try { this.gl = new FpsGL(W, H); } catch (e) { console.warn("Décor 3D indisponible, raycaster logiciel :", e); }
-    }
     this.setFov(2 * Math.atan(PLANE) * 180 / Math.PI);
   }
 
   destroy() { this.canvas.remove(); this.gl?.destroy(); }
   /** Vrai si le décor est rendu en 3D (WebGL). */
   get usesGL() { return !!this.gl; }
+  /**
+   * Qualité (décor 3D) : aa = image deux fois plus fine + arêtes lissées (MSAA 4×) + bords des sprites adoucis ;
+   * bloom = lueurs autour des feux et des sorts. Sans aa : gros pixels nets, le rendu le plus léger.
+   */
+  setQuality(aa: boolean, bloom: boolean) {
+    if (!this.gl) return;
+    this.gl.setQuality(aa ? 2 : 1, aa ? 4 : 0, bloom);
+    this.canvas.classList.toggle("smooth", aa);
+  }
+  /** Triangles du décor dessinés à la dernière image / total du niveau (mesure du tri par blocs). */
+  get stats() { return this.gl?.stats; }
+  /** L'arme sera dessinée cette image (calque à envoyer à la carte graphique). */
+  touchOverlay() { this.ovUsed = true; }
+  /** Affiche l'image (décor 3D) : à appeler une fois l'arme dessinée sur ctx. */
+  present() {
+    if (!this.gl) return;
+    this.gl.present(this.ovUsed || this.ovWas ? this.overlay! : null);
+    this.ovWas = this.ovUsed; this.ovUsed = false;
+  }
+  private ovWas = false;
 
   /** Champ de vision horizontal (degrés). */
   setFov(deg: number) {
@@ -227,7 +264,7 @@ export class FpsView {
   get focal() { return this.proj; }
 
   /** Nouvelle grille de collision (grilles du cœur levées) : mêmes textures. */
-  setGrid(grid: Grid) { this.grid = grid; this.glDirty = true; }
+  setGrid(grid: Grid) { this.grid = grid; if (this.field) this.field.grid = grid; this.glDirty = true; }
   /** Tuile de mur qui porte la porte du donjon (-1 : aucune). */
   setExit(i: number) { this.exitTile = i; this.glDirty = true; }
 
@@ -251,8 +288,8 @@ export class FpsView {
   /** Prépare les textures du lieu et la carte de lumière fixe. */
   /** Sol propre à certaines cases (salles clés, sol « Wang » du lieu), ou null. */
   private cellFloor: (Tex | null)[] | null = null;
-  setLevel(grid: Grid, biome: Biome, seed: number, torches: { x: number; y: number }[] = [],
-    special: { style: string; rect: { x: number; y: number; w: number; h: number } }[] = []) {
+  setLevel(grid: Grid, biome: Biome, seed: number, torches: TorchLight[] = [],
+    special: { style: string; rect: { x: number; y: number; w: number; h: number } }[] = [], field?: LightField) {
     this.grid = grid;
     this.walls = [0, 1, 2, 3].map((i) => texFromPix(biomeWallFace(biome, seed + i * 17)));
     this.floors = [0, 1, 2, 3].map((i) => texFromPix(biomeFloor(biome, seed + i * 31)));
@@ -308,33 +345,18 @@ export class FpsView {
       return [r / m, g / m, b / m];
     };
     this.lantern = norm(LOOKS[biome].heroLight);
-    this.torchCol = norm(LOOKS[biome].torch.tint);
+    const gr = LOOKS[biome].grade;
+    this.grade = { tint: [gr.tint[0], gr.tint[1], gr.tint[2]], sat: gr.sat, contrast: gr.contrast };
     const far = parseHex(LOOKS[biome].far.bands[0]);
     this.fog = (255 << 24) | (far[2] << 16) | (far[1] << 8) | far[0];
-    // carte de lumière : la lave éclaire autour d'elle, les torches aussi
-    const lm = new Float32Array(grid.w * grid.h);
-    const glow = (cx: number, cy: number, r: number, k: number) => {
-      const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(grid.w - 1, Math.ceil(cx + r));
-      const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(grid.h - 1, Math.ceil(cy + r));
-      for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
-        const d = Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy);
-        if (d < r) lm[ty * grid.w + tx] += k * (1 - d / r);
-      }
-    };
-    for (let ty = 0; ty < grid.h; ty++) for (let tx = 0; tx < grid.w; tx++)
-      if (grid.tiles[ty * grid.w + tx] === LAVA) glow(tx + 0.5, ty + 0.5, 2.2, 0.35);
-    for (const t of torches) glow(t.x / TILE, t.y / TILE, 3.5, 0.55);
+    this.field = field ?? buildLightField(grid, TILE, torches, lightLook(biome));
+    this.fieldVer = -1;
     this.hasChasm = grid.tiles.includes(CHASM);
     this.hasLiquid = grid.tiles.includes(WATER) || grid.tiles.includes(LAVA);
     // berge : bordure de pierre (eau) ou rive de basalte (lave), comme dans la vue du Maître
     this.bank = biome === "furnace" ? rgb(34, 22, 24) : biome === "sewers" ? rgb(92, 132, 128) : rgb(150, 140, 175);
     this.abyss = biome === "furnace" ? rgb(78, 18, 8) : rgb(26, 16, 40);   // plus clair que le brouillard : on devine le vide et la rive d'en face
     this.rim = biome === "furnace" ? rgb(255, 140, 60) : rgb(214, 198, 160);
-    if (biome === "furnace") for (let ty = 0; ty < grid.h; ty++) for (let tx = 0; tx < grid.w; tx++)
-      if (grid.tiles[ty * grid.w + tx] === CHASM) glow(tx + 0.5, ty + 0.5, 1.6, 0.12);
-    for (let i = 0; i < lm.length; i++) lm[i] = Math.min(1, lm[i]);
-    this.lightMap = lm;
-    this.dynLight = new Float32Array(grid.w * grid.h);
     this.glDirty = true;
   }
 
@@ -351,40 +373,39 @@ export class FpsView {
     Object.assign(this.cam, { px, py, dx, dy, plx, ply, hor, eye: EYE });
     const vis = Math.max(1, f.vision);
     const gw = g.w, gh = g.h, tiles = g.tiles;
-    const lm = this.lightMap!, dl = this.dynLight!;
-
-    // lumières dynamiques (par tuile, réinitialisées à chaque image)
-    dl.fill(0);
+    // lumières du moment (sorts, objets, flammes) : mêmes règles que les torches, recalculées à chaque image
+    const lf = this.field!;
+    lf.beginFrame();
     if (f.lights) for (const L of f.lights) {
-      const cx = L.x / TILE, cy = L.y / TILE, r = L.r / TILE;
-      const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(gw - 1, Math.ceil(cx + r));
-      const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(gh - 1, Math.ceil(cy + r));
-      for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
-        const d = Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy);
-        if (d < r) dl[ty * gw + tx] += L.k * (1 - d / r);
-      }
+      const cx = L.x / TILE, cy = L.y / TILE;
+      if (Math.abs(cx - px) + Math.abs(cy - py) > vis * 4 + 12) continue;
+      lf.addDynamic(cx, cy, L.r / TILE, L.k, L.color);
     }
+    const dark = Math.max(0, Math.min(1, f.dark ?? 0));
+    lf.bake(1 - dark * (1 - DARK.torchLeft));
+    const lr = this.lrgb;
     const lightAt = (tx: number, ty: number) => {
       if (tx < 0 || ty < 0 || tx >= gw || ty >= gh) return 0;
-      const i = ty * gw + tx;
-      return lm[i] + dl[i];
+      lf.sample(tx + 0.5, ty + 0.5, lr);
+      return Math.max(lr[0], lr[1], lr[2]);
     };
-    // luminosité selon la distance (lanterne du héros) + lumière locale
-    const LA = this.lantern, TO = this.torchCol;
-    const shade = (d: number, tx: number, ty: number) => {
+    // luminosité selon la distance (lanterne du héros) + lumière locale, teintée par ce qui éclaire
+    const LA = this.lantern;
+    const shadeP = (d: number, x: number, y: number) => {
       let k = 1 - d / vis;
       k = k > 0 ? Math.pow(k, 1.3) * 1.35 : 0;
       // lumières fixes (torches, braseros des arènes, lave) : elles portent loin, on voit une salle éclairée de l'autre bout
-      const kt = lightAt(tx, ty) * Math.max(0, 1 - d / (vis * 3.6));
-      // teinte : lanterne près du héros, couleur des torches du lieu là où elles dominent
-      const w = k + kt > 0.001 ? kt / (k + kt) : 0;
-      this.tR = LA[0] + (TO[0] - LA[0]) * w; this.tG = LA[1] + (TO[1] - LA[1]) * w; this.tB = LA[2] + (TO[2] - LA[2]) * w;
-      k += kt;
-      return k > 1.25 ? 1.25 : k;
+      lf.sample(x, y, lr);
+      const far = Math.max(0, 1 - d / (vis * 3.6));
+      const r = LA[0] * k + lr[0] * far, g2 = LA[1] * k + lr[1] * far, b = LA[2] * k + lr[2] * far;
+      const m = Math.max(r, g2, b);
+      if (m > 0.001) { this.tR = r / m; this.tG = g2 / m; this.tB = b / m; } else { this.tR = LA[0]; this.tG = LA[1]; this.tB = LA[2]; }
+      return m > 1.25 ? 1.25 : m;
     };
+    const shade = (d: number, tx: number, ty: number) => shadeP(d, tx + 0.5, ty + 0.5);
     const tinted = (c: number) => this.tint(c);
 
-    if (this.gl) { this.renderGL(cam, sprites, f, vis, hor, EYE, shade, lightAt); return; }
+    if (this.gl) { this.renderGL(cam, sprites, f, vis, hor, EYE, shadeP, dark); return; }
 
     depth.fill(1e9);
     const fog = this.fog;
@@ -573,7 +594,7 @@ export class FpsView {
 
   /** Rendu WebGL : décor 3D façon PS1, sprites cernés de noir. Mêmes sorties (sprite.out, wallDepth) que le raycaster. */
   private renderGL(cam: FpsCamera, sprites: Sprite3D[], f: FpsFrame, vis: number, hor: number, EYE: number,
-    shade: (d: number, tx: number, ty: number) => number, lightAt: (tx: number, ty: number) => number) {
+    shadeP: (d: number, x: number, y: number) => number, dark: number) {
     const gl = this.gl!, g = this.grid!, { W, H } = this;
     const { px, py, dx, dy } = this.cam;
     const gw = g.w, gh = g.h, tiles = g.tiles;
@@ -606,11 +627,7 @@ export class FpsView {
       }
       this.colDepth[x] = res;
     }
-    // lumière par tuile (fixe + dynamique)
-    const n = gw * gh, lm = this.lightMap!, dl = this.dynLight!;
-    if (!this.glLight || this.glLight.length !== n) this.glLight = new Float32Array(n);
-    const li = this.glLight;
-    for (let i = 0; i < n; i++) li[i] = lm[i] + dl[i];
+    const lf = this.field!;
 
     // sprites
     const list: { s: Sprite3D; d: number; lat: number }[] = [];
@@ -644,8 +661,7 @@ export class FpsView {
       if (x0 > x1 || Math.max(0, top) > Math.min(H - 1, footY) || wPx <= 0) continue;
       for (let x = x0, st = Math.max(1, (x1 - x0) >> 3); x <= x1; x += st) if (this.colDepth[x] > d) { o.visible = true; break; }
       if (!o.visible && this.colDepth[x1] > d) o.visible = true;
-      const tx = Math.floor(s.x / TILE), ty = Math.floor(s.y / TILE);
-      const k = s.bright ? 1.1 : Math.max(d < vis * 1.15 ? (s.lit ?? 0.4) : 0, shade(d, tx, ty));
+      const k = s.bright ? 1.1 : Math.max(d < vis * 1.15 ? (s.lit ?? 0.4) : 0, shadeP(d, s.x / TILE, s.y / TILE));
       const a = s.alpha ?? 1, fl = s.flash ?? 0;
       const whiteFill = s.fill === 0xffffff;
       const kk = whiteFill ? 1.05 : fl > 0 ? Math.max(k, fl) : k;
@@ -689,13 +705,14 @@ export class FpsView {
     if (this.pan !== 0) for (let x = 0; x < W; x++) if (this.colV[x] < vMin) vMin = this.colV[x];
     gl.render({
       px, py, dx, dy, eye: EYE, hor, vis, t: f.t, plane: this.plane, pan: this.pan, proj: this.proj, hf: this.hf, vmin: vMin,
-      fog: this.fog, lantern: this.lantern, torch: this.torchCol, light: li,
+      fog: this.fog, lantern: this.lantern, light: lf.out, lightW: lf.w, lightH: lf.h, lightDirty: lf.version !== this.fieldVer,
+      dark, grade: this.grade,
       door: (f.exitAlarm ? 5 : 0) + Math.max(0, Math.min(4, f.exitPlanks ?? 4)), sprites: out, models, decals,
     });
-    void lightAt;
-    this.ctx.drawImage(gl.canvas, 0, 0);
+    this.fieldVer = lf.version;
+    // calque de l'arme : vidé pour l'image qui vient (l'arme se dessine après le décor, puis present() compose)
+    if (this.ovWas || this.ovUsed) this.ctx.clearRect(0, 0, W, H);
   }
-  private glLight?: Float32Array;
 
   /**
    * Contour sombre d'un pixel autour d'un sprite déjà dessiné (pixels de profondeur = d), seulement sur ce qui est

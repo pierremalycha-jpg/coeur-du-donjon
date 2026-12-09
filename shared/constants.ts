@@ -449,7 +449,8 @@ export const FLAMES = { tick: 0.4, halfLen: 1.5 * TILE, halfWidth: 0.5 * TILE };
 export type ItemKind =
   | "blade" | "trollheart" | "boots" | "potion"                 // communs
   | "flameblade" | "frostfang" | "thunder" | "bloodblade"       // armes rares (une seule à la fois)
-  | "phoenix" | "aegis" | "hourglass" | "lantern";             // reliques légendaires (cumulables)
+  | "phoenix" | "aegis" | "hourglass" | "lantern"              // reliques légendaires (cumulables)
+  | "colossus" | "bloodclaw";                                   // mains légendaires (09/12)
 export type Rarity = "common" | "rare" | "epic";
 export interface ItemDef { name: string; desc: string; rarity: Rarity; slot?: "weapon" | "relic" }
 export const ITEMS: Record<ItemKind, ItemDef> = {
@@ -465,6 +466,8 @@ export const ITEMS: Record<ItemKind, ItemDef> = {
   aegis: { name: "Égide", desc: "Bloque un coup toutes les 10 s", rarity: "epic", slot: "relic" },
   hourglass: { name: "Sablier", desc: "Compétence : −25 % de recharge", rarity: "epic", slot: "relic" },
   lantern: { name: "Lanterne", desc: "Vision +30 %, résiste aux Ténèbres", rarity: "epic", slot: "relic" },
+  colossus: { name: "Poings du colosse", desc: "Coup de pied : dégâts ×5, recharge divisée par 2", rarity: "epic", slot: "relic" },
+  bloodclaw: { name: "Griffes sanglantes", desc: "Chaque ennemi abattu te rend 8 % de tes PV", rarity: "epic", slot: "relic" },
 };
 export const COMMON_ITEMS: ItemKind[] = ["blade", "trollheart", "boots", "potion"];
 export const WEAPON_ITEMS: ItemKind[] = ["flameblade", "frostfang", "thunder", "bloodblade"];
@@ -484,6 +487,8 @@ export const RELIC = {
   aegisCd: 10,
   hourglass: 0.75,
   lanternVision: 1.3, lanternDark: 0.75,
+  colossusDmg: 5, colossusCd: 0.5,   // Poings du colosse : coup de pied
+  bloodclawHeal: 0.08,               // Griffes sanglantes : soin par ennemi abattu
 };
 /** Chances de trouver un objet rare : coffre ordinaire / coffre de la salle au trésor. */
 export const LOOT = { chestRare: 0.25, treasureRelic: 0.5, bruteChest: 0.1 };
@@ -571,7 +576,7 @@ export const SPELL_IDS: SpellKind[] = ["freeze", "gust"];   // simplification du
 export const SPELLS = {
   dark: {
     name: "Ténèbres", cost: 45, cd: 35, dur: 9,
-    desc: "Les torches faiblissent : la vision des héros est réduite de moitié",
+    desc: "Toutes les torches du donjon s'éteignent 9 s : les héros n'y voient plus qu'à moitié aussi loin, seules la lave et la magie luisent encore",
     vision: 0.5,
   },
   // Marquer une proie (fusion de la Malédiction et de la Horde, vision du 07/12) : la cible subit plus de dégâts,
@@ -610,10 +615,11 @@ export const SPELLS = {
 // ── Grimoire du Maître (08/12) : 3 emplacements choisis au salon, améliorés en partie au marchand ──
 // Le grimoire remplace les touches de sorts fixes : le Maître n'a toujours que 3 pouvoirs en main (pas de verbe en plus),
 // mais il choisit lesquels. Le pouvoir de sa doctrine fait partie de la réserve (et seulement celui-là).
-export type PowerKind = "freeze" | "gust" | "curse" | "sabotage" | "raise" | "warcry";
-export const POWER_IDS: PowerKind[] = ["freeze", "gust", "curse", "sabotage", "raise", "warcry"];
+// 09/12 : les Ténèbres reviennent dans le grimoire (les torches s'éteignent pour de bon dans les deux vues)
+export type PowerKind = "freeze" | "gust" | "curse" | "sabotage" | "dark" | "raise" | "warcry";
+export const POWER_IDS: PowerKind[] = ["freeze", "gust", "curse", "sabotage", "dark", "raise", "warcry"];
 export const isPower = (k: unknown): k is PowerKind => typeof k === "string" && (POWER_IDS as string[]).includes(k);
-export const POWER_KEYS: Record<PowerKind, string> = { freeze: "g", gust: "f", curse: "k", sabotage: "l", raise: "j", warcry: "j" };
+export const POWER_KEYS: Record<PowerKind, string> = { freeze: "g", gust: "f", curse: "k", sabotage: "l", dark: "o", raise: "j", warcry: "j" };
 export const GRIMOIRE = {
   slots: 3,              // emplacements au départ
   maxSlots: 4,           // le 4e s'achète au marchand
@@ -862,7 +868,7 @@ export const heroRenownFor = (h: { levers: number; kills: number; heart: number 
 export const legendaryCount = (bestRank: number) => Math.min(4, HERO_RENOWN.legBase + bestRank);
 
 /** Vision I9 : Épreuve (remplace l'autel du pacte) : un héros l'éveille, une meute d'élite surgit ; vaincue à temps, 2 objets rares, on en garde un. */
-export const TRIAL = { activate: 1.0, time: 45, pack: 3, perHero: 1, ring: 3.5 * TILE, rarity: 2 };
+export const TRIAL = { activate: 1.0, time: 45, pack: 3, perHero: 1, ring: 3.5 * TILE, rarity: 1 };
 /** Renommée gagnée par le Maître à la fin d'une partie. */
 export const renownFor = (level: number, kos: number, won: boolean) =>
   RENOWN.base + RENOWN.perLevel * (level - 1) + RENOWN.perKo * Math.min(kos, 20) + (won ? RENOWN.win : 0);

@@ -16,6 +16,8 @@
 import { CHASM, GATE, LAVA, WALL, WATER, type Grid } from "../../shared/dungeon";
 import type { Tex } from "./fps";
 import { MAT, modelMeshes, type ModelKind } from "./fpsmodels";
+import { LIGHT_MAX } from "./lightmap";
+import { BLOOM, GRADE_GLSL, VIGNETTE } from "./look";
 
 /** Profondeur des gouffres et des bassins (tuiles). */
 const PIT = 2.6;
@@ -82,8 +84,13 @@ export interface GLFrame {
   hor: number; vis: number; t: number;
   plane: number; pan: number; proj: number; hf: number; vmin: number;
   fog: number;                                 // ABGR
-  lantern: [number, number, number]; torch: [number, number, number];
-  light: Float32Array;                         // lumière fixe + dynamique par tuile
+  lantern: [number, number, number];
+  /** Carte de lumière RGBA (LR texels par tuile, 255 = LIGHT_MAX) ; lightDirty : à renvoyer à la carte graphique. */
+  light: Uint8Array; lightW: number; lightH: number; lightDirty: boolean;
+  /** Ténèbres du Maître (0..1) : l'image se refroidit et se désature. */
+  dark: number;
+  /** Étalonnage du lieu (le même que dans la vue du Maître). */
+  grade: { tint: [number, number, number]; sat: number; contrast: number };
   door: number;                                // image de la porte (0..9)
   sprites: GLSprite[];
   models: GLModel[];
@@ -114,17 +121,35 @@ void main() {
   gl_Position = c;
 }`;
 
-/** Éclairage commun : lanterne du héros + lumières des torches, de la lave et des sorts (carte par tuile, lissée). */
+/**
+ * Éclairage commun : lanterne du héros + carte de lumière en couleur (torches, lave, cristaux, sorts),
+ * lissée, qui vacille doucement. gKl : part de la lanterne ; gLt : lumière des feux à cette distance.
+ */
 const SHADE = `
-uniform sampler2D uLight; uniform vec2 uGrid; uniform float uVis; uniform vec3 uFog; uniform vec3 uLantern; uniform vec3 uTorch;
-float gL;
+uniform sampler2D uLight; uniform vec2 uGrid; uniform float uVis; uniform vec3 uFog; uniform vec3 uLantern;
+float gL; float gKl; vec3 gLt;
+float max3(vec3 v) { return max(v.r, max(v.g, v.b)); }
+vec3 lightAt(vec2 lp) { return texture(uLight, lp / uGrid).rgb * ${LIGHT_MAX.toFixed(1)}; }
+/** Direction (non normée) d'où vient la lumière des feux : le gradient de la carte. */
+vec2 lightDir(vec2 lp) {
+  const float e = 0.55;
+  return vec2(max3(lightAt(lp + vec2(e, 0.0))) - max3(lightAt(lp - vec2(e, 0.0))), max3(lightAt(lp + vec2(0.0, e))) - max3(lightAt(lp - vec2(0.0, e))));
+}
+/** Lumière totale (lanterne × nl + feux × nt), puis teinte (rgb) et intensité (a). */
+vec4 lightMix(float nl, float nt) {
+  vec3 tot = uLantern * gKl * nl + gLt * nt;
+  float m = max3(tot);
+  return vec4(m > 0.001 ? tot / m : uLantern, min(1.25, m));
+}
 vec4 shadeAt(float d, vec2 lp) {
   float k = 1.0 - d / uVis;
-  k = k > 0.0 ? pow(k, 1.3) * 1.35 : 0.0;
-  gL = texture(uLight, lp / uGrid).r * 4.0;
-  float kt = gL * max(0.0, 1.0 - d / (uVis * 3.6));
-  float w = (k + kt) > 0.001 ? kt / (k + kt) : 0.0;
-  return vec4(mix(uLantern, uTorch, w), min(1.25, k + kt));
+  gKl = k > 0.0 ? pow(k, 1.3) * 1.35 : 0.0;
+  vec3 lm = lightAt(lp);
+  // les flammes vacillent : une onde lente court sur la lumière des feux
+  lm *= 1.0 + 0.085 * sin(uT * 9.7 + lp.x * 1.3 + lp.y * 0.7) * sin(uT * 6.1 - lp.x * 0.6 + lp.y * 1.1);
+  gL = max3(lm);
+  gLt = lm * max(0.0, 1.0 - d / (uVis * 3.6));
+  return lightMix(1.0, 1.0);
 }
 vec3 mixk(vec3 c, float k) {
   if (k >= 1.0) { float e = k - 1.0; return min(vec3(1.0), vec3(c.r + (1.0 - c.r) * e * 0.3 + c.r * e * 0.5, c.g + (1.0 - c.g) * e * 0.2 + c.g * e * 0.4, c.b + c.b * e * 0.2)); }
@@ -142,14 +167,15 @@ out vec4 o;
 void main() {
   vec2 vUv = vUvW.xy / vUvW.z;
   float d = dot(vPos.xy - uCam.xy, uDir);
-  vec4 sh = shadeAt(d, vPos.xy + vN * 0.5);
+  vec2 lp = vPos.xy + vN * 0.35;
+  vec4 sh = shadeAt(d, lp);
   float k = sh.a;
   bool wall = vKind == 2 || vKind == 5 || vKind == 12;
   if (d > uVis * 1.05 && !(wall && gL > 0.12 && d < uVis * 3.0)) { o = vec4(uFog, 1.0); return; }
   vec3 c; bool bright = false;
   if (vKind == 3) c = texture(uTex, vec3(vUv, uAnim.x + mod(floor(uT * 6.0), uAnim.y))).rgb;
   else if (vKind == 4) { c = texture(uTex, vec3(vUv, uAnim.z + mod(floor(uT * 6.0), uAnim.w))).rgb; bright = true; }
-  else if (vKind == 5) { c = texture(uTex, vec3(vUv, uDoor)).rgb; k = max(0.85, k); }
+  else if (vKind == 5) { c = texture(uTex, vec3(vUv, uDoor)).rgb; k = max(0.72, k); }
   else if (vKind == 6) {
     // liseré clair au bord d'un gouffre : plus large au loin, pour lire le vide de loin
     if (vE > min(0.3, 0.09 + d * 0.03)) discard;
@@ -163,16 +189,25 @@ void main() {
     vec4 t = texture(uTex, vec3(vUv, vLayer));
     if (vKind == 10 && t.a < 0.5) discard;
     c = t.rgb;
-    if (vKind == 12) c *= 0.72;                          // plinthes et corniches : pierre plus sombre
+    if (vKind == 12) c *= 0.84;                          // plinthes et corniches : pierre plus sombre
     if (vKind == 13) c = c * vec3(0.62, 0.42, 0.3) + vec3(0.05, 0.03, 0.02);   // poutres de bois
   }
-  if (vKind == 1 || vKind == 13) k *= 0.6;
-  // ombrage par facette (normale du triangle) : les volumes et les polygones se lisent, comme sur PS1
+  float nl = 1.0, nt = 1.0;
+  if (vKind == 1 || vKind == 13) { nl = 0.6; nt = 0.6; }
+  // ombrage par facette (normale du triangle) : les volumes et les polygones se lisent, comme sur PS1.
+  // La lanterne éclaire depuis l'œil ; les feux, depuis là d'où vient leur lumière (les murs tournés vers une torche s'embrasent).
   if (wall || vKind == 8 || vKind == 13) {
     vec3 N = normalize(cross(dFdx(vPos), dFdy(vPos)));
     vec3 L = normalize(uCam - vPos);
-    k *= 0.3 + 0.85 * abs(dot(N, L));
+    if (dot(N, L) < 0.0) N = -N;
+    nl *= 0.3 + 0.85 * dot(N, L);
+    // feux : seule compte l'inclinaison de la facette le long du mur (la carte de lumière ne dit rien de fiable à
+    // travers la paroi) : les bosses tournées vers la torche s'éclairent, celles qui lui tournent le dos s'assombrissent
+    vec2 g = lightDir(lp); float gl = length(g);
+    vec2 nlat = N.xy - vN * dot(N.xy, vN);
+    if (gl > 0.02) nt *= clamp(0.92 + 1.3 * dot(nlat, g / gl), 0.5, 1.4);
   }
+  if (!(vKind == 5 || vKind == 6)) { sh = lightMix(nl, nt); k = sh.a; }
   vec3 col = bright ? c : c * sh.rgb;
   col = mixk(col, bright ? 1.0 : k);
   // parois d'un gouffre : elles plongent dans le noir du vide
@@ -210,11 +245,19 @@ void main() {
 const FS_SPRITE = `#version 300 es
 precision highp float;
 in vec2 vC; in vec3 vPos;
-uniform sampler2D uS; uniform vec2 uTs; uniform vec2 uPad; uniform bool uFlip;
+uniform sampler2D uS; uniform vec2 uTs; uniform vec2 uPad; uniform bool uFlip; uniform float uSS;
 uniform float uK; uniform vec3 uLt; uniform vec3 uTint; uniform vec4 uFill; uniform float uFlash; uniform bool uPlain;
 uniform float uAlpha; uniform vec4 uOutline; uniform vec3 uFog;
 out vec4 o;
-float al(vec2 uv) { return (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? 0.0 : texture(uS, uv).a; }
+// Texels nets, bords adoucis : chaque texel garde sa couleur, la frontière entre deux texels (et la silhouette)
+// se fond sur un pixel d'écran (texture prémultipliée, filtrage bilinéaire « net »).
+vec4 smp(vec2 uv) {
+  vec2 p = uv * uTs, w = max(fwidth(p), vec2(1e-4));
+  vec2 seam = floor(p + 0.5);
+  vec2 q = seam + clamp((p - seam) / w, -0.5, 0.5);
+  vec2 m = clamp(min(p, uTs - p) / w + 0.5, 0.0, 1.0);
+  return texture(uS, q / uTs) * (m.x * m.y);
+}
 vec3 mixk(vec3 c, float k) {
   if (k >= 1.0) { float e = k - 1.0; return min(vec3(1.0), vec3(c.r + (1.0 - c.r) * e * 0.3 + c.r * e * 0.5, c.g + (1.0 - c.g) * e * 0.2 + c.g * e * 0.4, c.b + c.b * e * 0.2)); }
   return mix(uFog, c, max(0.0, k));
@@ -222,22 +265,26 @@ vec3 mixk(vec3 c, float k) {
 void main() {
   vec2 uv = (vC * (uTs + 2.0 * uPad) - uPad) / uTs;
   if (uFlip) uv.x = 1.0 - uv.x;
-  vec4 t = (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? vec4(0.0) : texture(uS, uv);
-  if (t.a >= 0.5) {
-    vec3 c = t.rgb * uTint;
+  vec4 t = smp(uv);
+  float a = t.a, oa = a;
+  vec3 col = vec3(0.0);
+  if (a > 0.003) {
+    vec3 c = t.rgb / a * uTint;
     if (uFill.a > 0.5) c = uFill.rgb;
     c += (1.0 - c) * uFlash;
     if (!uPlain) c *= uLt;
-    o = vec4(mixk(c, uK), uAlpha);
-    return;
+    col = mixk(c, uK);
   }
-  if (uOutline.a < 0.5) discard;
-  // contour d'au moins un pixel d'écran (et d'au moins un texel) autour de la silhouette
-  vec2 e = max(1.0 / uTs, fwidth(uv));
-  float n = max(max(al(uv + vec2(e.x, 0.0)), al(uv - vec2(e.x, 0.0))), max(al(uv + vec2(0.0, e.y)), al(uv - vec2(0.0, e.y))));
-  n = max(n, max(max(al(uv + e), al(uv - e)), max(al(uv + vec2(e.x, -e.y)), al(uv + vec2(-e.x, e.y)))));
-  if (n < 0.5) discard;
-  o = vec4(uOutline.rgb, uAlpha);
+  if (uOutline.a > 0.5 && a < 0.997) {
+    // contour d'au moins un pixel de la vue (et d'au moins un texel) autour de la silhouette
+    vec2 e = max(1.0 / uTs, fwidth(uv) * uSS);
+    float n = max(max(smp(uv + vec2(e.x, 0.0)).a, smp(uv - vec2(e.x, 0.0)).a), max(smp(uv + vec2(0.0, e.y)).a, smp(uv - vec2(0.0, e.y)).a));
+    n = max(n, max(max(smp(uv + e).a, smp(uv - e).a), max(smp(uv + vec2(e.x, -e.y)).a, smp(uv + vec2(-e.x, e.y)).a)));
+    oa = max(a, n);
+    col = mix(uOutline.rgb, col, a / max(oa, 1e-4));
+  }
+  if (oa < 0.02) discard;
+  o = vec4(col, oa * uAlpha);
 }`;
 
 const FS_DECAL = `#version 300 es
@@ -258,7 +305,7 @@ void main() {
   if (uDm == 3) {
     vec4 t = texture(uS, q / rr * 0.5 + 0.5);
     if (t.a < 100.0 / 255.0) discard;
-    c = t.rgb * uDt; a = uDa;
+    c = t.rgb / t.a * uDt; a = uDa;
   } else if (uDm == 2) {
     vec2 u = vec2(cos(uDp.x), sin(uDp.x));
     float along = dot(q, u), across = abs(-q.x * u.y + q.y * u.x);
@@ -361,34 +408,90 @@ void main() {
 
 const VS_POST = `#version 300 es
 void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+/** Passe 1 : projection mêlée « Panini », tramage PS1 du décor, puis l'arme du héros par-dessus. */
 const FS_POST = `#version 300 es
 precision highp float;
-uniform sampler2D uF; uniform vec2 uWH; uniform vec4 uP;   // pl, part cylindrique, demi-angle, échelle au centre
+uniform sampler2D uF; uniform sampler2D uOv; uniform vec2 uWH; uniform float uSS; uniform vec4 uP;   // pl, part cylindrique, demi-angle, échelle au centre
 uniform vec3 uY;    // horizon, ytMin, ytR
+uniform bool uSmooth;
 out vec4 o;
 const float B[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
 void main() {
-  float x = floor(gl_FragCoord.x), y = uWH.y - 1.0 - floor(gl_FragCoord.y);
-  float cx = 2.0 * (x + 0.5) / uWH.x - 1.0, s = uP.y;
+  vec2 fc = gl_FragCoord.xy / uSS;
+  if (!uSmooth) fc = floor(fc) + 0.5;
+  float cx = 2.0 * fc.x / uWH.x - 1.0, yv = uWH.y - fc.y, s = uP.y;
   float th = atan(cx * uP.x) * (1.0 - s) + cx * uP.z * s;
   float tx = s == 0.0 ? cx * uP.x : tan(th);
   float v = uP.w * (1.0 + (cos(th) - 1.0) * s);
-  float yt = (y + 0.5 - uY.x) / v;
+  float yt = (yv - uY.x) / v;
   vec4 c = texture(uF, vec2((tx / uP.x + 1.0) * 0.5, 1.0 - (yt - uY.y) / uY.z));
   // décor : tramage 4×4 et couleurs sur 15 bits, comme la PS1 ; les sprites (alpha 0) restent nets
-  if (c.a > 0.5) {
-    int i = (int(x) & 3) + (int(y) & 3) * 4;
-    c.rgb = floor(c.rgb * 31.0 + B[i] / 16.0) / 31.0;
-  }
-  o = vec4(c.rgb, 1.0);
+  int i = (int(gl_FragCoord.x) & 3) + (int(gl_FragCoord.y) & 3) * 4;
+  c.rgb = mix(c.rgb, floor(c.rgb * 31.0 + B[i] / 16.0) / 31.0, c.a);
+  // arme et bras du héros (canevas 2D de la vue, prémultiplié) : pixels nets, bords adoucis
+  vec2 p = vec2(fc.x, yv), q = p;
+  if (uSmooth) { vec2 seam = floor(p + 0.5); q = seam + clamp((p - seam) * uSS, -0.5, 0.5); }
+  vec4 ov = texture(uOv, q / uWH);
+  o = vec4(ov.rgb + c.rgb * (1.0 - ov.a), 1.0);
+}`;
+/** Lueurs : seuil (comme dans la vue du Maître), puis flou gaussien en deux passes. */
+const FS_BRIGHT = `#version 300 es
+precision highp float;
+uniform sampler2D uF; uniform vec2 uRes; uniform float uThreshold;
+out vec4 o;
+void main() {
+  vec3 c = texture(uF, gl_FragCoord.xy / uRes).rgb;
+  float l = mix(max(c.r, max(c.g, c.b)), dot(c, vec3(0.299, 0.587, 0.114)), 0.5);
+  o = vec4(c * smoothstep(uThreshold, uThreshold + 0.25, l), 1.0);
+}`;
+const FS_BLUR = `#version 300 es
+precision highp float;
+uniform sampler2D uF; uniform vec2 uRes; uniform vec2 uOffset;
+out vec4 o;
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec4 s = texture(uF, uv) * 0.227027;
+  s += texture(uF, uv + uOffset * 1.384615) * 0.316216;
+  s += texture(uF, uv - uOffset * 1.384615) * 0.316216;
+  s += texture(uF, uv + uOffset * 3.230769) * 0.070270;
+  s += texture(uF, uv - uOffset * 3.230769) * 0.070270;
+  o = s;
+}`;
+/** Image finale : lueurs ajoutées, étalonnage du lieu, vignette (mêmes réglages que la vue du Maître). */
+const FS_FINAL = `#version 300 es
+precision highp float;
+uniform sampler2D uF; uniform sampler2D uB; uniform vec2 uRes; uniform float uBloom;
+uniform vec3 uTint; uniform float uSat; uniform float uContrast; uniform float uVig; uniform float uDark;
+out vec4 o;
+${GRADE_GLSL}
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec3 c = texture(uF, uv).rgb;
+  if (uBloom > 0.0) c += texture(uB, uv).rgb * uBloom;
+  o = vec4(grade(c, uv, uSat, uContrast, uTint, uVig, uDark), 1.0);
 }`;
 
 const rgbOf = (c: number): [number, number, number] => [(c & 255) / 255, ((c >> 8) & 255) / 255, ((c >> 16) & 255) / 255];
+
+interface Target { fbo: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number }
 
 export class FpsGL {
   readonly canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext;
   private pWorld: WebGLProgram; private pQuad: WebGLProgram; private pDecal: WebGLProgram; private pPost: WebGLProgram; private pModel: WebGLProgram;
+  private pBright: WebGLProgram; private pBlur: WebGLProgram; private pFinal: WebGLProgram;
+  /** Blocs du décor (8×8 tuiles) : seuls ceux qui sont devant l'œil et à portée de vue sont dessinés. */
+  private chunks: { start: number; count: number; x0: number; y0: number; x1: number; y1: number }[] = [];
+  /** Qualité : ss = suréchantillonnage (1 rétro, 2 adouci), msaa = échantillons du lissage des arêtes, bloom = lueurs. */
+  private q = { ss: 1, msaa: 0, bloom: false };
+  private maxSamples = 0;
+  private msFbo: WebGLFramebuffer | null = null; private msColor: WebGLRenderbuffer | null = null;
+  private tMain?: Target; private tA?: Target; private tB?: Target;
+  private ovTex: WebGLTexture;
+  private lw = 0; private lh = 0;
+  private last?: GLFrame; private lastY = [0, 0];
+  /** Triangles dessinés à la dernière image (mesure). */
+  stats = { tris: 0, total: 0, calls: 0 };
   private parts = new Map<ModelKind, { vao: WebGLVertexArrayObject; count: number; anim?: "lid" | "handle"; pivot?: [number, number, number] }[]>();
   private mat = new Float32Array(16);
   private u = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
@@ -398,7 +501,6 @@ export class FpsGL {
   private quadVao: WebGLVertexArrayObject;
   private arr: WebGLTexture | null = null;
   private light: WebGLTexture;
-  private lightBuf = new Uint8Array(4);
   private fbo: WebGLFramebuffer; private fboTex: WebGLTexture; private fboDepth: WebGLRenderbuffer;
   private fw = 0; private fh = 0;
   private sprTex = new Map<Tex, { t: WebGLTexture; used: number }>();
@@ -420,6 +522,14 @@ export class FpsGL {
     this.pDecal = this.program(VS_QUAD, FS_DECAL);
     this.pPost = this.program(VS_POST, FS_POST);
     this.pModel = this.program(VS_MODEL, FS_MODEL);
+    this.pBright = this.program(VS_POST, FS_BRIGHT);
+    this.pBlur = this.program(VS_POST, FS_BLUR);
+    this.pFinal = this.program(VS_POST, FS_FINAL);
+    this.maxSamples = gl.getParameter(gl.MAX_SAMPLES) as number;
+    this.ovTex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.ovTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
     // maillages des objets (une fois pour toutes)
     for (const [kind, list] of Object.entries(modelMeshes()) as [ModelKind, ReturnType<typeof modelMeshes>[ModelKind]][]) {
       this.parts.set(kind, list.map((pm) => {
@@ -455,6 +565,31 @@ export class FpsGL {
 
   destroy() {
     this.gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+
+  /**
+   * Qualité du rendu : aa = image deux fois plus fine, arêtes du décor lissées (MSAA) et bords des sprites adoucis ;
+   * bloom = lueurs. Sans aa, l'image garde ses gros pixels (rendu « rétro », le plus léger).
+   */
+  setQuality(ss: number, msaa: number, bloom: boolean) {
+    const q = { ss: ss >= 2 ? 2 : 1, msaa: Math.min(this.maxSamples, msaa), bloom };
+    if (q.ss === this.q.ss && q.msaa === this.q.msaa && q.bloom === this.q.bloom) return;
+    this.q = q;
+    this.canvas.width = this.W * q.ss; this.canvas.height = this.H * q.ss;
+    this.fw = this.fh = 0;   // tampons refaits à la prochaine image
+    for (const t of [this.tMain, this.tA, this.tB]) if (t) { this.gl.deleteFramebuffer(t.fbo); this.gl.deleteTexture(t.tex); }
+    this.tMain = this.tA = this.tB = undefined;
+  }
+  get quality() { return this.q; }
+
+  private target(w: number, h: number): Target {
+    const gl = this.gl, tex = gl.createTexture()!, fbo = gl.createFramebuffer()!;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    return { fbo, tex, w, h };
   }
 
   private program(vs: string, fs: string) {
@@ -571,7 +706,11 @@ export class FpsGL {
       for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) V.push(tx + i / n, ty + j / n, z, tx + i / n, ty + j / n, layer, kind, 0, 0, 0);
       for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const q = b + j * (n + 1) + i; I.push(q, q + 1, q + n + 2, q, q + n + 2, q + n + 1); }
     };
-    for (let ty = 0; ty < gh; ty++) for (let tx = 0; tx < gw; tx++) {
+    const CH = 8;
+    this.chunks = [];
+    for (let cy0 = 0; cy0 < gh; cy0 += CH) for (let cx0 = 0; cx0 < gw; cx0 += CH) {
+    const iStart = I.length;
+    for (let ty = cy0; ty < Math.min(gh, cy0 + CH); ty++) for (let tx = cx0; tx < Math.min(gw, cx0 + CH); tx++) {
       const t = T[ty * gw + tx];
       if (t === WALL) {
         const wl = wallL[((tx * 3 + ty * 5) & 0x7fffffff) % wallL.length];
@@ -674,6 +813,9 @@ export class FpsGL {
         else quad([[tx + 0.5, ty, H], [tx + 0.5, ty + 1, H], [tx + 0.5, ty + 1, 0], [tx + 0.5, ty, 0]], [[ty, 0], [ty + 1, 0], [ty + 1, H], [ty, H]], barsL, 10, 0, 0);
       }
     }
+    // marge d'une tuile : pilastres, parois des gouffres et berges débordent sur les cases voisines
+    if (I.length > iStart) this.chunks.push({ start: iStart, count: I.length - iStart, x0: cx0 - 1, y0: cy0 - 1, x1: Math.min(gw, cx0 + CH) + 1, y1: Math.min(gh, cy0 + CH) + 1 });
+    }
     // téléversement
     for (const b of this.bufs) gl.deleteBuffer(b);
     if (this.vao) gl.deleteVertexArray(this.vao);
@@ -692,14 +834,7 @@ export class FpsGL {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(I), gl.STATIC_DRAW);
     gl.bindVertexArray(null);
     this.nIdx = I.length;
-    // carte de lumière
-    this.lightBuf = new Uint8Array(gw * gh * 4);
-    gl.bindTexture(gl.TEXTURE_2D, this.light);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gw, gh, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.lightBuf);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.lw = 0;   // la carte de lumière est recréée à la prochaine image
   }
 
   /** Matrice d'une pièce : position, cap, échelle, basculement, puis son mouvement propre (couvercle, manette). */
@@ -722,9 +857,16 @@ export class FpsGL {
     if (!e) {
       const tx = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_2D, tx);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, t.w, t.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(t.px.buffer, t.px.byteOffset, t.w * t.h * 4));
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      // couleurs prémultipliées par l'alpha : le filtrage ne fait pas baver de liseré sombre aux bords
+      const src = new Uint8Array(t.px.buffer, t.px.byteOffset, t.w * t.h * 4), pm = new Uint8Array(src.length);
+      for (let i = 0; i < src.length; i += 4) {
+        const a = src[i + 3];
+        if (a === 255) { pm[i] = src[i]; pm[i + 1] = src[i + 1]; pm[i + 2] = src[i + 2]; pm[i + 3] = 255; }
+        else if (a > 0) { pm[i] = src[i] * a / 255; pm[i + 1] = src[i + 1] * a / 255; pm[i + 2] = src[i + 2] * a / 255; pm[i + 3] = a; }
+      }
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, t.w, t.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, pm);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       e = { t: tx, used: 0 };
@@ -734,37 +876,53 @@ export class FpsGL {
     return e.t;
   }
 
+  /** Dessine la scène dans son image tampon. L'image n'apparaît qu'à present(), une fois l'arme dessinée. */
   render(f: GLFrame) {
     const gl = this.gl, lv = this.lv;
     if (!lv || !this.vao) return;
     this.frameNo++;
-    const { W, H } = this;
+    const { W, H } = this, { ss, msaa } = this.q;
     // ── image tampon en projection plane, assez grande pour la projection mêlée ──
     const margin = 2 / f.vmin;
     const ytMin = -f.hor / f.vmin - margin, ytR = H / f.vmin + 2 * margin;
-    const fw = Math.max(16, Math.min(4096, Math.round(2 * f.plane * f.proj))), fh = Math.max(16, Math.min(4096, Math.round(f.proj * ytR)));
+    const fw0 = Math.max(16, Math.min(2048, Math.round(2 * f.plane * f.proj))), fh0 = Math.max(16, Math.min(2048, Math.round(f.proj * ytR)));
+    const fw = fw0 * ss, fh = fh0 * ss;
     if (fw !== this.fw || fh !== this.fh) {
       this.fw = fw; this.fh = fh;
       gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, fw, fh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      const filt = ss > 1 ? gl.LINEAR : gl.NEAREST;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.bindRenderbuffer(gl.RENDERBUFFER, this.fboDepth);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, fw, fh);
+      if (msaa > 0) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, msaa, gl.DEPTH_COMPONENT24, fw, fh);
+      else gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, fw, fh);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.fboTex, 0);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.fboDepth);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, msaa > 0 ? null : this.fboDepth);
+      if (this.msFbo) { gl.deleteFramebuffer(this.msFbo); gl.deleteRenderbuffer(this.msColor); this.msFbo = this.msColor = null; }
+      if (msaa > 0) {
+        // arêtes du décor lissées : rendu multi-échantillonné, résolu ensuite dans la texture
+        this.msFbo = gl.createFramebuffer()!; this.msColor = gl.createRenderbuffer()!;
+        gl.bindRenderbuffer(gl.RENDERBUFFER, this.msColor);
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER, msaa, gl.RGBA8, fw, fh);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.msFbo);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, this.msColor);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.fboDepth);
+      }
     }
-    // carte de lumière du moment
-    const lb = this.lightBuf, li = f.light;
-    for (let i = 0; i < li.length; i++) { const v = li[i] * 63.75; lb[i * 4] = v > 255 ? 255 : v; }
+    // carte de lumière du moment (renvoyée seulement quand elle a changé)
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.light);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, lv.grid.w, lv.grid.h, gl.RGBA, gl.UNSIGNED_BYTE, lb);
+    if (this.lw !== f.lightW || this.lh !== f.lightH) {
+      this.lw = f.lightW; this.lh = f.lightH;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, this.lw, this.lh, 0, gl.RGBA, gl.UNSIGNED_BYTE, f.light);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    } else if (f.lightDirty) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.lw, this.lh, gl.RGBA, gl.UNSIGNED_BYTE, f.light);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, msaa > 0 ? this.msFbo : this.fbo);
     gl.viewport(0, 0, fw, fh);
     const fog = rgbOf(f.fog);
     gl.clearColor(fog[0], fog[1], fog[2], 1);
@@ -782,12 +940,11 @@ export class FpsGL {
       gl.uniform1f(this.U(p, "uVis"), f.vis);
       gl.uniform3f(this.U(p, "uFog"), fog[0], fog[1], fog[2]);
       gl.uniform3f(this.U(p, "uLantern"), f.lantern[0], f.lantern[1], f.lantern[2]);
-      gl.uniform3f(this.U(p, "uTorch"), f.torch[0], f.torch[1], f.torch[2]);
       gl.uniform2f(this.U(p, "uGrid"), lv.grid.w, lv.grid.h);
       gl.uniform1i(this.U(p, "uLight"), 1);
     };
 
-    // ── décor ──
+    // ── décor : seulement les blocs à portée de vue et devant l'œil ──
     const pw = this.pWorld;
     common(pw);
     gl.activeTexture(gl.TEXTURE0);
@@ -800,9 +957,36 @@ export class FpsGL {
     gl.uniform3f(this.U(pw, "uRim"), rm[0], rm[1], rm[2]);
     gl.uniform3f(this.U(pw, "uBank"), bk[0], bk[1], bk[2]);
     gl.uniform1f(this.U(pw, "uPit"), PIT);
-    gl.uniform2f(this.U(pw, "uSnap"), fw / 2, fh / 2);
+    // les sommets restent accrochés à la grille de la vue basse résolution (même tremblement PS1 qu'avant)
+    gl.uniform2f(this.U(pw, "uSnap"), fw0 / 2, fh0 / 2);
     gl.bindVertexArray(this.vao);
-    gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_INT, 0);
+    {
+      // au-delà de trois fois la portée de la lanterne, le décor n'est plus que la couleur du brouillard (voir FS_WORLD)
+      const far = f.vis * 3.05 + 1.5, pl = f.plane * 1.12 + 0.08;
+      let runStart = -1, runCount = 0, tris = 0, calls = 0;
+      const flush = () => { if (runCount) { gl.drawElements(gl.TRIANGLES, runCount, gl.UNSIGNED_INT, runStart * 4); tris += runCount / 3; calls++; } runCount = 0; };
+      for (const c of this.chunks) {
+        const nx = f.px < c.x0 ? c.x0 : f.px > c.x1 ? c.x1 : f.px, ny = f.py < c.y0 ? c.y0 : f.py > c.y1 ? c.y1 : f.py;
+        const ddx = nx - f.px, ddy = ny - f.py;
+        let on = ddx * ddx + ddy * ddy <= far * far;
+        if (on && (ddx !== 0 || ddy !== 0)) {
+          let behind = 0, left = 0, right = 0;
+          for (let i = 0; i < 4; i++) {
+            const ox = (i & 1 ? c.x1 : c.x0) - f.px, oy = (i & 2 ? c.y1 : c.y0) - f.py;
+            const d = f.dx * ox + f.dy * oy, lat = -f.dy * ox + f.dx * oy;
+            if (d < 0) behind++;
+            if (lat > pl * d) right++;
+            if (lat < -pl * d) left++;
+          }
+          if (behind === 4 || left === 4 || right === 4) on = false;
+        }
+        if (!on) continue;
+        if (runCount && c.start === runStart + runCount) runCount += c.count;
+        else { flush(); runStart = c.start; runCount = c.count; }
+      }
+      flush();
+      this.stats.tris = tris; this.stats.total = this.nIdx / 3; this.stats.calls = calls;
+    }
 
     // ── marques au sol (pièges, attaques annoncées, chemin lumineux) ──
     gl.bindVertexArray(this.quadVao);
@@ -835,7 +1019,7 @@ export class FpsGL {
       gl.depthMask(true); gl.depthFunc(gl.LESS);
       const pm = this.pModel;
       common(pm);
-      gl.uniform2f(this.U(pm, "uSnap"), fw / 2, fh / 2);
+      gl.uniform2f(this.U(pm, "uSnap"), fw0 / 2, fh0 / 2);
       gl.uniform1f(this.U(pm, "uPxW"), 2 * f.plane / W);
       // la projection du jeu est en miroir de celle d'OpenGL : les faces tournées vers nous sont « horaires »
       gl.frontFace(gl.CW);
@@ -867,13 +1051,14 @@ export class FpsGL {
       gl.enable(gl.BLEND);
     }
 
-    // ── sprites, du plus lointain au plus proche ──
+    // ── sprites, du plus lointain au plus proche ; leurs bords se fondent (l'alpha du tampon s'efface sous eux) ──
     gl.depthFunc(gl.LESS);
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ZERO);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
     const ps = this.pQuad;
     common(ps);
     gl.uniform1i(this.U(ps, "uMode"), 0);
     gl.uniform1i(this.U(ps, "uS"), 0);
+    gl.uniform1f(this.U(ps, "uSS"), ss);
     gl.activeTexture(gl.TEXTURE0);
     for (const s of f.sprites) {
       gl.bindTexture(gl.TEXTURE_2D, this.spriteTex(s.tex));
@@ -896,23 +1081,101 @@ export class FpsGL {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
+    if (msaa > 0) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.msFbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.fbo);
+      gl.blitFramebuffer(0, 0, fw, fh, 0, 0, fw, fh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
+    this.last = f; this.lastY[0] = ytMin; this.lastY[1] = ytR;
 
-    // ── passe finale : projection mêlée, tramage PS1 ──
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, W, H);
+    // textures de sprites oubliées
+    if (this.frameNo % 120 === 0) for (const [t, e] of this.sprTex) if (this.frameNo - e.used > 600) { gl.deleteTexture(e.t); this.sprTex.delete(t); }
+  }
+
+  /**
+   * Passes finales, directement à l'écran (plus de copie vers un canevas 2D) : projection mêlée et tramage PS1,
+   * arme du héros (le canevas 2D « overlay » de la vue, envoyé comme texture), lueurs, étalonnage et vignette.
+   */
+  present(overlay: HTMLCanvasElement | null) {
+    const gl = this.gl, f = this.last;
+    if (!f) return;
+    const { W, H } = this, { ss, bloom } = this.q, OW = W * ss, OH = H * ss;
+    if (!this.tMain) this.tMain = this.target(OW, OH);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+    // arme : le canevas 2D de la vue devient une texture (prémultipliée)
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.ovTex);
+    if (overlay) {
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, overlay);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    }
+    const filt = ss > 1 ? gl.LINEAR : gl.NEAREST;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt);
+    // ── passe 1 : projection mêlée, tramage, arme ──
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.tMain.fbo);
+    gl.viewport(0, 0, OW, OH);
     const pp = this.pPost;
     gl.useProgram(pp);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
     gl.uniform1i(this.U(pp, "uF"), 0);
+    gl.uniform1i(this.U(pp, "uOv"), 1);
     gl.uniform2f(this.U(pp, "uWH"), W, H);
+    gl.uniform1f(this.U(pp, "uSS"), ss);
+    gl.uniform1i(this.U(pp, "uSmooth"), ss > 1 ? 1 : 0);
     gl.uniform4f(this.U(pp, "uP"), f.plane, f.pan, f.hf, f.proj);
-    gl.uniform3f(this.U(pp, "uY"), f.hor, ytMin, ytR);
-    gl.bindVertexArray(null);
+    gl.uniform3f(this.U(pp, "uY"), f.hor, this.lastY[0], this.lastY[1]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-    // textures de sprites oubliées
-    if (this.frameNo % 120 === 0) for (const [t, e] of this.sprTex) if (this.frameNo - e.used > 600) { gl.deleteTexture(e.t); this.sprTex.delete(t); }
+    // ── lueurs : seuil, puis deux allers-retours de flou (mêmes réglages que la vue du Maître) ──
+    if (bloom) {
+      if (!this.tA) { this.tA = this.target(OW, OH); this.tB = this.target(OW, OH); }
+      const tA = this.tA, tB = this.tB!;
+      const pb = this.pBright;
+      gl.useProgram(pb);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, tA.fbo);
+      gl.bindTexture(gl.TEXTURE_2D, this.tMain.tex);
+      gl.uniform1i(this.U(pb, "uF"), 0);
+      gl.uniform2f(this.U(pb, "uRes"), OW, OH);
+      gl.uniform1f(this.U(pb, "uThreshold"), BLOOM.threshold);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const pl = this.pBlur;
+      gl.useProgram(pl);
+      gl.uniform1i(this.U(pl, "uF"), 0);
+      gl.uniform2f(this.U(pl, "uRes"), OW, OH);
+      for (let i = 0; i < 2; i++) {
+        const k = (1 + i * 1.3) * ss / 2 * 1.4;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, tB.fbo);
+        gl.bindTexture(gl.TEXTURE_2D, tA.tex);
+        gl.uniform2f(this.U(pl, "uOffset"), k / OW, 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, tA.fbo);
+        gl.bindTexture(gl.TEXTURE_2D, tB.tex);
+        gl.uniform2f(this.U(pl, "uOffset"), 0, k / OH);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+    }
+    // ── image finale ──
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, OW, OH);
+    const pf = this.pFinal;
+    gl.useProgram(pf);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, bloom ? this.tA!.tex : this.ovTex);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.tMain.tex);
+    gl.uniform1i(this.U(pf, "uF"), 0);
+    gl.uniform1i(this.U(pf, "uB"), 1);
+    gl.uniform2f(this.U(pf, "uRes"), OW, OH);
+    gl.uniform1f(this.U(pf, "uBloom"), bloom ? BLOOM.strength : 0);
+    gl.uniform3f(this.U(pf, "uTint"), f.grade.tint[0], f.grade.tint[1], f.grade.tint[2]);
+    gl.uniform1f(this.U(pf, "uSat"), f.grade.sat);
+    gl.uniform1f(this.U(pf, "uContrast"), f.grade.contrast);
+    gl.uniform1f(this.U(pf, "uVig"), VIGNETTE);
+    gl.uniform1f(this.U(pf, "uDark"), f.dark);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }
 

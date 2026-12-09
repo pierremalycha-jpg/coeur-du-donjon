@@ -199,12 +199,14 @@ export function artWang(biome: string, kind: "walls" | "chasm" | "liquid") { ret
  * walk = temps de marche en secondes (négatif ou absent = immobile).
  */
 /** Image d'attente à l'instant présent (≈ 5 images/s), décalée par sujet (seed) pour ne pas respirer en chœur. */
+/** Image de marche : un cycle dure ~0,67 s quel que soit le nombre d'images (6 d'origine, 16 depuis le 09/12). */
+function walkFrame(walk: number, n: number) { return Math.floor(walk * 1.5 * n) % n; }
 function idleFrame(n: number, seed: number) { return Math.floor(performance.now() / 200 + seed * 7.3) % n; }
 export function artDir(key: string, rel: number, walk = -1, seed = 0): Tex | null {
   const s = sheets.get(key);
   if (!s) return null;
   const i = ((Math.round(-rel / (Math.PI / 4)) % 8) + 8) % 8;
-  if (walk >= 0 && s.walk) { const row = s.walk[i]; return row[Math.floor(walk * 9) % row.length] ?? s.still[i]; }
+  if (walk >= 0 && s.walk) { const row = s.walk[i]; return row[walkFrame(walk, row.length)] ?? s.still[i]; }
   if (s.idle) { const row = s.idle[i]; return row[idleFrame(row.length, seed)] ?? s.still[i]; }
   return s.still[i] ?? null;
 }
@@ -313,7 +315,7 @@ export function artTexKey(scene: Phaser.Scene, key: string, rel: number, walk = 
     return name;
   }
   const row = walk >= 0 && s.walk ? s.walk[i] : null;
-  const f = row ? Math.floor(walk * 9) % row.length : -1;
+  const f = row ? walkFrame(walk, row.length) : -1;
   const irow = !row && s.idle ? s.idle[i] : null;
   const fi = irow ? idleFrame(irow.length, seed) : -1;
   const name = irow ? `art:${key}:${i}:i${fi}` : `art:${key}:${i}:${f}`;
@@ -326,9 +328,26 @@ export function artTexKey(scene: Phaser.Scene, key: string, rel: number, walk = 
 
 // ── Armes en vue FPS (images fp-<classe>.png et fp-<classe>-off.png) ──
 const fpImages = new Map<string, HTMLCanvasElement>();
+const fpAnims = new Map<string, HTMLCanvasElement[]>();
+/** Image f (0-8) de l'animation de combat de la classe, ou null si elle n'est pas chargée. */
+export function artFpFrame(cls: string, f: number): HTMLCanvasElement | null {
+  const a = fpAnims.get(cls);
+  return a ? a[Math.max(0, Math.min(a.length - 1, Math.round(f)))] : null;
+}
 export function preloadFpArt() {
   for (const c of ["warrior", "ranger", "mage", "priest"]) for (const n of [`fp-${c}`, `fp-${c}-off`])
     loadImage(`art/${n}.png`).then((im) => fpImages.set(n, fadeCutEdges(im))).catch(() => {});
+  // 09/12 : animations de combat PixelLab, bandes de 9 images (0 = l'image de base)
+  for (const c of ["warrior", "ranger", "mage", "priest"])
+    loadImage(`art/fp-${c}-anim.png`).then((im) => {
+      const w = Math.round(im.width / 9), out: HTMLCanvasElement[] = [];
+      for (let i = 0; i < 9; i++) {
+        const cv = document.createElement("canvas"); cv.width = w; cv.height = im.height;
+        cv.getContext("2d")!.drawImage(im, i * w, 0, w, im.height, 0, 0, w, im.height);
+        out.push(fadeCutEdges(cv as unknown as HTMLImageElement));
+      }
+      fpAnims.set(c, out);
+    }).catch(() => {});
   // botte du coup de pied (08/12)
   loadImage("art/fp-kick.png").then((im) => fpImages.set("fp-kick", fadeCutEdges(im))).catch(() => {});
 }
@@ -515,13 +534,15 @@ function portraitIm(src: string) {
   if (!im) { im = new Image(); im.src = src; portraitIms.set(src, im); }
   return im;
 }
-const portraits = new Set<{ cv: HTMLCanvasElement; key: string; walk: () => boolean; seed: number }>();
+const portraits = new Set<{ cv: HTMLCanvasElement; key: string; walk: () => boolean; seed: number; vis?: boolean; visAt?: number }>();
 let portraitRaf = 0;
 function drawPortraits(now: number) {
   portraitRaf = requestAnimationFrame(drawPortraits);
   for (const p of portraits) {
     if (!p.cv.isConnected) { if (!document.body.contains(p.cv)) continue; }
-    if (!p.cv.offsetParent) continue;   // caché : on ne dessine pas
+    // caché : on ne dessine pas (la question force une mise en page : on ne la repose que 3 fois par seconde)
+    if (p.visAt === undefined || now - p.visAt > 300) { p.visAt = now; p.vis = !!p.cv.offsetParent; }
+    if (!p.vis) continue;
     const walking = p.walk();
     const im = portraitIm(`/art/${p.key}-${walking ? "walk" : "idle"}.png`);
     const still = portraitIm(`/art/${p.key}.png`);
@@ -531,7 +552,7 @@ function drawPortraits(now: number) {
     let src = im, cell = im.naturalHeight / 8, n = cell ? Math.floor(im.naturalWidth / cell) : 0;
     if (!im.complete || !n) { src = still; cell = still.naturalHeight; n = 1; }
     if (!src.complete || !cell) continue;
-    const f = n > 1 ? Math.floor(now / (walking ? 110 : 220) + p.seed) % n : 0;
+    const f = n > 1 ? Math.floor(now / (walking ? 660 / n : 220) + p.seed) % n : 0;
     // ligne 0 = de face ; le personnage remplit la vignette, pieds en bas
     const k = Math.min(p.cv.width / cell, p.cv.height / cell);
     const dw = cell * k, dh = cell * k;
