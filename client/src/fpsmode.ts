@@ -121,6 +121,9 @@ export class FpsMode {
   private guide = new FpsGuide();
   private gi: GuideInfo | null = null;
   private chestPts: { x: number; y: number; gold: boolean }[] = [];
+  /** Coffres vus à la frame précédente (pour jouer l'ouverture du couvercle quand l'un d'eux disparaît). */
+  private chestSeen = new Map<string, { x: number; y: number; yaw: number; scale: number; tint?: number; tex: Tex }>();
+  private chestOpen: { x: number; y: number; yaw: number; scale: number; tint?: number; tex: Tex; t: number }[] = [];
   /** Leviers à actionner : colonne de lumière (dessinée par l'interface, visible de loin). */
   private beams: { x: number; y: number }[] = [];
   /** Menaces hors du champ (chevrons au bord de l'écran) : angle relatif, gravité, préparation d'attaque. */
@@ -841,7 +844,9 @@ export class FpsMode {
     // Coffres, potions
     // coffres (comme sur la carte, on sait où ils sont) : reflets dessinés par l'interface, même dans le noir
     s.pickups?.forEach((p: any) => { if (p.kind !== "potion" && p.kind !== "orb" && p.kind !== "item" && near(p.x, p.y, 11)) this.chestPts.push({ x: p.x, y: p.y, gold: p.kind === "chest_gold" }); });
-    sc.pickups.forEach((img) => {
+    const chestNow = new Map<string, { x: number; y: number; yaw: number; scale: number; tint?: number; tex: Tex }>();
+    sc.pickups.forEach((img, pid) => {
+      if (!img.name) img.name = pid;
       const sp = add(img);
       // objet au sol : colonne de lumière à la couleur de sa rareté (se voit de loin, comme un butin d'ARPG)
       const rar = (img as any).rar;
@@ -859,6 +864,11 @@ export class FpsMode {
         // un peu plus petit qu'un monstre : on ne confond pas un coffre avec un ennemi
         sp.size = Math.min(0.62, Math.max(0.42, (sp.size ?? 0.5) * 0.78));
         lights.push({ x: img.x, y: img.y, r: 2 * TILE, k: 0.45 });
+        // en 3D : un vrai coffre posé au sol, dos au mur, cerné de noir (doré à portée de main)
+        const yaw = this.faceYaw(img.x, img.y), scale = Math.abs(img.scaleY) * 0.95;
+        sp.z = 0; sp.lit = 0.5;
+        sp.model = { kind: "chest", yaw, scale, outline: this.reachOutline(img.x, img.y, cx, cy) };
+        chestNow.set(img.name || `${img.x},${img.y}`, { x: img.x, y: img.y, yaw, scale, tint: sp.tint, tex: sp.tex });
       }
       // coffre doré de la salle au trésor : il brille
       if (sp && img.texture.key === "chest" && (img as any).tintTopLeft === 0xffe080) {
@@ -866,6 +876,18 @@ export class FpsMode {
         lights.push({ x: img.x, y: img.y, r: 2.5 * TILE, k: 0.5 });
       }
     });
+    // coffre ouvert (il vient de disparaître près de nous) : le couvercle bascule, puis le coffre s'enfonce
+    for (const [id, c] of this.chestSeen) if (!chestNow.has(id) && !sc.pickups.has(id) && Math.hypot(c.x - cx, c.y - cy) < 5 * TILE) this.chestOpen.push({ ...c, t: 0 });
+    this.chestSeen = chestNow;
+    this.chestOpen = this.chestOpen.filter((c) => (c.t += dt) < 3);
+    for (const c of this.chestOpen) {
+      const o = Math.min(1, c.t / 0.35);
+      out.push({
+        tex: c.tex, x: c.x, y: c.y, z: c.t > 2.5 ? -(c.t - 2.5) * 1.2 : 0, size: 0.5, lit: 0.5, ...(c.tint !== undefined ? { tint: c.tint } : {}),
+        model: { kind: "chest", yaw: c.yaw, scale: c.scale, open: 1 - (1 - o) * (1 - o) * (1 + 2.2 * o) },
+      });
+      if (c.t < 0.8) lights.push({ x: c.x, y: c.y, r: 2.5 * TILE, k: 0.8 * (1 - c.t / 0.8) });
+    }
     // Caisses et tonneaux : soulevés par la main du Maître (lueur violette) ou en vol, avec leur ombre au sol
     sc.props.forEach((v) => {
       const sp = add(v.img, v.rx, v.ry, { z: v.z / TILE });
@@ -876,7 +898,17 @@ export class FpsMode {
       sp.flip = false;
       // posé au sol : ombre de contact et léger enfoncement (sinon l'objet semble flotter)
       if (v.z <= 3) { sp.z = -0.02; decals.push({ x: v.rx, y: v.ry - 2, r: key === "candle" ? 7 : 10, color: 0x000000, a: 0.6 }); }
-      if (key === "candle") lights.push({ x: v.rx, y: v.ry, r: 3 * TILE, k: 0.55 + 0.08 * Math.sin(sc.time.now / 90 + v.rx) });
+      const flick = 0.55 + 0.08 * Math.sin(sc.time.now / 90 + v.rx);
+      if (key === "candle") lights.push({ x: v.rx, y: v.ry, r: 3 * TILE, k: flick });
+      // en 3D : un vrai volume posé au sol (basculé par les coups, en vrille quand il vole)
+      if (key === "barrel" || key === "crate" || key === "urn" || key === "candle") {
+        const h = seedOf(`${Math.round(v.rx / 8)},${Math.round(v.ry / 8)}`);
+        if (v.z <= 3) sp.z = 0;
+        sp.model = {
+          kind: key, yaw: key === "crate" ? (h % 4) * Math.PI / 2 + ((h >> 3) % 7 - 3) * 0.05 : (h / 97) * Math.PI * 2,
+          roll: v.img.rotation, glow: key === "candle" ? (flick > 0.6 ? 0xffe0a0 : 0xffc070) : undefined,
+        };
+      }
       if (v.z > 3) {
         sp.aura = 0x9a6cff;
         lights.push({ x: v.rx, y: v.ry, r: 2 * TILE, k: 0.45 });
@@ -908,7 +940,15 @@ export class FpsMode {
         // levier PixelLab (même image que la vue du Maître) ; sinon, le levier dessiné en code
         const art = v.img.texture.key.startsWith("lever_a") ? this.texOf(v.img) : null;
         const tex = art ?? this.leverTex(Math.round(k * 4), pulled);
-        out.push({ tex, x: f.x, y: f.y, size: art ? 0.8 : 0.95, flip: false });
+        // en 3D : piédestal de pierre, fente lumineuse (magenta, cyan pendant qu'on l'actionne, verte ensuite), manette qui bascule
+        out.push({
+          tex, x: f.x, y: f.y, size: art ? 0.8 : 0.95, flip: false, lit: 0.55,
+          model: {
+            // piédestal carré tourné d'un quart de tour vers nous : la manette bascule toujours de gauche à droite à l'écran
+            kind: "lever", yaw: Math.round(Math.atan2(cx - f.x, -(cy - f.y)) / (Math.PI / 2)) * (Math.PI / 2), open: pulled ? 1 : -1 + 2 * k,
+            glow: pulled ? 0x70ff90 : k > 0 ? 0x50f0ff : 0xff50d8, outline: pulled ? undefined : this.reachOutline(f.x, f.y, cx, cy, ROOMS.lever.radius),
+          },
+        });
         // éclairé par sa propre lueur, et une colonne de lumière tant qu'il reste à actionner
         lights.push({ x: f.x, y: f.y, r: (pulled ? 2.5 : 4) * TILE, k: pulled ? 0.35 : 0.8 });
         if (!pulled) {
@@ -1085,6 +1125,22 @@ export class FpsMode {
   }
 
   /** Levier sur son piédestal (5 positions de la manette) : pommeau rouge avant, vert une fois actionné. */
+  /** Cap d'un objet posé : dos au mur voisin s'il y en a un, sinon une orientation fixe tirée de sa position. */
+  private faceYaw(x: number, y: number) {
+    const g = this.sc.grid!, tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+    let fx = 0, fy = 0;
+    for (const [nx, ny] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (g.tileAt(tx + nx, ty + ny) === WALL) { fx -= nx; fy -= ny; }
+    if (fx === 0 && fy === 0) { const k = (tx * 7 + ty * 13) & 3; fx = [0, 1, 0, -1][k]; fy = [1, 0, -1, 0][k]; }
+    if (fx !== 0 && fy !== 0) fy = 0;
+    return Math.atan2(fx, -fy);
+  }
+  /** Contour d'un objet à actionner : noir, doré qui pulse quand on est à portée. */
+  private reachOutline(x: number, y: number, cx: number, cy: number, r = 1.4 * TILE): number | undefined {
+    if (Math.hypot(x - cx, y - cy) > r) return undefined;
+    const p = 0.5 + 0.5 * Math.sin(this.sc.time.now / 140);
+    return ((0xb0 + Math.round(0x4f * p)) << 16) | ((0x80 + Math.round(0x58 * p)) << 8) | 0x30;
+  }
+
   private leverTex(step: number, pulled: boolean): Tex {
     const key = `lever2:${step}:${pulled ? 1 : 0}`;
     let t = this.texCache.get(key);
