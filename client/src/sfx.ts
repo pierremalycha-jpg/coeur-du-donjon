@@ -116,6 +116,11 @@ const SOUNDS: Record<string, Sfx> = {
   heavySwing: (v, pan) => { noise({ dur: 0.22, f: 500, to: 2600, q: 1.1, vol: 0.28 * v, attack: 0.04, pan }); tone({ f: 160, to: 70, dur: 0.2, vol: 0.12 * v, pan }); },
   arrow: (v, pan) => { tone({ f: vary(820), to: 380, dur: 0.09, type: "triangle", vol: 0.16 * v, pan }); noise({ dur: 0.08, f: 3000, q: 2, vol: 0.06 * v, pan }); },
   fire: (v, pan) => { noise({ dur: 0.25, f: 400, to: 1400, q: 0.8, vol: 0.2 * v, attack: 0.03, pan }); tone({ f: 120, to: 220, dur: 0.18, type: "sawtooth", vol: 0.05 * v, pan }); },
+  // corps de l'impact (vue FPS, notre coup) : basse sourde + souffle grave filtré, joué sous l'échantillon
+  impactBody: (v, pan) => {
+    tone({ f: vary(120, 0.06), to: 42, dur: 0.16, vol: 0.55 * v, attack: 0.002, pan });
+    noise({ dur: 0.09, f: 900, to: 180, q: 0.5, filter: "lowpass", vol: 0.5 * v, attack: 0.001, pan });
+  },
   hit: (v, pan) => { noise({ dur: 0.07, f: vary(1600, 0.2), q: 0.9, vol: 0.32 * v, pan }); tone({ f: vary(220), to: 90, dur: 0.09, type: "square", vol: 0.1 * v, pan }); },
   crit: (v, pan) => {
     noise({ dur: 0.16, f: 900, to: 300, q: 0.7, vol: 0.45 * v, pan });
@@ -243,17 +248,18 @@ const SAMPLES: Record<string, Smp> = {
   heavySwing: { f: ["heavySwing"], v: 0.8, r: 0.06 },
   // vue FPS (08/12 soir) : lame qui fend l'air façon film de kung-fu, poids et craquement de l'impact, souffle de l'esquive
   // (sons synthétisés pour le jeu, pas d'enregistrement tiers)
-  blade: { f: ["whoosh1", "whoosh2", "whoosh3"], v: 0.75, r: 0.09 },
-  bladeHeavy: { f: ["whooshHeavy"], v: 0.85, r: 0.05 },
-  thud: { f: ["thud"], v: 0.9, r: 0.07 },
-  crunch: { f: ["crunch"], v: 0.8, r: 0.06 },
+  // 09/12 : la lame reste en retrait, c'est l'impact sur l'ennemi qui doit dominer
+  blade: { f: ["whoosh1", "whoosh2", "whoosh3"], v: 0.42, r: 0.09 },
+  bladeHeavy: { f: ["whooshHeavy"], v: 0.5, r: 0.05 },
+  thud: { f: ["thud"], v: 1.25, r: 0.07 },
+  crunch: { f: ["crunch"], v: 1.1, r: 0.06 },
   dashAir: { f: ["dashAir"], v: 0.7, r: 0.08 },
   dash: { f: ["dash"], v: 0.5, r: 0.1 },
   arrow: { f: ["arrow"], v: 0.6, r: 0.08 },
   volley: { f: ["arrow"], v: 0.8, r: 0.12 },
   fire: { f: ["fire"], v: 0.6, r: 0.06 },
-  hit: { f: ["punch1", "punch2", "thwack", "bodyhit", "melee", "hit4"], v: 0.9, r: 0.1 },
-  crit: { f: ["meaty", "crit"], v: 1, r: 0.05 },
+  hit: { f: ["punch1", "punch2", "thwack", "bodyhit", "melee", "hit4"], v: 1.3, r: 0.1 },
+  crit: { f: ["meaty", "crit"], v: 1.5, r: 0.05 },
   block: { f: ["block"], v: 0.8, r: 0.06 },
   shield: { f: ["block"], v: 0.6, r: 0.04, rate: 1.15 },
   heartHit: { f: ["heartHit"], v: 0.9, r: 0.05 },
@@ -346,6 +352,19 @@ function loadSamples() {
       .then((b) => ctx!.decodeAudioData(b)).then((buf) => { buffers.set(n, buf); }).catch(() => { /* repli : son synthétisé */ });
   });
 }
+// Sifflements de lame en cours : quand le coup touche, on les écrase pour laisser toute la place à l'impact.
+const SWISH = new Set(["blade", "bladeHeavy", "swing", "heavySwing"]);
+let swishes: { g: GainNode; at: number }[] = [];
+let duckUntil = 0;
+const DUCK = 0.18;
+/** Le coup du héros local a touché : la lame qui fend l'air s'efface aussitôt derrière l'impact. */
+export function duckSwish() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  duckUntil = t + 0.18;   // une lame lancée avec un léger retard part déjà étouffée
+  swishes = swishes.filter((s) => t - s.at < 0.8);
+  for (const s of swishes) { s.g.gain.cancelScheduledValues(t); s.g.gain.setTargetAtTime(s.g.gain.value * DUCK, t, 0.012); }
+}
 /** Joue l'échantillon d'un son s'il est chargé ; sinon renvoie false (repli synthé). */
 function playSample(name: string, v: number, pan: number): boolean {
   const s = SAMPLES[name];
@@ -356,6 +375,10 @@ function playSample(name: string, v: number, pan: number): boolean {
   src.buffer = buffers.get(ready[Math.floor(Math.random() * ready.length)])!;
   src.playbackRate.value = (s.rate ?? 1) * (1 + (Math.random() * 2 - 1) * (s.r ?? 0));
   const g = ctx.createGain(); g.gain.value = v * (s.v ?? 1);
+  if (SWISH.has(name)) {
+    if (ctx.currentTime < duckUntil) g.gain.value *= DUCK;
+    swishes.push({ g, at: ctx.currentTime });
+  }
   src.connect(g); route(g, undefined, pan);
   src.start();
   return true;
@@ -411,11 +434,12 @@ export function footstep(biome: string, vol = 1) {
 // Pas une musique : un fond sonore discret (air de crypte, ruissellement des
 // égouts, gouttes des cavernes, lave et braises de la fournaise), en boucle,
 // sur le bus des effets, sous la musique de partie.
+// 09/12 : ambiances baissées (l'eau des égouts couvrait tout)
 const AMB: Record<string, { f: string; v: number }[]> = {
-  crypt: [{ f: "ambCrypt", v: 0.55 }],
-  sewers: [{ f: "ambSewer", v: 0.5 }],
-  cavern: [{ f: "ambCave", v: 0.7 }],
-  furnace: [{ f: "ambLava", v: 0.45 }, { f: "ambFire", v: 0.3 }],
+  crypt: [{ f: "ambCrypt", v: 0.3 }],
+  sewers: [{ f: "ambSewer", v: 0.14 }],
+  cavern: [{ f: "ambCave", v: 0.38 }],
+  furnace: [{ f: "ambLava", v: 0.24 }, { f: "ambFire", v: 0.16 }],
 };
 let ambEls: { el: HTMLAudioElement; g: GainNode }[] = [];
 let ambWant = "", ambCur = "";
