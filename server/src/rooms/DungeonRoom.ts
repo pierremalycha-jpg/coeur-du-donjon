@@ -487,6 +487,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const hc = roomCenter(d.rooms[d.heartRoom]);
     const heart = new Heart();
     heart.x = (hc.tx + 0.5) * TILE; heart.y = (hc.ty + 0.5) * TILE;
+    { const hr = d.rooms[d.heartRoom]; heart.rx = hr.x; heart.ry = hr.y; heart.rw = hr.w; heart.rh = hr.h; }
     const nHeroes = this.countRole("hero");
     heart.hp = heart.maxHp = Math.round(GAME.heartHp * (1 + GAME.heartHpPerExtraHero * (nHeroes - 1)) * heartPace(s.runTime));
     this.manaMult = 1 + GAME.manaPerExtraHero * (nHeroes - 1);
@@ -662,6 +663,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       i !== d.entrance && i !== d.heartRoom && !special.has(i) && roomOk(reach, r));
     let cands = all.filter(({ r, c }) => r.w >= 5 && r.h >= 5 && Math.hypot(c.tx - ec.tx, c.ty - ec.ty) > 10);
     if (cands.length < this.leverDoors.size) cands = all;   // petite carte : on prend aussi les petites salles
+    // parcours du 09/12 : une clé au bout de chaque aile, dans la salle prévue par le plan
+    if (d.keyRooms?.length) { const kr = all.filter(({ i }) => d.keyRooms.includes(i)); if (kr.length >= this.leverDoors.size) cands = kr; }
     const ringOf = (c: { tx: number; ty: number }) => this.rings[c.ty * W + c.tx] ?? 1;
     const picked: { tx: number; ty: number }[] = [ec, ...levers.map((l) => roomCenter(d.rooms[l.ri]))];
     while (this.vaultPlan.length < this.leverDoors.size && cands.length) {
@@ -681,11 +684,12 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           if (g.tileAt(x, y) === FLOOR && reach[y * W + x] >= 0 && (!found || Math.hypot(x - o.c.tx, y - o.c.ty) < Math.hypot(tx - o.c.tx, ty - o.c.ty))) { tx = x; ty = y; found = true; }
         if (!found) continue;
       }
-      // pas deux coffres sur la même case
-      for (const [pid, pk] of [...s.pickups.entries()]) if (Math.floor(pk.x / TILE) === tx && Math.floor(pk.y / TILE) === ty) { s.pickups.delete(pid); this.chestItems.delete(pid); }
+      // la salle de la clé ne garde aucun coffre : on ne confond plus la clé avec le butin (09/12)
+      for (const [pid, pk] of [...s.pickups.entries()])
+        if ((pk.kind === "chest" || pk.kind === "chest_gold") && tileInRect(Math.floor(pk.x / TILE), Math.floor(pk.y / TILE), o.r, 1)) { s.pickups.delete(pid); this.chestItems.delete(pid); }
       const id = this.newId("c");
       const pk = new Pickup();
-      pk.kind = "chest_key"; pk.x = (tx + 0.5) * TILE; pk.y = (ty + 0.5) * TILE;
+      pk.kind = "key"; pk.x = (tx + 0.5) * TILE; pk.y = (ty + 0.5) * TILE; pk.data = `${o.r.x},${o.r.y},${o.r.w},${o.r.h}`;
       s.pickups.set(id, pk);
       this.vaultPlan.push({ pid: id, x: pk.x, y: pk.y, room: o.i });
     }
@@ -708,7 +712,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (fx && f) this.broadcast("fx", { t: "unlock", x: f.kx, y: f.ky });
   }
 
-  /** Les gardiens des coffres à clé : des champions natifs (pas au Maître) et leur escorte. */
+  /** Les gardiens des clés : des champions natifs (pas au Maître) ; leur escorte garde les leviers. */
   spawnVaultGuards() {
     const s = this.state, nh = Math.max(1, this.countRole("hero"));
     this.vaultPlan.forEach((v, n) => {
@@ -717,7 +721,6 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const nG = KEYS.guards[Math.min(KEYS.guards.length - 1, nh - 1)];
       const kinds: MonsterKind[] = [];
       for (let k = 0; k < nG; k++) kinds.push(CHAMP_IDS[(n + k) % CHAMP_IDS.length]);
-      kinds.push(...KEYS.escort);
       kinds.forEach((k, i) => {
         const a = (i / kinds.length) * Math.PI * 2 + n, rad = isChamp(k) ? 46 : 70;
         let x = v.x + Math.cos(a) * rad, y = v.y + Math.sin(a) * rad;
@@ -733,6 +736,18 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         ids.add(id);
       });
       this.vaults.set(v.pid, ids);
+    });
+    // Gardes des leviers (09/12) : l'escorte des clés monte la garde autour de chaque levier, derrière sa porte
+    s.features.forEach((f, fid) => {
+      if (f.kind !== "lever" || !this.leverDoors.has(fid)) return;
+      KEYS.leverGuard.forEach((k, i) => {
+        const a = (i / KEYS.leverGuard.length) * Math.PI * 2 + 0.6;
+        let x = f.x + Math.cos(a) * 2.2 * TILE, y = f.y + Math.sin(a) * 1.6 * TILE;
+        if (this.grid!.circleHitsWall(x, y, MONSTERS[k].radius) || !this.grid!.isFloorAt(x, y)) { x = f.x + Math.cos(a) * 40; y = f.y + Math.sin(a) * 40; }
+        const id = this.spawnMonster(k, x, y, false, true, false);
+        const sc = this.ms.get(id);
+        if (sc) sc.native = true;
+      });
     });
   }
 
@@ -1014,7 +1029,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // Mimique : on vise un coffre, et c'est sa position qui compte pour toutes les vérifications
     if (m.a === "mimic") {
       const pk = typeof m.id === "string" ? s.pickups.get(m.id) : undefined;
-      if (!pk || pk.kind === "potion" || pk.kind === "chest_key") return err(pk?.kind === "chest_key" ? "Pas le coffre à clé : il est déjà gardé." : "Vise un coffre fermé.");
+      if (!pk || pk.kind === "potion" || pk.kind === "key") return err(pk?.kind === "key" ? "Pas la clé : elle est déjà gardée." : "Vise un coffre fermé.");
       m = { a: "mimic", id: m.id, x: pk.x, y: pk.y };
     }
 
@@ -3246,7 +3261,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           if (!f.lock || p.role !== "hero" || !p.alive) return;
           const near = doors.some((x) => Math.hypot(p.x - (x.i % W + 0.5) * TILE, p.y - (Math.floor(x.i / W) + 0.5) * TILE) < KEYS.door);
           if (!near) return;
-          if (s.rg.keys <= 0) { this.hint(hid, "door", "Porte scellée : il faut une clé. Les coffres à clé sont gardés par des champions."); return; }
+          if (s.rg.keys <= 0) { this.hint(hid, "door", "Porte du levier verrouillée : il faut une clé. Les clés brillent en cyan, gardées par des champions."); return; }
           s.rg.keys--;
           this.unseal(fid);
           this.tell(`${p.name} ouvre la porte scellée d'un levier.`, "unlock");
@@ -3449,15 +3464,15 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         } else if (this.mimics.has(pid)) {
           this.wakeMimic(pid, pk, hid, h);
           continue;
-        } else if (pk.kind === "chest_key") {
-          // coffre à clé : scellé tant que ses gardiens sont debout
+        } else if (pk.kind === "key") {
+          // clé (09/12, plus de coffre) : retenue sur son socle par un sceau tant que ses gardiens sont debout
           const guards = this.vaults.get(pid);
-          if (guards && [...guards].some((id) => s.monsters.has(id))) { this.hint(hid, "vault", "Coffre scellé : abattez d'abord ses gardiens."); continue; }
+          if (guards && [...guards].some((id) => { const m = s.monsters.get(id); return !!m && Math.hypot(m.x - pk.x, m.y - pk.y) < KEYS.sealR; })) { this.hint(hid, "vault", "Clé scellée : abattez d'abord ses gardiens."); continue; }
           s.pickups.delete(pid); this.vaults.delete(pid);
           s.rg.keys++;
           heroStat(this.stats, hid).chests++;
           this.broadcast("fx", { t: "key", id: hid, x: pk.x, y: pk.y, n: s.rg.keys });
-          this.tell(`${h.name} arrache une clé à ses gardiens.`, "key");
+          this.tell(`${h.name} prend une clé : elle ouvre la porte d'un levier.`, "key");
           continue;
         } else {
           if (pk.kind === "item") {

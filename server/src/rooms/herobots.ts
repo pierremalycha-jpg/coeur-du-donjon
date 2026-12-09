@@ -85,7 +85,7 @@ export class HeroBots {
       if (d < bd) { bd = d; best = { id, x: p.x, y: p.y, lever: false }; }
     });
     // un levier compte comme plus proche qu'un coffre : c'est l'objectif
-    // portes scellées (08/12) : avec une clé, on va à la porte ; sans clé, on va chercher un coffre à clé
+    // portes scellées (08/12) : avec une clé, on va à la porte ; sans clé, on va chercher une clé
     let door = false;
     s.features.forEach((f, id) => {
       if (f.kind !== "lever" || f.v >= 2) return;
@@ -95,7 +95,7 @@ export class HeroBots {
       if (d < bd) { bd = d; best = { id, x, y, lever: !f.lock }; door = !!f.lock; }
     });
     s.pickups.forEach((p, id) => {
-      if (p.kind !== "chest_key") return;
+      if (p.kind !== "key") return;
       const d = Math.hypot(p.x - cx, p.y - cy) * 0.6;
       if (d < bd) { bd = d; best = { id, x: p.x, y: p.y, lever: false }; door = false; }
     });

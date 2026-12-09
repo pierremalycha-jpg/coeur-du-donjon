@@ -12,9 +12,10 @@ import {
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, WELL, UNIT_ROMAN,
   CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
   ANNEX, ANNEX_IDS, type AnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, type SiegeKind, TRIAL,
-  CHAINS, CAMP, CHARGE, defaultBuild, powerCostMult,
+  CHAINS, CAMP, CHARGE, defaultBuild, powerCostMult, HEART_ROOM,
 } from "../../shared/constants";
-import { FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, flameDir, nearChasm, ringField, tileInRect, type Rect } from "../../shared/dungeon";
+import { doorShut, keyRoom, leverDoorRuns, type DoorRun } from "./landmarks";
+import { CHASM, FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, flameDir, nearChasm, ringField, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
 import { HERO_FRAMES, MON_FRAMES, heroTexKey, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
 import type { HeroDir } from "./pixelart";
@@ -309,7 +310,10 @@ export class GameScene extends Phaser.Scene {
   /** Vue à la première personne du héros local (voir fpsmode.ts). */
   fps = new FpsMode(this);
   /** Objets éphémères à montrer aussi en vue à la première personne (position au sol, hauteur en tuiles). */
-  fpsExtras: { img: Phaser.GameObjects.Image; gx: number; gy: number; z?: () => number; size?: number; shadow?: number }[] = [];
+  fpsExtras: { img: Phaser.GameObjects.Image; gx: number; gy: number; z?: () => number; size?: number; shadow?: number; glow?: number }[] = [];
+  /** Portes des salles de levier (09/12) : seuils, et leur dessin dans la vue du Maître. */
+  leverDoors: DoorRun[] = [];
+  doorG?: Phaser.GameObjects.Graphics;
 
   constructor() { super("game"); }
 
@@ -584,7 +588,8 @@ export class GameScene extends Phaser.Scene {
     // mêmes sols de salles clés dans la vue FPS (entrée, sanctuaire du cœur, salles spéciales)
     this.fpsSpecial = [...special.map((p) => ({ style: p.style as string, rect: p.rect })),
       ...(this.entrance ? [{ style: "entrance", rect: this.entrance }] : []),
-      { style: "heart", rect: { x: Math.floor(s.heart.x / TILE) - 5, y: Math.floor(s.heart.y / TILE) - 5, w: 11, h: 11 } }];
+      { style: "heart", rect: { x: Math.floor(s.heart.x / TILE) - 7, y: Math.floor(s.heart.y / TILE) - 7, w: 15, h: 15 } },
+      ...(s.heart.rw > 0 ? [{ style: "heartWalls", rect: { x: s.heart.rx, y: s.heart.ry, w: s.heart.rw, h: s.heart.rh } }] : [])];
     const decor = makeMapTexture(this, openGrid, s.seed, this.entrance,
       { tx: Math.floor(s.heart.x / TILE), ty: Math.floor(s.heart.y / TILE) }, special, this.biome, blocked);
     // lumières du lieu : torches qui vacillent, cristaux et lave qui pulsent doucement
@@ -681,11 +686,16 @@ export class GameScene extends Phaser.Scene {
       g.fillStyle(0xff3a5a, 0.9); for (let i = 0; i < 4; i++) g.fillTriangle(2 + i * 8, TILE, 7 + i * 8, TILE, 4.5 + i * 8, TILE - 5);
       g.generateTexture("gate", TILE, TILE); g.destroy();
     }
+    this.leverDoors = leverDoorRuns(this.grid, s.features);
+    const doorTiles = new Set(this.leverDoors.flatMap((d) => d.tiles));
     this.grid.tiles.forEach((t, i) => {
-      if (t !== GATE) return;
+      if (t !== GATE || doorTiles.has(i)) return;
       const x = (i % this.grid!.w) * TILE, y = Math.floor(i / this.grid!.w) * TILE;
       this.gateImgs.set(i, this.add.image(x, y, "gate").setOrigin(0).setDepth(8));
     });
+    this.doorG = this.add.graphics().setDepth(8);
+    this.drawLeverDoors();
+    this.buildLandmarks(s);
     // brouillard au quart de la résolution : 16 fois moins de pixels à repeindre à chaque image, et des bords doux
     this.fog = this.add.renderTexture(0, 0, Math.ceil(W / FOG_K), Math.ceil(H / FOG_K)).setOrigin(0).setScale(FOG_K).setDepth(50);
 
@@ -885,6 +895,130 @@ export class GameScene extends Phaser.Scene {
    * Chambre du cœur (08/12, « à la Dungeon Keeper ») : piédestal sous le cœur, cercle de runes au sol,
    * flammes rouges sur les quatre piliers. Visible dans les deux vues (les images passent aussi en FPS).
    */
+  /** Clé et son socle (vue du Maître) : l'image PixelLab si elle est chargée, sinon une clé dessinée. */
+  ensureKeyTextures() {
+    if (!this.textures.exists("key")) {
+      const c = document.createElement("canvas"); c.width = 26; c.height = 26;
+      const g = c.getContext("2d")!;
+      g.translate(13, 13); g.rotate(-Math.PI / 4);
+      g.fillStyle = "#1a1008"; g.fillRect(-2, -3, 16, 6); g.beginPath(); g.arc(-6, 0, 7, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#e8b440"; g.fillRect(-1, -1.5, 14, 3); g.fillRect(9, 1, 2, 4); g.fillRect(12, 1, 2, 3);
+      g.beginPath(); g.arc(-6, 0, 5.5, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#60f0ff"; g.beginPath(); g.arc(-6, 0, 2.5, 0, Math.PI * 2); g.fill();
+      this.textures.addCanvas("key", c);
+    }
+    if (!this.textures.exists("key_stand")) {
+      const c = document.createElement("canvas"); c.width = 26; c.height = 18;
+      const g = c.getContext("2d")!;
+      g.fillStyle = "#120a12"; g.beginPath(); g.ellipse(13, 12, 12, 5.5, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#5a4a6a"; g.beginPath(); g.ellipse(13, 11, 10.5, 4.5, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#8a7aa0"; g.beginPath(); g.ellipse(13, 9, 9, 3.5, 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = "#60e8ff"; g.lineWidth = 1.5; g.beginPath(); g.ellipse(13, 9, 6, 2.2, 0, 0, Math.PI * 2); g.stroke();
+      this.textures.addCanvas("key_stand", c);
+    }
+  }
+
+  /** Portes des salles de levier, vue du Maître : fermées (battants, cadenas cyan) ou ouvertes (battants rabattus). */
+  drawLeverDoors() {
+    const g = this.doorG, grid = this.grid;
+    if (!g || !grid) return;
+    g.clear();
+    for (const d of this.leverDoors) {
+      const shut = doorShut(grid, d), along = d.ny !== 0;   // porte dans un mur horizontal
+      const cx = d.cx * TILE, cy = d.cy * TILE, hw = d.w * TILE / 2, th = 9;
+      // piédroits de pierre
+      g.fillStyle(0x140c14, 1);
+      if (along) { g.fillRect(cx - hw - 5, cy - 8, 8, 16); g.fillRect(cx + hw - 3, cy - 8, 8, 16); }
+      else { g.fillRect(cx - 8, cy - hw - 5, 16, 8); g.fillRect(cx - 8, cy + hw - 3, 16, 8); }
+      g.fillStyle(0x6a5a78, 1);
+      if (along) { g.fillRect(cx - hw - 4, cy - 7, 6, 14); g.fillRect(cx + hw - 2, cy - 7, 6, 14); }
+      else { g.fillRect(cx - 7, cy - hw - 4, 14, 6); g.fillRect(cx - 7, cy + hw - 2, 14, 6); }
+      if (shut) {
+        // battants de bois cerclés de fer, cadenas doré à serrure cyan
+        const x0 = along ? cx - hw + 2 : cx - th / 2, y0 = along ? cy - th / 2 : cy - hw + 2;
+        const w = along ? hw * 2 - 4 : th, h = along ? th : hw * 2 - 4;
+        g.fillStyle(0x0c0608, 1).fillRect(x0 - 1, y0 - 1, w + 2, h + 2);
+        g.fillStyle(0x7a3028, 1).fillRect(x0, y0, w, h);
+        g.fillStyle(0x9a4a38, 1);
+        if (along) for (let x = x0 + 2; x < x0 + w; x += 6) g.fillRect(x, y0 + 1, 1, h - 2);
+        else for (let y = y0 + 2; y < y0 + h; y += 6) g.fillRect(x0 + 1, y, w - 2, 1);
+        g.fillStyle(0x3a3848, 1);
+        if (along) for (const f of [0.2, 0.8]) g.fillRect(x0 + w * f - 1.5, y0, 3, h);
+        else for (const f of [0.2, 0.8]) g.fillRect(x0, y0 + h * f - 1.5, w, 3);
+        g.fillStyle(0x0c0608, 1).fillRect(cx - 6, cy - 6, 12, 12);
+        g.fillStyle(0xe8b440, 1).fillRect(cx - 5, cy - 5, 10, 10);
+        g.fillStyle(0x60f0ff, 1).fillRect(cx - 1.5, cy - 3, 3, 6);
+      } else {
+        // battants rabattus vers l'intérieur de la salle, contre les piédroits
+        g.lineStyle(4, 0x0c0608, 1);
+        const ix = -d.nx, iy = -d.ny, L = hw - 2;
+        const hinge = (s: number) => along ? [cx + s * (hw - 2), cy] : [cx, cy + s * (hw - 2)];
+        for (const sgn of d.w >= 2 ? [-1, 1] : [-1]) {
+          const [hx, hy] = hinge(sgn);
+          g.lineStyle(5, 0x0c0608, 1).lineBetween(hx, hy, hx + ix * L, hy + iy * L);
+          g.lineStyle(3, 0x7a3028, 1).lineBetween(hx, hy, hx + ix * L, hy + iy * L);
+        }
+      }
+      // blason du levier au-dessus de la porte, côté couloir : losange magenta (vert une fois le levier actionné)
+      const f = this.state?.features?.get(d.fid), done = (f?.v ?? 0) >= 2;
+      const ex = cx + d.nx * 14, ey = cy + d.ny * 14;
+      g.fillStyle(0x0c0608, 1).fillTriangle(ex - 7, ey, ex, ey - 8, ex + 7, ey).fillTriangle(ex - 7, ey, ex, ey + 8, ex + 7, ey);
+      g.fillStyle(done ? 0x70f090 : 0xff50d8, 1).fillTriangle(ex - 5, ey, ex, ey - 6, ex + 5, ey).fillTriangle(ex - 5, ey, ex, ey + 6, ex + 5, ey);
+    }
+  }
+
+  /**
+   * Mobilier des salles clés (09/12), aussi en volumes dans la vue FPS :
+   * obélisques et braseros rouges de la chambre du cœur, braseros autour de chaque levier, chandeliers de l'autel.
+   */
+  buildLandmarks(s: any) {
+    if (!this.textures.exists("heart_obelisk")) {
+      const c = document.createElement("canvas"); c.width = 18; c.height = 48;
+      const g = c.getContext("2d")!;
+      const R = (x: number, y: number, w: number, h: number, col: string) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+      R(1, 40, 16, 8, "#120a12"); R(2, 41, 14, 6, "#4a3448");
+      R(4, 10, 10, 32, "#120a12"); R(5, 10, 8, 31, "#4a3448"); R(5, 10, 2, 31, "#6a5070");
+      for (const y of [16, 24, 32]) { R(7, y, 4, 4, "#ff3050"); R(8, y + 1, 2, 2, "#ffb0c0"); }
+      R(5, 3, 8, 8, "#120a12"); R(6, 4, 6, 6, "#ff3050"); R(8, 1, 2, 3, "#ff3050");
+      this.textures.addCanvas("heart_obelisk", c);
+    }
+    const grid = this.grid!;
+    const floorAt = (tx: number, ty: number) => grid.isFloor(tx, ty);
+    const place = (tx: number, ty: number, key: string, size: number, glow?: number, tint?: number) => {
+      if (!this.textures.exists(key) || !floorAt(tx, ty)) return;
+      const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE + 10;
+      const img = this.add.image(x, y, key).setOrigin(0.5, 1).setDepth(3);
+      if (tint) img.setTint(tint);
+      this.decoImgs.push(img);
+      this.fpsExtras.push({ img, gx: x, gy: y - 4, size, shadow: 10, glow });
+      if (glow !== undefined) {
+        const gl = this.add.image(x, y - 14, "glow_w").setDepth(1).setBlendMode(Phaser.BlendModes.ADD).setTint(glow).setScale(1.8).setAlpha(0.6);
+        this.tweens.add({ targets: gl, alpha: { from: 0.4, to: 0.65 }, scale: { from: 1.6, to: 2 }, duration: 170 + Math.random() * 150, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+        this.torchGlows.push(gl);
+      }
+    };
+    // chambre du cœur : un obélisque à chaque coin, des braseros rouges de part et d'autre du cœur
+    const h = s.heart;
+    if (h && h.rw > 0) {
+      for (const [tx, ty] of [[h.rx + 2, h.ry + 2], [h.rx + h.rw - 3, h.ry + 2], [h.rx + 2, h.ry + h.rh - 3], [h.rx + h.rw - 3, h.ry + h.rh - 3]])
+        place(tx, ty, "heart_obelisk", 1.25, 0xff3050);
+      const hc = { tx: Math.floor(h.x / TILE), ty: Math.floor(h.y / TILE) };
+      for (const [dx, dy] of [[-5, -2], [5, -2], [-5, 2], [5, 2]]) place(hc.tx + dx, hc.ty + dy, "deco-brasero", 0.9, 0xff4060);
+      // allée du cœur (09/12) : la salle du pont, juste avant la nef ; des braseros rouges marquent l'entrée de chaque pont
+      let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
+      for (let ty = h.ry - 3; ty <= h.ry + h.rh + 3; ty++) for (let tx = Math.max(1, h.rx - 32); tx < h.rx - 1; tx++)
+        if (grid.tileAt(tx, ty) === CHASM) { x0 = Math.min(x0, tx); x1 = Math.max(x1, tx); y0 = Math.min(y0, ty); y1 = Math.max(y1, ty); }
+      if (x1 >= 0) for (const ty of [y0, y1]) for (const tx of [x0 - 1, x1 + 1]) place(tx, ty, "deco-brasero", 0.9, 0xff4060);
+    }
+    s.features?.forEach((f: any) => {
+      const ft = { tx: Math.floor(f.x / TILE), ty: Math.floor(f.y / TILE) };
+      // levier au centre de sa salle, entre quatre braseros
+      if (f.kind === "lever") for (const [dx, dy] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) place(ft.tx + dx, ft.ty + dy, "deco-brasero", 0.9, 0xffa040);
+      // autel de l'épreuve : chandeliers de part et d'autre
+      if (f.kind === "altar") for (const [dx, dy] of [[-2, 0], [2, 0], [-2, 2], [2, 2]]) place(ft.tx + dx, ft.ty + dy, "deco-candelabre", 1.0, 0xffc070);
+    });
+  }
+
   buildHeartRoom(s: any) {
     if (!this.textures.exists("pedestal")) {
       const c = document.createElement("canvas"); c.width = 72; c.height = 52;
@@ -905,6 +1039,15 @@ export class GameScene extends Phaser.Scene {
     const hx = s.heart.x, hy = s.heart.y, ct = { tx: Math.floor(hx / TILE), ty: Math.floor(hy / TILE) };
     // cercle de runes
     const g = this.add.graphics().setDepth(1.2);
+    // chambre du cœur (09/12) : sol voilé de pourpre, tapis cramoisi à liseré d'or tout le long de la nef
+    const H = s.heart;
+    if (H.rw > 0) {
+      g.fillStyle(0x50081c, 0.28).fillRect(H.rx * TILE, H.ry * TILE, H.rw * TILE, H.rh * TILE);
+      g.lineStyle(3, 0x8a1030, 0.6).strokeRect(H.rx * TILE + 3, H.ry * TILE + 3, H.rw * TILE - 6, H.rh * TILE - 6);
+      const cw = 1.4 * TILE;
+      g.fillStyle(0x6a0c22, 0.7).fillRect(H.rx * TILE, hy - cw / 2, H.rw * TILE, cw);
+      g.fillStyle(0xc89038, 0.8).fillRect(H.rx * TILE, hy - cw / 2, H.rw * TILE, 2).fillRect(H.rx * TILE, hy + cw / 2 - 2, H.rw * TILE, 2);
+    }
     g.fillStyle(0x3a0812, 0.35).fillCircle(hx, hy, 3.3 * TILE);
     g.lineStyle(4, 0x5a0c1c, 0.95).strokeCircle(hx, hy, 3.3 * TILE);
     g.lineStyle(2, 0xff5070, 0.75).strokeCircle(hx, hy, 3.3 * TILE);
@@ -919,7 +1062,7 @@ export class GameScene extends Phaser.Scene {
     this.decoImgs.push(ped);
     this.fpsExtras.push({ img: ped, gx: hx, gy: hy + 1, size: 0.55, shadow: 30 });
     // flammes rouges sur les piliers de la chambre
-    for (const [dx, dy] of [[-4, -3], [4, -3], [-4, 3], [4, 3]]) {
+    for (const [dx, dy] of [[-4, -3], [4, -3], [-4, 3], [4, 3], ...HEART_ROOM.pillars]) {
       const tx = ct.tx + dx, ty = ct.ty + dy;
       if (this.grid!.tileAt(tx, ty) !== WALL || !this.grid!.isFloor(tx, ty + 1)) continue;
       const x = tx * TILE + TILE / 2, y = ty * TILE + 22;
@@ -948,6 +1091,7 @@ export class GameScene extends Phaser.Scene {
     this.exitG?.destroy(); this.exitG = undefined; this.exitGlow?.destroy(); this.exitGlow = undefined;
     this.exitLabel?.destroy(); this.exitLabel = undefined; this.exitDist = null;
     this.gateImgs.forEach((g) => g.destroy()); this.gateImgs.clear(); this.lastTiles = "";
+    this.doorG?.destroy(); this.doorG = undefined; this.leverDoors = [];
     this.annexViews.forEach((v) => { v.img.destroy(); v.glow.destroy(); v.g.destroy(); v.label?.destroy(); }); this.annexViews.clear();
     this.herseG?.destroy(); this.herseG = undefined;
     this.shapeG?.destroy(); this.shapeG = undefined;
@@ -1005,9 +1149,11 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({ targets: img, y: img.y - TILE, alpha: 0, duration: 900, ease: "Quad.easeIn", onComplete: () => img.destroy() });
       }
       this.drawShape();
+      this.drawLeverDoors();
+      const doorTiles = new Set(this.leverDoors.flatMap((d) => d.tiles));
       // herse abaissée ou grilles retombées : les barreaux tombent du plafond
       this.grid.tiles.forEach((t, i) => {
-        if (t !== GATE || this.gateImgs.has(i)) return;
+        if (t !== GATE || this.gateImgs.has(i) || doorTiles.has(i)) return;
         const x = (i % this.grid!.w) * TILE, y = Math.floor(i / this.grid!.w) * TILE;
         const img = this.add.image(x, y - TILE, "gate").setOrigin(0).setDepth(8).setAlpha(0.3);
         this.gateImgs.set(i, img);
@@ -2042,13 +2188,35 @@ export class GameScene extends Phaser.Scene {
           }
           return im;
         }
+        if (p.kind === "key") {
+          // clé (09/12) : posée sur un socle, elle flotte et luit en cyan ; plus jamais un coffre
+          this.ensureKeyTextures();
+          const stand = this.add.image(p.x, p.y + 6, "key_stand").setDepth(3.9).setScale(1.3);
+          const aura = this.add.image(p.x, p.y - 4, "glow_w").setDepth(3.8).setBlendMode(Phaser.BlendModes.ADD).setTint(0x60e8ff).setScale(1.4).setAlpha(0.7);
+          const img = this.add.image(p.x, p.y - 8, "key").setDepth(4.1);
+          img.setScale(34 / img.height);
+          // cercle cyan au sol : la salle de la clé se repère aussi depuis la vue du Maître
+          const ring = this.add.graphics().setDepth(1.3);
+          ring.fillStyle(0x0a3040, 0.35).fillCircle(p.x, p.y, 1.4 * TILE);
+          ring.lineStyle(2, 0x60e8ff, 0.8).strokeCircle(p.x, p.y, 1.4 * TILE).lineStyle(1, 0x60e8ff, 0.5).strokeCircle(p.x, p.y, 1.1 * TILE);
+          (img as any).stand = stand; (img as any).keyAura = aura; (img as any).ring = ring;
+          img.once("destroy", () => { stand.destroy(); aura.destroy(); ring.destroy(); });
+          return img;
+        }
         const img = this.add.image(p.x, p.y, p.kind === "potion" || orb ? "potion" : "chest").setDepth(4);
         if (orb) img.setTint(0xff3048).setScale(0.75);   // orbe de vie : petite fiole rouge vif
         if (p.kind === "chest_gold") img.setTint(0xffe080).setScale(1.12);   // coffre de la salle au trésor : objet rare
-        if (p.kind === "chest_key") img.setTint(0x8fe6ff).setScale(1.35);   // coffre à clé (gardé) : il ouvre la porte d'un levier
         return img;
       },
       (img, p, id) => {
+        if (p.kind === "key") {
+          const st = (img as any).stand as Phaser.GameObjects.Image, au = (img as any).keyAura as Phaser.GameObjects.Image;
+          const k = Math.sin(this.time.now / 300), vis = this.heroCanSee(p.x, p.y);
+          img.y = p.y - 10 + k * 2.5; img.setVisible(vis); st.setVisible(vis); (img as any).ring?.setVisible(vis);
+          au.setVisible(vis).setScale(1.3 + 0.2 * k).setAlpha(0.55 + 0.2 * k);
+          if (vis && Math.random() < dt * 6) this.ember(p.x + (Math.random() - 0.5) * 10, p.y - 6, 0x8fe6ff, 30);
+          return;
+        }
         if (p.kind === "potion" || p.kind === "orb" || p.kind === "item") img.y = p.y + Math.sin(this.time.now / 250) * 2;
         const aura = (img as any).aura as Phaser.GameObjects.Image | undefined;
         if (aura) {
@@ -2061,7 +2229,6 @@ export class GameScene extends Phaser.Scene {
           if (mim !== (img.texture.key === "mon_mimic_1")) img.setTexture(mim ? "mon_mimic_1" : "chest");
           if (mim) img.setTint(0xe0b0ff).setScale(1 + 0.05 * Math.sin(this.time.now / 300));
           else if (p.kind === "chest_gold") img.setTint(0xffe080).setScale(1.12);
-          else if (p.kind === "chest_key") img.setTint(0x8fe6ff).setScale(1.35);
           else img.clearTint().setScale(1);
         }
         const vis = this.heroCanSee(p.x, p.y);
@@ -2069,7 +2236,6 @@ export class GameScene extends Phaser.Scene {
         if (vis && p.kind === "item" && ((img as any).rar ?? 0) >= 1 && Math.random() < dt * ((img as any).rar >= LEG ? 9 : 1.5)) this.ember(p.x + (Math.random() - 0.5) * 14, p.y - 2, RARITY_COLORS[(img as any).rar], (img as any).rar >= LEG ? 44 : 22);
         if (vis && p.kind === "orb" && Math.random() < dt * 5) this.ember(p.x, p.y - 2, 0xff4060, 18);
         if (vis && p.kind === "chest_gold" && Math.random() < dt * 4) this.ember(p.x, p.y - 4, 0xffe080, 26);
-        if (vis && p.kind === "chest_key" && Math.random() < dt * 7) this.ember(p.x, p.y - 4, 0x8fe6ff, 34);
       });
   }
 
@@ -2451,7 +2617,9 @@ export class GameScene extends Phaser.Scene {
     if (h.hp < this.heartLastHp) this.heartFlash = this.time.now + 70;
     if (this.time.now < this.heartFlash) this.heartImg.setTintFill(0xffffff); else this.heartImg.clearTint();
     this.heartLastHp = h.hp;
-    this.heartImg.setVisible(this.heroCanSee(h.x, h.y) || this.role !== "hero");
+    // le cœur se voit de toute sa chambre (09/12 : la nef fait 21 cases, plus que la lanterne)
+    const pm = this.state.players.get(this.me), inHall = !!pm && h.rw > 0 && tileInRect(Math.floor(pm.x / TILE), Math.floor(pm.y / TILE), { x: h.rx, y: h.ry, w: h.rw, h: h.rh }, 1);
+    this.heartImg.setVisible(this.heroCanSee(h.x, h.y) || this.role !== "hero" || inHall);
     if (this.heartGlow) {
       this.heartGlow.setVisible(this.heartImg.visible).setAlpha(0.55 + Math.sin(this.time.now / 180) * 0.25);
       let shielded = false;

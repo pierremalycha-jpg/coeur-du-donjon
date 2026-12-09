@@ -72,17 +72,24 @@ export const NATIVE = {
   hide: 11 * TILE,                           // jamais à moins de 11 cases d'un héros
 };
 /**
- * Portes scellées des leviers (08/12) : chaque arène de levier est fermée ; une clé l'ouvre.
- * Les clés sont dans des coffres gardés par des mini-boss natifs : on se bat avant d'actionner un levier.
+ * Portes des leviers (08/12, revues le 09/12) : chaque salle de levier n'a qu'une entrée, fermée par une porte verrouillée.
+ * Une clé l'ouvre : posée sur un socle (plus de coffre), gardée par des mini-boss natifs. Le levier, au centre, a ses gardes.
  */
 export const KEYS = {
   guards: [1, 2, 2, 2],                      // champions gardiens par coffre, selon le nombre de héros (1 à 4)
-  escort: ["grunt", "archer"] as const,      // et leur escorte
+  leverGuard: ["grunt", "archer"] as const,  // gardes postés autour de chaque levier, derrière sa porte (09/12 : ex-escorte des clés)
   champHp: 0.75,                             // × PV d'un champion posé par le Maître (même règle par héros en plus)
   door: 1.4 * TILE,                          // un héros qui touche la porte avec une clé en poche l'ouvre
+  sealR: 10 * TILE,                          // un gardien parti à plus de 10 cases de sa clé ne la scelle plus (09/12 : bots bloqués)
 };
-/** Salle du cœur (08/12) : une vraie chambre, assez grande, le cœur au centre sur un piédestal. */
-export const HEART_ROOM = { w: 15, h: 13 };
+/**
+ * Salle du cœur (08/12, agrandie le 09/12) : une grande nef réservée dès le plan, dans un quart droit de la carte,
+ * le cœur au centre sur un piédestal, entre deux rangées de piliers (colonnade), façon Dungeon Keeper.
+ */
+export const HEART_ROOM = {
+  w: 21, h: 17,
+  pillars: [[-7, -5], [-3, -5], [3, -5], [7, -5], [-7, 5], [-3, 5], [3, 5], [7, 5]] as [number, number][],
+};
 
 /** Salles spéciales placées par la génération du donjon. */
 export type FeatureKind = "fountain" | "altar" | "treasure" | "lever";
@@ -183,6 +190,22 @@ export const SHAPE = {
   shortcutWall: 7, shortcutGain: 14,   // raccourci : un tunnel de 7 tuiles au plus, qui fait gagner 14 tuiles de marche (vers l'entrée ou le cœur)
   secrets: 2, secretOpen: 1.0,   // s collé au mur pour l'ouvrir
   sluices: 3, sluiceR: 4, sluiceOn: 12, sluiceCd: 35,
+};
+
+/**
+ * Parcours (refonte du 09/12) : camp isolé → couloir → carrefour → trois ailes (vestibule avec la porte du levier,
+ * enfilade de salles, clé au bout) → antichambre (fontaine) → grilles → allée (salle du pont) → nef du cœur.
+ * Tailles visées sur la grande carte (réduites sur les petites) : [largeur, hauteur] ou [[min, max], [min, max]].
+ */
+export const ROUTE = {
+  camp: [10, 8] as [number, number],
+  hub: [15, 13] as [number, number],
+  ante: [13, 11] as [number, number],
+  bridge: [15, 13] as [number, number],
+  vest: [[9, 11], [8, 9]] as [[number, number], [number, number]],
+  room: [[8, 12], [7, 10]] as [[number, number], [number, number]],
+  vault: [12, 10] as [number, number],
+  alcoves: 4,              // culs-de-sac à coffre sur la grande carte
 };
 
 export const ARENA = {

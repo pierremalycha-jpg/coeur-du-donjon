@@ -10,11 +10,12 @@
 //    chiffres de dégâts, noms des alliés.
 // ─────────────────────────────────────────────────────────────
 import Phaser from "phaser";
-import { KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, WELL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
-import { WALL, lineOfSight } from "../../shared/dungeon";
+import { KEYS, KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, WELL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
+import { WALL, lineOfSight, tileInRect } from "../../shared/dungeon";
+import { doorShut, keyRoom } from "./landmarks";
 import { FpsView, SPRITE_K, EYE_H, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
-import { FP_ART, artAttack, artDir, seedOf, artFp, artFpFrame, artDeath, artHurt, artHurtSide, artKick, artDown, KICK_ANIM_T } from "./art";
+import { objArt, FP_ART, artAttack, artDir, seedOf, artFp, artFpFrame, artDeath, artHurt, artHurtSide, artKick, artDown, KICK_ANIM_T } from "./art";
 import { fxZ } from "./vfx";
 import { LEG, RARITY_COLORS } from "../../shared/loot";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
@@ -34,6 +35,7 @@ const TURN = 3.4;                  // radians/s aux flèches
 const EXTRA_MODELS: Record<string, ModelKind> = {
   pedestal: "pedestal", "deco-sarcophage": "sarcophagus", "deco-candelabre": "candle", "deco-cristaux": "crystals", "deco-stalagmite": "stalagmite",
   "deco-champignons": "mushrooms", "deco-brasero": "brazier", "deco-enclume": "anvil", "deco-wagonnet": "cart",
+  heart_obelisk: "obelisk",
 };
 /** Simple décor (on n'interagit pas avec) : contour plus fin et violet sombre ; le noir épais reste aux objets à actionner. */
 const DECOR_EDGE = { outline: 0x1c1228, ow: 1.3 };
@@ -162,7 +164,9 @@ export class FpsMode {
   private chestSeen = new Map<string, { x: number; y: number; yaw: number; scale: number; tint?: number; tex: Tex }>();
   private chestOpen: { x: number; y: number; yaw: number; scale: number; tint?: number; tex: Tex; t: number }[] = [];
   /** Leviers à actionner : colonne de lumière (dessinée par l'interface, visible de loin). */
-  private beams: { x: number; y: number }[] = [];
+  private beams: { x: number; y: number; cyan?: boolean }[] = [];
+  /** Ouverture animée des portes des leviers (0 fermée → 1 grande ouverte), par seuil. */
+  private doorAnim = new Map<string, number>();
   /** Menaces hors du champ (chevrons au bord de l'écran) : angle relatif, gravité, préparation d'attaque. */
   private threats: { a: number; k: number; wind: boolean }[] = [];
   /** La capture de la souris a échoué : on tourne en approchant la souris des bords de l'écran. */
@@ -511,6 +515,8 @@ export class FpsMode {
     if (sc.mapKey !== this.levelKey) {
       this.levelKey = sc.mapKey;
       // chaque feu du lieu éclaire de sa couleur : torches et braseros (soufflés par les Ténèbres), cristaux et champignons (lueurs)
+      view.noBars = new Set(sc.leverDoors.flatMap((d) => d.tiles));
+      this.doorAnim.clear();
       view.setLevel(sc.grid!, sc.biome, s.seed ?? 1, [], sc.fpsSpecial, sc.lighting());
       view.setExit(this.exitTile());
       this.gridRef = sc.grid;
@@ -885,10 +891,24 @@ export class FpsMode {
     });
     // Coffres, potions
     // coffres (comme sur la carte, on sait où ils sont) : reflets dessinés par l'interface, même dans le noir
-    s.pickups?.forEach((p: any) => { if (p.kind !== "potion" && p.kind !== "orb" && p.kind !== "item" && near(p.x, p.y, 11)) this.chestPts.push({ x: p.x, y: p.y, gold: p.kind === "chest_gold" }); });
+    s.pickups?.forEach((p: any) => { if (p.kind !== "potion" && p.kind !== "orb" && p.kind !== "item" && p.kind !== "key" && near(p.x, p.y, 11)) this.chestPts.push({ x: p.x, y: p.y, gold: p.kind === "chest_gold" }); });
     const chestNow = new Map<string, { x: number; y: number; yaw: number; scale: number; tint?: number; tex: Tex }>();
     sc.pickups.forEach((img, pid) => {
       if (!img.name) img.name = pid;
+      const pkS = s.pickups?.get(pid);
+      if (pkS?.kind === "key") {
+        // clé (09/12) : une vraie clé dorée qui tourne au-dessus d'un socle à couronne cyan, colonne de lumière cyan
+        if (near(pkS.x, pkS.y, 26)) this.beams.push({ x: pkS.x, y: pkS.y, cyan: true });
+        const tex = this.texOf(img);
+        if (!tex || !near(pkS.x, pkS.y)) return;
+        const tt = sc.time.now / 1000;
+        out.push({ tex, x: pkS.x, y: pkS.y, z: 0, size: 0.5, lit: 0.6, flip: false, model: { kind: "keyStand", yaw: 0, scale: 1.1, glow: 0xffffff, ...DECOR_EDGE } });
+        out.push({ tex, x: pkS.x, y: pkS.y, z: 0.5 + 0.05 * Math.sin(tt * 2.2), size: 0.4, lit: 0.9, flip: false, bright: true,
+          model: { kind: "key", yaw: tt * 1.6, scale: 1.5, glow: 0xffffff, outline: this.reachOutline(pkS.x, pkS.y, cx, cy) } });
+        lights.push({ x: pkS.x, y: pkS.y, r: 3.5 * TILE, k: 0.75 + 0.1 * Math.sin(tt * 3), color: 0x70e8ff });
+        decals.push({ x: pkS.x, y: pkS.y, r: 0.9 * TILE, color: 0x60e8ff, a: 0.22 });
+        return;
+      }
       const sp = add(img);
       // objet au sol : colonne de lumière à la couleur de sa rareté (se voit de loin, comme un butin d'ARPG)
       const rar = (img as any).rar;
@@ -1025,6 +1045,51 @@ export class FpsMode {
       }
       if (v.glow.visible && near(v.glow.x, v.glow.y)) lights.push({ x: v.glow.x, y: v.glow.y, r: v.glow.displayWidth / 2, k: 0.5 * v.glow.alpha, color: lightTint((v.glow as any).tintTopLeft ?? 0xffffff) });
     });
+    // Portes des salles de levier (09/12) : battants de bois et cadenas cyan ; ils s'ouvrent vers la salle quand la clé a servi
+    for (const d of sc.leverDoors) {
+      const x = d.cx * TILE, y = d.cy * TILE;
+      if (!near(x, y, 16)) continue;
+      const k = `${d.tiles[0]}`, shut = doorShut(sc.grid!, d);
+      const o0 = this.doorAnim.get(k) ?? (shut ? 0 : 1);
+      const o = shut ? 0 : Math.min(1, o0 + dt * 1.2);
+      this.doorAnim.set(k, o);
+      const f = s.features?.get(d.fid), pulled = (f?.v ?? 0) >= 2;
+      const ease = 1 - (1 - o) * (1 - o);
+      out.push({
+        tex: this.doorTex(), x, y, z: 0, size: 1.4, lit: 0.6, flip: false,
+        model: {
+          kind: d.w >= 2 ? "door" : "door1", yaw: Math.atan2(d.nx, -d.ny), open: ease, glow: pulled ? 0x60ffa0 : 0xffffff,
+          outline: shut && (s.rg?.keys ?? 0) > 0 ? this.reachOutline(x, y, cx, cy, KEYS.door + TILE) : undefined,
+        },
+      });
+      // lanterne cyan au-dessus d'une porte encore fermée : on la repère de loin dans le couloir
+      if (shut) lights.push({ x: x + d.nx * TILE * 0.6, y: y + d.ny * TILE * 0.6, r: 3 * TILE, k: 0.6, color: 0x80d8ff });
+    }
+    // Chambre du cœur : tapis cramoisi le long de la nef, lumière rouge, brouillard pourpre quand on y entre
+    {
+      const H = s.heart;
+      let inHeart = false;
+      if (H && H.rw > 0) {
+        const R = { x: H.rx, y: H.ry, w: H.rw, h: H.rh };
+        inHeart = tileInRect(Math.floor(cx / TILE), Math.floor(cy / TILE), R, 1);
+        if (near(H.x, H.y, 20)) {
+          decals.push({ x: R.x * TILE, y: H.y, r: TILE, color: 0x7a0c26, a: 0.75, lane: { dir: 0, len: R.w * TILE, w: 0.7 * TILE } });
+          for (const [fx, fy] of [[0.2, 0.25], [0.8, 0.25], [0.2, 0.75], [0.8, 0.75]])
+            lights.push({ x: (R.x + R.w * fx) * TILE, y: (R.y + R.h * fy) * TILE, r: 5 * TILE, k: 0.55, color: 0xff3060 });
+        }
+      }
+      this.view!.fogShift += ((inHeart ? 0.75 : 0) - this.view!.fogShift) * Math.min(1, dt * 1.5);
+    }
+    // Salles des clés (lueur cyan) et salle au trésor (lueur d'or) : lisibles dès le seuil
+    s.features?.forEach((f: any) => {
+      if (f.kind === "treasure" && near(f.x, f.y, 16)) lights.push({ x: f.x, y: f.y, r: 5 * TILE, k: 0.6, color: 0xffd070 });
+    });
+    s.pickups?.forEach((p: any) => {
+      const R = p.kind === "key" ? keyRoom(p) : null;
+      if (!R || !near(p.x, p.y, 16)) return;
+      for (const [fx, fy] of [[0.15, 0.2], [0.85, 0.2], [0.15, 0.8], [0.85, 0.8]])
+        lights.push({ x: (R.x + R.w * fx) * TILE, y: (R.y + R.h * fy) * TILE, r: 2.5 * TILE, k: 0.4, color: 0x60c8ff });
+    });
     // Salles annexées : l'autel du Maître luit à la couleur de sa fonction ; cercle de purification au sol
     sc.annexViews.forEach((v, id) => {
       const a = s.annexes?.get(id);
@@ -1055,7 +1120,7 @@ export class FpsMode {
       const hx = s.heart?.x ?? sc.heartImg.x, hy = s.heart?.y ?? sc.heartImg.y;
       const sp = add(sc.heartImg, hx, hy, { z: 0.4 });
       if (sp) {
-        sp.size = 1.0; sp.bright = true;
+        sp.size = 1.0; sp.bright = true; sp.farSee = true;
         // cœur de cristal à facettes qui tourne lentement et bat au-dessus du piédestal
         const tt = sc.time.now / 1000, beat = Math.max(0, Math.sin(tt * 5)) ** 6;
         sp.z = 0.84 + 0.04 * Math.sin(tt * 1.6); sp.lit = 0.9;
@@ -1084,12 +1149,17 @@ export class FpsMode {
         const flick = 0.5 + 0.5 * Math.sin(sc.time.now / 70 + e.gx);
         sp.model = {
           kind: mk, yaw: mk === "pedestal" || mk === "stalagmite" || mk === "crystals" || mk === "mushrooms" ? this.hashYaw(e.gx, e.gy) : this.faceYaw(e.gx, e.gy),
-          glow: mk === "brazier" || mk === "candle" ? (flick > 0.5 ? 0xffe0a0 : 0xffb060) : undefined,
+          glow: e.glow !== undefined && mk === "obelisk" ? 0xffffff : e.glow !== undefined && mk === "brazier" && e.glow !== 0xffa040 ? (flick > 0.5 ? 0xffc0d0 : 0xff6080)
+            : mk === "brazier" || mk === "candle" ? (flick > 0.5 ? 0xffe0a0 : 0xffb060) : undefined,
           ...(mk === "pedestal" ? {} : DECOR_EDGE),
         };
+        // la nef du cœur se lit de bout en bout : piédestal, obélisques et braseros rouges
+        if (mk === "pedestal" || mk === "obelisk" || (mk === "brazier" && e.glow !== undefined && e.glow !== 0xffa040)) sp.farSee = true;
       }
       // ombre de contact : le décor pose au sol au lieu de flotter (retour de test du 08/12)
       if (sp && e.shadow) decals.push({ x: e.gx, y: e.gy, r: e.shadow, color: 0x000000, a: 0.55 });
+      // feu des braseros et runes des obélisques : ils éclairent leur salle
+      if (sp && e.glow !== undefined && sc.darkK < 0.5) lights.push({ x: e.gx, y: e.gy, r: 2.6 * TILE, k: 0.5, color: e.glow });
     }
     // Éclairs des effets (explosions, sorts, coups) : lumière + boule ou anneau
     for (const f of this.flashes) {
@@ -1145,13 +1215,13 @@ export class FpsMode {
         this.widgets.push({ x: f.x, y: f.y, z: f.kind === "lever" ? 1.1 : 0.95, name, prog: done ? -1 : prog, color: col, done });
       // porte scellée (08/12) : un écriteau cyan devant la grille
       if (f.kind === "lever" && f.lock && f.kx > 0 && Math.hypot(f.kx - cx, f.ky - cy) < 10 * TILE)
-        this.widgets.push({ x: f.kx, y: f.ky, z: 0.9, name: (s.rg?.keys ?? 0) > 0 ? "Porte scellée : touchez-la avec la clé" : "Porte scellée : il faut une clé", prog: -1, color: 0x8fe6ff, done: false });
+        this.widgets.push({ x: f.kx, y: f.ky, z: 1.6, name: (s.rg?.keys ?? 0) > 0 ? `Porte du levier : avancez, la clé l'ouvre (${s.rg.keys} clé${s.rg.keys > 1 ? "s" : ""})` : "Porte du levier verrouillée : trouvez une clé (lueur cyan)", prog: -1, color: 0x8fe6ff, done: false });
     });
-    // coffres à clé : cercle cyan au sol et écriteau
+    // clés : cercle cyan au sol et écriteau
     s.pickups?.forEach((p: any) => {
-      if (p.kind !== "chest_key" || !near(p.x, p.y, 10)) return;
+      if (p.kind !== "key" || !near(p.x, p.y, 12)) return;
       decals.push({ x: p.x, y: p.y, r: 1.4 * TILE, color: 0x8fe6ff, a: 0.6, ring: true });
-      if (lineOfSight(sc.grid!, cx, cy, p.x, p.y)) this.widgets.push({ x: p.x, y: p.y, z: 0.75, name: "Coffre à clé : abattez ses gardiens", prog: -1, color: 0x8fe6ff, done: false });
+      if (lineOfSight(sc.grid!, cx, cy, p.x, p.y)) this.widgets.push({ x: p.x, y: p.y, z: 1.05, name: "Clé d'un levier : abattez ses gardiens, puis prenez-la", prog: -1, color: 0x8fe6ff, done: false });
     });
     // Alertes temporaires au sol (chute de rochers, météores…)
     for (const z of this.zones) {
@@ -1227,6 +1297,23 @@ export class FpsMode {
     if (Math.hypot(x - cx, y - cy) > r) return undefined;
     const p = 0.5 + 0.5 * Math.sin(this.sc.time.now / 140);
     return ((0xb0 + Math.round(0x4f * p)) << 16) | ((0x80 + Math.round(0x58 * p)) << 8) | 0x30;
+  }
+
+  /** Image de secours d'une porte (le rendu logiciel, sans WebGL). */
+  private doorTex(): Tex {
+    let t = this.texCache.get("leverDoor");
+    if (t) return t;
+    const W = 32, H = 40, c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#2a1c30"; g.fillRect(0, 0, W, H);
+    g.fillStyle = "#7a3028"; g.fillRect(3, 6, W - 6, H - 6);
+    g.fillStyle = "#3a3848"; g.fillRect(3, 14, W - 6, 3); g.fillRect(3, 30, W - 6, 3);
+    g.fillStyle = "#e8b440"; g.fillRect(13, 20, 6, 6);
+    g.fillStyle = "#60f0ff"; g.fillRect(15, 21, 2, 4);
+    t = { w: W, h: H, px: new Uint32Array(g.getImageData(0, 0, W, H).data.buffer) };
+    this.texCache.set("leverDoor", t);
+    return t;
   }
 
   private leverTex(step: number, pulled: boolean): Tex {
@@ -1575,9 +1662,10 @@ export class FpsMode {
       const k = (0.55 + 0.15 * Math.sin(now * 3)) * fade;
       const x = p0.sx * kx, yb = p0.sy * ky, yt = Math.max(0, p1.sy * ky), w = Math.max(5, p0.scale * kx * 0.16);
       const gr = g.createLinearGradient(0, yb, 0, yt);
-      gr.addColorStop(0, `rgba(255,214,90,${0.6 * k})`); gr.addColorStop(0.6, `rgba(255,190,60,${0.32 * k})`); gr.addColorStop(1, "rgba(255,170,40,0)");
+      if (b.cyan) { gr.addColorStop(0, `rgba(110,236,255,${0.6 * k})`); gr.addColorStop(0.6, `rgba(80,210,255,${0.32 * k})`); gr.addColorStop(1, "rgba(60,190,255,0)"); }
+      else { gr.addColorStop(0, `rgba(255,214,90,${0.6 * k})`); gr.addColorStop(0.6, `rgba(255,190,60,${0.32 * k})`); gr.addColorStop(1, "rgba(255,170,40,0)"); }
       g.fillStyle = gr; g.fillRect(x - w, yt, w * 2, yb - yt);
-      g.fillStyle = `rgba(255,244,200,${0.55 * k})`; g.fillRect(x - w * 0.3, yt + (yb - yt) * 0.25, w * 0.6, (yb - yt) * 0.75);
+      g.fillStyle = b.cyan ? `rgba(210,250,255,${0.55 * k})` : `rgba(255,244,200,${0.55 * k})`; g.fillRect(x - w * 0.3, yt + (yb - yt) * 0.25, w * 0.6, (yb - yt) * 0.75);
     }
     g.restore();
     // reflets des coffres : une étincelle qui scintille (chacun à son rythme), jusque dans le noir
@@ -1627,8 +1715,8 @@ export class FpsMode {
     sc.state.features?.forEach((f: any) => { if (f.kind === "lever") { lvAll++; if (f.v >= 2) lvDone++; } });
     // l'objectif tient dans la boussole (plus de ligne « Leviers ◇◇◇ » en FPS)
     const label = !m ? "" : heart ? `Cœur · ${dist} m`
-      : m.kind === "key" ? `Coffre à clé (gardé) · ${dist} m`
-      : m.kind === "door" ? `Porte du levier ${Math.min(lvAll, lvDone + 1)}/${lvAll} · ${dist} m`
+      : m.kind === "key" ? `Clé d'un levier (gardée) · ${dist} m`
+      : m.kind === "door" ? `Porte du levier ${Math.min(lvAll, lvDone + 1)}/${lvAll} · clé ×${sc.state.rg?.keys ?? 0} · ${dist} m`
       : `Levier ${Math.min(lvAll, lvDone + 1)}/${lvAll} · ${dist} m`;
 
     // repère dans le monde, visible à travers les murs et le noir (plus discret quand il est caché)
@@ -1707,6 +1795,21 @@ export class FpsMode {
       const lx = Math.max(cx - BW / 2 + 40, Math.min(cx + BW / 2 - 40, x));
       g.lineWidth = 4; g.strokeStyle = "#000"; g.strokeText(label, lx, cy + 30);
       g.fillStyle = col; g.fillText(label, lx, cy + 30);
+    }
+    // clés en poche (09/12) : petite clé et compteur au bout de la boussole, tant qu'une porte de levier reste fermée
+    {
+      let locked = 0;
+      sc.state.features?.forEach((f: any) => { if (f.kind === "lever" && f.lock) locked++; });
+      const nk = sc.state.rg?.keys ?? 0;
+      if (locked || nk) {
+        const im = objArt("key"), kx0 = cx + BW / 2 + 14, kh = 26;
+        g.globalAlpha = nk ? 1 : 0.55;
+        if (im) g.drawImage(im, kx0, cy - kh / 2, kh * im.width / im.height, kh);
+        g.font = `bold 15px ${PIXEL_FONT}`; g.textAlign = "left"; g.textBaseline = "middle";
+        g.lineWidth = 4; g.strokeStyle = "#000"; g.strokeText(`×${nk}`, kx0 + kh + 2, cy + 1);
+        g.fillStyle = nk ? "#8fe6ff" : "#b8c8d0"; g.fillText(`×${nk}`, kx0 + kh + 2, cy + 1);
+        g.globalAlpha = 1; g.textBaseline = "alphabetic";
+      }
     }
     // repère « devant moi »
     g.fillStyle = "#fff0d0"; g.beginPath(); g.moveTo(cx - 5, cy - 16); g.lineTo(cx + 5, cy - 16); g.lineTo(cx, cy - 10); g.closePath(); g.fill();

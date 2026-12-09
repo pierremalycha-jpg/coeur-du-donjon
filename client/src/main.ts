@@ -720,7 +720,14 @@ function banner(html: string, ms = 2200, icon = "") {
 }
 
 function onFx(m: any) {
-  if (m.t === "go") banner("Les portes du donjon s'ouvrent !<small>Détruisez le cœur avant la fin du temps</small>", 2200, "ic-time");
+  if (m.t === "go") {
+    banner("Les portes du donjon s'ouvrent !<small>Détruisez le cœur avant la fin du temps</small>", 2200, "ic-time");
+    // la boucle clé → porte → levier, dite une fois en clair (09/12)
+    let locked = 0;
+    room?.state.features?.forEach((f: any) => { if (f.kind === "lever" && f.lock) locked++; });
+    if (locked && room?.state.players.get(room.sessionId)?.role === "hero")
+      window.setTimeout(() => banner(`<img class="bicon" src="/art/obj/key.png" alt="">Clé → porte → levier<small>Chaque levier est derrière une porte verrouillée. Prenez les clés (lueur cyan, gardées par des champions), puis avancez contre une porte : elle s'ouvre.</small>`, 5200), 2400);
+  }
   if (m.t === "down" && m.id === room?.sessionId) { let lv = false; room?.state.features?.forEach((f: any) => { if (f.kind === "lever" && f.v >= 2) lv = true; });
     banner(`K.O. !<small>Retour ${lv ? "au dernier levier actionné" : "à l'entrée"} dans quelques secondes…</small>`, 2500, "ic-heart"); }
   const meRole = room?.state.players.get(room.sessionId)?.role;
@@ -741,11 +748,11 @@ function onFx(m: any) {
     ? `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"}…<small>Le cœur est à nouveau vulnérable</small>`
     : `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"} !<small>Le cœur est vulnérable — achevez-le !</small>`, 2800, "ic-boss");
   // ── Étape 3 de la vision : raccourcis, niches secrètes, écluses, Épreuve ──
-  // portes scellées et coffres à clé (08/12)
-  if (m.t === "key") banner(meRole === "dm" ? "Les héros ont pris une clé<small>Une porte scellée de levier va tomber</small>"
-    : `Une clé !<small>Elle ouvre la porte scellée d'un levier (${m.n} en poche)</small>`, 2400);
-  if (m.t === "unlock") banner(meRole === "dm" ? "Une porte de levier est ouverte<small>Les héros vont actionner le levier : défends l'arène</small>"
-    : "La porte s'ouvre !<small>Le levier est derrière</small>", 2200);
+  // portes des leviers et clés (08/12, clés posées sur un socle depuis le 09/12)
+  if (m.t === "key") banner(meRole === "dm" ? "Les héros ont pris une clé<small>Une porte de levier va s'ouvrir</small>"
+    : `<img class="bicon" src="/art/obj/key.png" alt="">Une clé ! (${m.n} en poche)<small>Elle ouvre la porte d'un levier : suivez la boussole jusqu'à une porte, avancez contre elle</small>`, 3200);
+  if (m.t === "unlock") banner(meRole === "dm" ? "Une porte de levier est ouverte<small>Les héros vont actionner le levier : défends sa salle</small>"
+    : "La porte s'ouvre !<small>Le levier est au centre de la salle, gardé : abattez ses gardes et actionnez-le</small>", 2600);
   if (m.t === "shortcut") banner(meRole === "dm" ? "Un raccourci s'ouvre…<small>Le levier a fait tomber un mur : les héros reviennent plus vite</small>" : "Un raccourci s'ouvre !<small>Le levier a fait tomber un mur : la route est plus courte</small>", 2400);
   // objet ramassé : dire clairement ce qu'on a pris et ce qu'on a laissé (retour de test du 08/12)
   if (m.t === "drop" && m.r >= LEG && body.dataset.role === "hero" && !scene.fps.active) toast("✦ Un objet légendaire est apparu : il brille sur la carte (Tab) !");

@@ -99,8 +99,8 @@ export class FpsGuide {
       else levers.push({ id, x: f.x, y: f.y });
     });
     const keys: { id: string; x: number; y: number }[] = [];
-    state.pickups?.forEach((p: any, id: string) => { if (p.kind === "chest_key") keys.push({ id, x: p.x, y: p.y }); });
-    // portes scellées (08/12) : levier ouvert d'abord ; sinon, avec une clé, la porte ; sans clé, un coffre à clé
+    state.pickups?.forEach((p: any, id: string) => { if (p.kind === "key") keys.push({ id, x: p.x, y: p.y }); });
+    // portes des leviers (08/12) : levier ouvert d'abord ; sinon, avec une clé, la porte ; sans clé, une clé
     const left = levers.length + doors.length;
     type C = { kind: GuideTarget["kind"]; id: string; x: number; y: number };
     let cands: C[] = left === 0 || !(done < of)
