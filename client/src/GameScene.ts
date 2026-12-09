@@ -2,7 +2,7 @@
 //  Scène de jeu : rendu de l'état serveur, prédiction locale du
 //  héros, contrôles du Maître du Donjon, brouillard, effets.
 // ─────────────────────────────────────────────────────────────
-import { RARITY_COLORS, RARITY_CSS, SLOT_NAMES, decodeGear, type GearSlot } from "../../shared/loot";
+import { GEAR_ICONS, LEG, RARITY_COLORS, RARITY_CSS, SLOT_NAMES, decodeGear, gearIcon, type GearSlot } from "../../shared/loot";
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import {
@@ -311,6 +311,7 @@ export class GameScene extends Phaser.Scene {
   preload() {
     preloadFx(this);
     for (const n of ITEM_ICONS) this.load.image(`it_${n}`, `/ui/items/${n}.png`);
+    for (const p of GEAR_ICONS) this.load.image(`ui_${p}`, `/ui/${p}.png`);
     for (const n of ["open", "pinch", "slap", "cast", "fist"]) this.load.image(`hand_${n}`, `/ui/hand/${n}.png`);
   }
 
@@ -1152,7 +1153,7 @@ export class GameScene extends Phaser.Scene {
       if (this.wantKick && this.localKickCd <= 0 && this.canMove(meP) && this.pred.frozen <= 0 && !(meP.held > 0)) {
         // coup de pied : le geste part tout de suite, le serveur juge ce qu'il touche
         inp.b = 1;
-        this.localKickCd = KICK.cd;
+        this.localKickCd = KICK.cd * (this.state.players.get(this.me)?.relics?.includes?.("colossus") ? RELIC.colossusCd : 1);
         this.fps.onKick();
         if (!this.fps.active) this.kickArc(this.me, aim);
         play("swing", undefined, 0.7);
@@ -2007,11 +2008,20 @@ export class GameScene extends Phaser.Scene {
       (p) => {
         const orb = p.kind === "orb";
         if (p.kind === "item") {
-          // objet au sol : son icône, teintée d'un halo à la couleur de sa rareté
+          // objet au sol : l'icône de son modèle (09/12), halo à la couleur de sa rareté ;
+          // un légendaire porte une aura dorée qui pulse et une colonne de lumière
           const g = decodeGear(p.data);
-          const ic = g ? (g.leg ?? (g.s === "weapon" ? "blade" : g.s === "armor" ? "aegis" : "lantern")) : "blade";
-          const im = this.add.image(p.x, p.y, `it_${ic}`).setDepth(4).setScale(0.32);
+          const key = `ui_${g ? gearIcon(g) : "gear/sword"}`;
+          const im = this.add.image(p.x, p.y, key).setDepth(4);
+          im.setScale((key.startsWith("ui_items/") ? 30 : 30) / im.width * ((g?.r ?? 0) >= LEG ? 1.2 : 1));
           (im as any).rar = g?.r ?? 0;
+          if ((g?.r ?? 0) >= 1) {
+            const leg = g!.r >= LEG;
+            const aura = this.add.image(p.x, p.y, "glow_w").setDepth(3.9).setBlendMode(Phaser.BlendModes.ADD)
+              .setTint(RARITY_COLORS[g!.r]).setScale(leg ? 1.6 : 0.9).setAlpha(leg ? 0.8 : 0.45);
+            (im as any).aura = aura;
+            im.once("destroy", () => aura.destroy());
+          }
           return im;
         }
         const img = this.add.image(p.x, p.y, p.kind === "potion" || orb ? "potion" : "chest").setDepth(4);
@@ -2022,6 +2032,11 @@ export class GameScene extends Phaser.Scene {
       },
       (img, p, id) => {
         if (p.kind === "potion" || p.kind === "orb" || p.kind === "item") img.y = p.y + Math.sin(this.time.now / 250) * 2;
+        const aura = (img as any).aura as Phaser.GameObjects.Image | undefined;
+        if (aura) {
+          const leg = (img as any).rar >= LEG, k = Math.sin(this.time.now / (leg ? 180 : 300));
+          aura.setVisible(this.heroCanSee(p.x, p.y) || this.role === "dm").setScale((leg ? 1.6 : 0.9) + k * (leg ? 0.35 : 0.1)).setAlpha((leg ? 0.7 : 0.4) + 0.2 * k);
+        }
         else if (this.role === "dm") {
           // le Maître voit ses coffres piégés : dents visibles, teinte violette, respiration
           const mim = this.mimicIds.has(id);
@@ -2033,7 +2048,7 @@ export class GameScene extends Phaser.Scene {
         }
         const vis = this.heroCanSee(p.x, p.y);
         img.setVisible(vis);
-        if (vis && p.kind === "item" && ((img as any).rar ?? 0) >= 2 && Math.random() < dt * 1.5) this.ember(p.x, p.y - 2, RARITY_COLORS[(img as any).rar], 22);
+        if (vis && p.kind === "item" && ((img as any).rar ?? 0) >= 1 && Math.random() < dt * ((img as any).rar >= LEG ? 9 : 1.5)) this.ember(p.x + (Math.random() - 0.5) * 14, p.y - 2, RARITY_COLORS[(img as any).rar], (img as any).rar >= LEG ? 44 : 22);
         if (vis && p.kind === "orb" && Math.random() < dt * 5) this.ember(p.x, p.y - 2, 0xff4060, 18);
         if (vis && p.kind === "chest_gold" && Math.random() < dt * 4) this.ember(p.x, p.y - 4, 0xffe080, 26);
         if (vis && p.kind === "chest_key" && Math.random() < dt * 7) this.ember(p.x, p.y - 4, 0x8fe6ff, 34);
@@ -3379,17 +3394,23 @@ export class GameScene extends Phaser.Scene {
       case "open":
         // coffre ouvert : éclat à la couleur de la rareté
         this.burst(m.x, m.y, RARITY_COLORS[m.r] ?? 0xffd060, 10 + 6 * m.r, 140);
-        if (m.r >= 2) this.ring(m.x, m.y, 40, RARITY_COLORS[m.r], 500);
+        if (m.r >= 1) this.ring(m.x, m.y, 40, RARITY_COLORS[m.r], 500);
+        if (m.r >= LEG) { this.ring(m.x, m.y, 70, RARITY_COLORS[m.r], 900); this.burst(m.x, m.y, 0xfff0b0, 26, 220); }
         play("chest", m);
-        play(m.r >= 2 ? "rare" : "coin", m, 0.7);
+        play(m.r >= 1 ? "rare" : "coin", m, 0.7);
         break;
       case "drop":
-        if (m.r >= 2 && this.heroCanSee(m.x, m.y)) this.ring(m.x, m.y, 26, RARITY_COLORS[m.r], 400);
+        if (m.r >= 1 && this.heroCanSee(m.x, m.y)) this.ring(m.x, m.y, 26, RARITY_COLORS[m.r], 400);
+        if (m.r >= LEG) {
+          // légendaire : colonne de lumière, annonce et balise sur la carte (minimap)
+          if (this.heroCanSee(m.x, m.y)) { this.ring(m.x, m.y, 60, RARITY_COLORS[m.r], 900); this.burst(m.x, m.y, 0xffd080, 30, 260); }
+          this.fps.onLegend?.(m.x, m.y);
+        }
         break;
       case "equip": {
         const v = this.heroes.get(m.id);
-        if (v) this.floatText(v.rx, v.ry - 30, m.n, RARITY_CSS[m.r] ?? "#ffd060", m.r >= 2 ? 16 : 14, 1600);
-        if (m.id === this.me) { play(m.r >= 2 ? "rare" : "coin"); this.fps.onItem({ id: m.id, k: m.k, n: m.n, d: SLOT_NAMES[m.s as GearSlot] ?? "", color: RARITY_CSS[m.r], x: v?.rx ?? 0, y: v?.ry ?? 0 }); }
+        if (v) this.floatText(v.rx, v.ry - 30, m.n, RARITY_CSS[m.r] ?? "#ffd060", m.r >= 1 ? 16 : 14, 1600);
+        if (m.id === this.me) { play(m.r >= 1 ? "rare" : "coin"); this.fps.onItem({ id: m.id, k: m.k, tex: m.ic ? `ui_${m.ic}` : "", n: m.n, d: SLOT_NAMES[m.s as GearSlot] ?? "", color: RARITY_CSS[m.r], x: v?.rx ?? 0, y: v?.ry ?? 0 }); }
         break;
       }
       case "item": {

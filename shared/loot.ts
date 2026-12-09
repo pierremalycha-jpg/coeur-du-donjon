@@ -1,18 +1,20 @@
 // ─────────────────────────────────────────────────────────────
-//  Butin à la Diablo (vision du 07/12, choix C1-B) : 3 emplacements,
-//  4 raretés, des affixes chiffrés, et les anciens objets rares
+//  Butin à la Diablo (vision du 07/12, refait le 09/12) : 4 emplacements
+//  (arme, tête, torse, mains), 3 raretés, des modèles variés, des affixes chiffrés, et les anciens objets rares
 //  deviennent les effets des légendaires.
 //  Un objet se sérialise en JSON compact (champ Player.gear / Pickup.data).
 // ─────────────────────────────────────────────────────────────
-import { ITEMS, type ItemKind, WEAPON_ITEMS, RELIC_ITEMS } from "./constants";
+import { ITEMS, type ItemKind, WEAPON_ITEMS } from "./constants";
 
-export type GearSlot = "weapon" | "armor" | "charm";
-export const GEAR_SLOTS: GearSlot[] = ["weapon", "armor", "charm"];
-export const SLOT_NAMES: Record<GearSlot, string> = { weapon: "Arme", armor: "Armure", charm: "Talisman" };
-/** 0 commun (blanc), 1 magique (bleu), 2 rare (jaune), 3 légendaire (orange). */
-export const RARITY_NAMES = ["Commun", "Magique", "Rare", "Légendaire"];
-export const RARITY_COLORS = [0xe8e2d4, 0x6a9cff, 0xffd84a, 0xff8a2a];
-export const RARITY_CSS = ["#e8e2d4", "#6a9cff", "#ffd84a", "#ff8a2a"];
+export type GearSlot = "weapon" | "head" | "chest" | "hands";
+/** Ordre des emplacements dans Player.gear (l'arme reste en 0). */
+export const GEAR_SLOTS: GearSlot[] = ["weapon", "head", "chest", "hands"];
+export const SLOT_NAMES: Record<GearSlot, string> = { weapon: "Arme", head: "Tête", chest: "Torse", hands: "Mains" };
+/** 09/12 : trois raretés — 0 commun (blanc), 1 rare (bleu), 2 légendaire (orange, brille sur la carte). */
+export const RARITY_NAMES = ["Commun", "Rare", "Légendaire"];
+export const RARITY_COLORS = [0xe8e2d4, 0x5fa8ff, 0xff9a2a];
+export const RARITY_CSS = ["#e8e2d4", "#5fa8ff", "#ff9a2a"];
+export const LEG = 2;
 
 export type AffixKind = "dmg" | "hp" | "spd" | "leech" | "cdr" | "armor";
 export const AFFIXES: Record<AffixKind, { label: (v: number) => string; roll: (ilvl: number) => number }> = {
@@ -23,30 +25,75 @@ export const AFFIXES: Record<AffixKind, { label: (v: number) => string; roll: (i
   cdr: { label: (v) => `Compétence : −${v} % de recharge`, roll: (l) => Math.round(5 + l * 0.8 + Math.random() * 4) },
   armor: { label: (v) => `−${v} % de dégâts subis`, roll: (l) => Math.round(3 + l * 0.6 + Math.random() * 3) },
 };
-/** Affixe principal de chaque emplacement (le « chiffre clé » de la carte flottante) et affixes secondaires possibles. */
-export const SLOT_MAIN: Record<GearSlot, AffixKind> = { weapon: "dmg", armor: "hp", charm: "cdr" };
-const SLOT_EXTRA: Record<GearSlot, AffixKind[]> = {
-  weapon: ["leech", "spd", "cdr", "hp"],
-  armor: ["armor", "spd", "dmg", "leech"],
-  charm: ["spd", "leech", "dmg", "hp", "armor"],
+/**
+ * Modèles d'objets (09/12) : chaque modèle a son apparence (icône PixelLab commune et rare),
+ * son affixe principal (× mul) et ses affixes secondaires possibles — c'est ce qui rend le butin varié.
+ */
+export interface GearBase { id: string; name: string; rare: string; main: AffixKind; mul: number; extra: AffixKind[] }
+export const BASES: Record<GearSlot, GearBase[]> = {
+  weapon: [
+    { id: "sword", name: "Épée", rare: "Épée runique", main: "dmg", mul: 1, extra: ["cdr", "hp", "leech"] },
+    { id: "axe", name: "Hache", rare: "Hache de guerre", main: "dmg", mul: 1.2, extra: ["hp", "armor"] },
+    { id: "mace", name: "Masse", rare: "Étoile du matin", main: "dmg", mul: 1.05, extra: ["armor", "hp"] },
+    { id: "dagger", name: "Dague", rare: "Croc d'émeraude", main: "dmg", mul: 0.8, extra: ["spd", "leech", "cdr"] },
+  ],
+  head: [
+    { id: "hood", name: "Capuche", rare: "Capuche étoilée", main: "cdr", mul: 1, extra: ["spd", "leech"] },
+    { id: "helm", name: "Casque", rare: "Heaume cornu", main: "armor", mul: 0.8, extra: ["hp", "dmg"] },
+    { id: "circlet", name: "Bandeau", rare: "Diadème de saphir", main: "cdr", mul: 0.8, extra: ["leech", "spd", "dmg"] },
+  ],
+  chest: [
+    { id: "tunic", name: "Tunique matelassée", rare: "Robe brodée", main: "hp", mul: 0.8, extra: ["cdr", "spd"] },
+    { id: "mail", name: "Cotte de mailles", rare: "Cotte runique", main: "hp", mul: 1, extra: ["armor", "leech"] },
+    { id: "plate", name: "Cuirasse", rare: "Cuirasse ouvragée", main: "hp", mul: 1.25, extra: ["armor", "dmg"] },
+  ],
+  hands: [
+    { id: "gloves", name: "Gants de cuir", rare: "Gants cloutés", main: "spd", mul: 1, extra: ["leech", "dmg"] },
+    { id: "gauntlets", name: "Gantelets", rare: "Gantelets à pointes", main: "dmg", mul: 0.5, extra: ["armor", "hp"] },
+    { id: "wraps", name: "Bandages", rare: "Bandages runiques", main: "leech", mul: 0.8, extra: ["cdr", "spd"] },
+  ],
 };
-/** Plafonds par affixe (cumul des 3 objets), pour éviter les builds incassables. */
+/** Plafonds par affixe (cumul des 4 objets), pour éviter les builds incassables. */
 export const AFFIX_CAP: Partial<Record<AffixKind, number>> = { leech: 15, cdr: 40, armor: 35 };
 
-export interface Gear { s: GearSlot; r: number; a: [AffixKind, number][]; leg?: ItemKind; il: number }
+/** b : modèle (index dans BASES[s]) ; u : effet légendaire à usage unique déjà consommé (phénix). */
+export interface Gear { s: GearSlot; r: number; a: [AffixKind, number][]; leg?: ItemKind; il: number; b?: number; u?: 1 }
 
-/** Légendaires : arme = ancienne arme rare, talisman = ancienne relique. L'armure n'a pas de légendaire (rare amélioré). */
-export const LEGENDARY: Record<GearSlot, ItemKind[]> = { weapon: WEAPON_ITEMS, armor: [], charm: RELIC_ITEMS };
+/** Légendaires : arme = anciennes armes rares ; tête, torse, mains = anciennes reliques + 2 effets de mains. */
+export const LEGENDARY: Record<GearSlot, ItemKind[]> = {
+  weapon: WEAPON_ITEMS, head: ["lantern", "hourglass"], chest: ["aegis", "phoenix"], hands: ["colossus", "bloodclaw"],
+};
+/** Nom et icône des légendaires portés (l'effet reste celui de ITEMS[leg]). */
+export const LEG_INFO: Partial<Record<ItemKind, { name: string; icon: string }>> = {
+  flameblade: { name: "Lame ardente", icon: "items/flameblade" },
+  frostfang: { name: "Croc de givre", icon: "items/frostfang" },
+  thunder: { name: "Marteau-tonnerre", icon: "items/thunder" },
+  bloodblade: { name: "Lame sanglante", icon: "items/bloodblade" },
+  lantern: { name: "Couronne-lanterne", icon: "gear/crown" },
+  hourglass: { name: "Masque du sablier", icon: "gear/mask" },
+  aegis: { name: "Cuirasse de l'Égide", icon: "gear/sunplate" },
+  phoenix: { name: "Plastron du phénix", icon: "gear/phoenixplate" },
+  colossus: { name: "Poings du colosse", icon: "gear/colossus" },
+  bloodclaw: { name: "Griffes sanglantes", icon: "gear/bloodclaw" },
+};
+/** Toutes les icônes d'objets (chemins sous /ui/, sans .png), pour le préchargement. */
+export const GEAR_ICONS: string[] = [
+  ...Object.values(BASES).flatMap((l) => l.flatMap((b) => [`gear/${b.id}`, `gear/${b.id}_r`])),
+  ...Object.values(LEG_INFO).map((i) => i!.icon),
+];
+export const SLOT_ICON: Record<GearSlot, string> = { weapon: "gear/sword", head: "gear/helm", chest: "gear/mail", hands: "gear/gauntlets" };
 
 const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
 
-/** Tire une rareté selon la source (poids commun / magique / rare / légendaire). */
+/** Tire une rareté selon la source (poids commun / rare / légendaire). */
 export const DROP_WEIGHTS = {
-  chest: [50, 35, 13, 2],
-  gold: [0, 0, 60, 40],       // coffre de la salle au trésor, champion vaincu
-  brute: [30, 45, 22, 3],
-  nemesis: [0, 0, 80, 20],
+  chest: [60, 36, 4],
+  gold: [0, 65, 35],          // coffre de la salle au trésor, champion vaincu
+  brute: [45, 50, 5],
+  nemesis: [0, 75, 25],
 } as const;
+/** 09/12 : moins de coffres ordinaires (part gardée), mais un butin plus varié et plus marquant. */
+export const CHEST_KEEP = 0.7;
 export function rollRarity(w: readonly number[]) {
   const tot = w.reduce((a, b) => a + b, 0);
   let r = Math.random() * tot;
@@ -57,27 +104,35 @@ export function rollRarity(w: readonly number[]) {
 /** Crée un objet. ilvl (1–10) suit l'avancée de la partie : le butin s'améliore minute après minute. */
 /** legN : légendaires débloqués par la Renommée des héros (vision C11-B), les premiers de chaque liste. */
 export function rollGear(rarity: number, ilvl: number, slot: GearSlot = pick(GEAR_SLOTS), legN = 4): Gear {
-  let r = rarity;
-  if (r === 3 && LEGENDARY[slot].length === 0) r = 2;
-  const g: Gear = { s: slot, r, a: [], il: Math.max(1, Math.min(10, Math.round(ilvl))) };
-  const boost = 1 + 0.15 * r;   // les raretés élevées roulent plus haut
-  g.a.push([SLOT_MAIN[slot], Math.round(AFFIXES[SLOT_MAIN[slot]].roll(g.il) * boost)]);
-  const extras = [...SLOT_EXTRA[slot]].sort(() => Math.random() - 0.5).slice(0, Math.min(r, 2));
-  for (const k of extras) g.a.push([k, Math.round(AFFIXES[k].roll(g.il) * (0.6 + 0.1 * r))]);
-  if (r === 3) g.leg = pick(LEGENDARY[slot].slice(0, Math.max(1, legN)));
+  const r = Math.max(0, Math.min(LEG, Math.round(rarity)));
+  const bi = Math.floor(Math.random() * BASES[slot].length);
+  const base = BASES[slot][bi];
+  const g: Gear = { s: slot, r, a: [], il: Math.max(1, Math.min(10, Math.round(ilvl))), b: bi };
+  const boost = (1 + 0.2 * r) * base.mul;   // les raretés élevées roulent plus haut
+  g.a.push([base.main, Math.max(1, Math.round(AFFIXES[base.main].roll(g.il) * boost))]);
+  // commun : parfois un petit bonus ; rare : 1 ou 2 ; légendaire : 2, en plus de son effet
+  const nx = r === 0 ? (Math.random() < 0.3 ? 1 : 0) : r === 1 ? 1 + (Math.random() < 0.5 ? 1 : 0) : 2;
+  const extras = [...base.extra].sort(() => Math.random() - 0.5).slice(0, nx);
+  for (const k of extras) g.a.push([k, Math.max(1, Math.round(AFFIXES[k].roll(g.il) * (0.6 + 0.15 * r)))]);
+  if (r === LEG) g.leg = pick(LEGENDARY[slot].slice(0, Math.max(1, legN)));
   return g;
 }
 
+export const baseOf = (g: Gear) => BASES[g.s][g.b ?? 0] ?? BASES[g.s][0];
 export function gearName(g: Gear) {
-  if (g.leg) return ITEMS[g.leg].name;
-  const base = { weapon: ["Lame", "Masse", "Hache"], armor: ["Cuirasse", "Brigandine", "Cotte"], charm: ["Amulette", "Anneau", "Fétiche"] }[g.s];
-  const idx = (g.a[0][1] + g.il) % 3;
-  const suf = ["", " runique", " ouvragée", ""][g.r];
-  return base[idx] + suf;
+  if (g.leg) return LEG_INFO[g.leg]?.name ?? ITEMS[g.leg].name;
+  const b = baseOf(g);
+  return g.r >= 1 ? b.rare : b.name;
+}
+/** Icône (chemin sous /ui/, sans .png) : chaque modèle a son apparence commune et rare, chaque légendaire la sienne. */
+export function gearIcon(g: Gear) {
+  if (g.leg) return LEG_INFO[g.leg]?.icon ?? `items/${g.leg}`;
+  const b = baseOf(g);
+  return `gear/${b.id}${g.r >= 1 ? "_r" : ""}`;
 }
 export function gearLines(g: Gear): string[] {
   const out = g.a.map(([k, v]) => AFFIXES[k].label(v));
-  if (g.leg) out.push(ITEMS[g.leg].desc);
+  if (g.leg) out.push(ITEMS[g.leg].desc + (g.u ? " (déjà utilisé)" : ""));
   return out;
 }
 export const affixOf = (g: Gear | null | undefined, k: AffixKind) => (g ? g.a.reduce((s, [kk, v]) => s + (kk === k ? v : 0), 0) : 0);

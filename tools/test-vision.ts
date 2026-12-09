@@ -49,15 +49,15 @@ if (chest) {
   await sleep(300);
   check(`coffre ouvert (${fx.open ?? 0}) et objet équipé d'office (${[...me().gear].filter(Boolean).length} emplacement)`, (fx.open ?? 0) >= 1 && [...me().gear].some((g: string) => g));
 }
-// Emplacement pris : l'objet attend un appui long sur F (message equip), l'ancien tombe au sol
+// Emplacement pris : l'objet attend un appui sur F (message equip), l'ancien tombe au sol
 const sp = { x: me().x, y: me().y };
 dm.send("test", { gear: 0 }); await sleep(200);
-dm.send("test", { drop: 3, x: sp.x + 10, y: sp.y }); await sleep(300);
-const item = [...s.pickups.entries()].find(([, p]: any) => p.kind === "item" && JSON.parse(p.data).r === 3);
+dm.send("test", { drop: 2, x: sp.x + 10, y: sp.y }); await sleep(300);
+const item = [...s.pickups.entries()].find(([, p]: any) => p.kind === "item" && JSON.parse(p.data).r === 2);
 check("objet légendaire au sol, pas ramassé d'office", !!item && JSON.parse(me().gear[0]).r === 0);
 if (item) { hero.send("equip", { id: item[0] }); await sleep(300); }
 const w = JSON.parse(me().gear[0] || "null");
-check(`légendaire équipé (${w?.leg}) → effet d'arme ${me().weapon}`, !!w && w.r === 3 && me().weapon === w.leg);
+check(`légendaire équipé (${w?.leg}) → effet d'arme ${me().weapon}`, !!w && w.r === 2 && me().weapon === w.leg);
 check("l'ancienne arme est retombée au sol", [...s.pickups.values()].some((p: any) => p.kind === "item" && JSON.parse(p.data).r === 0));
 
 // Orbe de vie

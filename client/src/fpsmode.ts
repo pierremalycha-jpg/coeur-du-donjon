@@ -16,6 +16,7 @@ import { FpsView, SPRITE_K, EYE_H, type Decal, type Sprite3D, type Tex } from ".
 import { fpWeapon } from "./weapons";
 import { FP_ART, artAttack, artDir, seedOf, artFp, artDeath, artHurt, artHurtSide, artKick, artDown, KICK_ANIM_T } from "./art";
 import { fxZ } from "./vfx";
+import { LEG, RARITY_COLORS } from "../../shared/loot";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
 import { PIXEL_FONT } from "./fonts";
 import { settings } from "./settings";
@@ -109,7 +110,16 @@ export class FpsMode {
   private inReach = false;
   private windSeen = new Set<string>();
   /** Butin qu'on vient de ramasser : carte affichée en bas de l'écran. */
-  private loot: { k: string; name: string; desc: string; color: string; t: number } | null = null;
+  private loot: { k: string; tex?: string; name: string; desc: string; color: string; t: number } | null = null;
+  /** Objets légendaires au sol (09/12) : colonne de lumière orange visible à travers le noir. */
+  private legendPts: { x: number; y: number }[] = [];
+  /** Un légendaire vient d'apparaître : annonce à l'écran. */
+  onLegend(x: number, y: number) {
+    if (!this.active) return;
+    const d = Math.hypot(x - this.sc.pred.x, y - this.sc.pred.y) / TILE;
+    this.legendFlash = { t0: performance.now() / 1000, d: Math.round(d) };
+  }
+  private legendFlash: { t0: number; d: number } | null = null;
   private lookX = 0;
   private mouseX = -1;
   private turnHeld = 0;
@@ -436,7 +446,7 @@ export class FpsMode {
     const rar = (ITEMS as any)[m.k]?.rarity ?? "common";
     const color = m.color ?? (rar === "epic" ? "#ffb040" : rar === "rare" ? "#80b8ff" : "#ffd060");
     const who = m.id === sc.me ? "" : `${sc.state.players.get(m.id)?.name ?? "Un allié"} : `;
-    this.loot = { k: m.k, name: who + m.n, desc: m.d ?? "", color, t: 0 };
+    this.loot = { k: m.k, tex: m.tex, name: who + m.n, desc: m.d ?? "", color, t: 0 };
   }
   /** Coup reçu : repère rouge du côté d'où il vient (ennemi ou projectile le plus proche). */
   onHurt(kx = 0, ky = 0, frac = 0.1) {
@@ -604,7 +614,7 @@ export class FpsMode {
     const sc = this.sc, s = sc.state;
     this.widgets = []; this.warn = ""; this.warnAway = NaN; this.crossGauge = null;
     if (this.windSeen.size > 64) this.windSeen.clear();
-    this.bangs = []; this.threats = []; this.target = null; this.inReach = false; this.chestPts = []; this.beams = [];
+    this.bangs = []; this.threats = []; this.target = null; this.inReach = false; this.chestPts = []; this.beams = []; this.legendPts = [];
     // objectif du moment et chemin lumineux au sol (les petites lueurs filent vers l'objectif)
     this.gi = s.phase === "run" ? this.guide.update(sc.grid!, s, cx, cy) : null;
     const gm = this.gi?.main;
@@ -848,9 +858,11 @@ export class FpsMode {
       // ombre de contact sous les coffres, potions et objets au sol
       if (sp && img.texture.key !== "potion") { sp.z = Math.min(sp.z ?? 0, -0.02); decals.push({ x: img.x, y: img.y - 3, r: rar !== undefined ? 6 : 10, color: 0x000000, a: 0.6 }); }
       if (sp && rar !== undefined) {
-        const col = [0xe8e2d4, 0x6a9cff, 0xffd84a, 0xff8a2a][rar] ?? 0xe8e2d4;
-        sp.size = 0.32; sp.z = 0.12; sp.bright = rar >= 1; if (rar >= 2) sp.aura = col;
-        lights.push({ x: img.x, y: img.y, r: (1.2 + 0.6 * rar) * TILE, k: 0.35 + 0.1 * rar });
+        const col = RARITY_COLORS[rar] ?? 0xe8e2d4;
+        // légendaire (09/12) : plus gros, aura pulsée, grande lueur qui se voit de loin
+        sp.size = rar >= LEG ? 0.4 : 0.32; sp.z = 0.12; sp.bright = rar >= 1; if (rar >= 1) sp.aura = col;
+        lights.push({ x: img.x, y: img.y, r: (1.2 + (rar >= LEG ? 2.4 : 0.8 * rar)) * TILE, k: 0.35 + (rar >= LEG ? 0.35 : 0.1 * rar) });
+        if (rar >= LEG) this.legendPts.push({ x: img.x, y: img.y });
       }
       // orbe de vie : lueur rouge, se voit dans le noir
       if (sp && img.texture.key === "potion" && (img as any).tintTopLeft === 0xff3048) { sp.bright = true; sp.aura = 0xff3048; lights.push({ x: img.x, y: img.y, r: 1.6 * TILE, k: 0.5 }); }
@@ -1420,6 +1432,28 @@ export class FpsMode {
       g.lineTo(x, y + r); g.lineTo(x - r * 0.2, y + r * 0.2); g.lineTo(x - r, y); g.lineTo(x - r * 0.2, y - r * 0.2); g.closePath(); g.fill();
       g.restore();
     }
+    // légendaires : colonne de lumière orange, jusque dans le noir et à travers la distance (pas à travers les murs)
+    for (const c of this.legendPts) {
+      const p0 = view.project(c.x, c.y, 0), p1 = view.project(c.x, c.y, 2.6);
+      if (!p0 || !p1 || p0.sx < -40 || p0.sx > view.W + 40 || view.wallDepth(p0.sx) < p0.d - 0.3) continue;
+      const k = 0.75 + 0.25 * Math.sin(now * 4);
+      const x = p0.sx * kx, yb = p0.sy * ky, yt = p1.sy * ky, w = Math.max(8, p0.scale * kx * 0.5);
+      g.save(); g.globalCompositeOperation = "lighter"; g.globalAlpha = k;
+      g.drawImage(legendBeam(), x - w, yt, w * 2, yb - yt + w * 0.3);
+      g.globalAlpha = k * 0.5; g.drawImage(legendBeam(), x - w * 0.5, yt, w, yb - yt + w * 0.3);
+      g.restore();
+    }
+    if (this.legendFlash) {
+      const L = this.legendFlash, lt = now - L.t0;
+      const a = Math.min(1, lt * 4, Math.max(0, (3 - lt) * 1.5));
+      g.save(); g.globalAlpha = a; g.textAlign = "center";
+      g.font = `bold ${Math.round(26 * Math.min(1.4, W / 1280 + 0.4))}px ${PIXEL_FONT}`;
+      g.fillStyle = "#000"; g.fillText("✦ Objet légendaire ! ✦", W / 2 + 2, H * 0.2 + 2);
+      g.fillStyle = "#ff9a2a"; g.fillText("✦ Objet légendaire ! ✦", W / 2, H * 0.2);
+      g.font = `16px ${PIXEL_FONT}`; g.fillStyle = "#ffe0b0"; g.fillText(`à ${L.d} m · il brille sur la carte (Tab)`, W / 2, H * 0.2 + 26);
+      g.restore();
+      if (lt > 3) this.legendFlash = null;
+    }
     const gi = this.gi, m = gi?.main;
     if (!gi || dead) return;
     const heart = m?.kind === "heart", keyish = m?.kind === "key" || m?.kind === "door";
@@ -1621,7 +1655,8 @@ export class FpsMode {
       const bw = Math.min(440, W * 0.4), bh = 74, bx = 16 - (1 - Math.min(1, L.t * 5)) * 30, by = Math.round(H * 0.42);
       g.fillStyle = "rgba(12,8,14,.88)"; g.fillRect(bx, by, bw, bh);
       g.strokeStyle = L.color; g.lineWidth = 2; g.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
-      const ic = this.sc.textures.exists(`it_${L.k}`) ? this.sc.textures.get(`it_${L.k}`).getSourceImage() as HTMLImageElement : null;
+      const tk = L.tex && this.sc.textures.exists(L.tex) ? L.tex : `it_${L.k}`;
+      const ic = this.sc.textures.exists(tk) ? this.sc.textures.get(tk).getSourceImage() as HTMLImageElement : null;
       if (ic) { g.imageSmoothingEnabled = false; g.drawImage(ic, bx + 10, by + 9, 56, 56); }
       g.textAlign = "left";
       g.font = `bold 20px ${PIXEL_FONT}`; g.fillStyle = L.color; g.fillText(L.name, bx + 76, by + 30);
@@ -1796,3 +1831,20 @@ export class FpsMode {
 }
 
 const classOf = (cls: string) => CLASSES[cls as HeroClass] ?? CLASSES.warrior;
+
+/** Colonne de lumière d'un légendaire : dégradé doux sur les deux axes, dessiné une fois. */
+let beamCv: HTMLCanvasElement | null = null;
+function legendBeam() {
+  if (beamCv) return beamCv;
+  const c = document.createElement("canvas"); c.width = 64; c.height = 256;
+  const x = c.getContext("2d")!;
+  for (let i = 0; i < 64; i++) {
+    const d = Math.abs(i - 31.5) / 32, a = Math.pow(1 - d, 2.2);
+    const gr = x.createLinearGradient(0, 256, 0, 0);
+    gr.addColorStop(0, `rgba(255,${150 + 90 * a},${50 + 150 * a},${0.85 * a})`);
+    gr.addColorStop(0.45, `rgba(255,170,60,${0.4 * a})`);
+    gr.addColorStop(1, "rgba(255,160,40,0)");
+    x.fillStyle = gr; x.fillRect(i, 0, 1, 256);
+  }
+  return (beamCv = c);
+}

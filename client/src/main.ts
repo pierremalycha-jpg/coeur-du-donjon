@@ -19,7 +19,7 @@ const LAIR_PERKS = ["",
   `Fournées de 2, les rejetons chassent les héros proches, ${LAIR.max[1]} repaires`,
   `Fournées de 3, chasse plus lointaine, des élites, ${LAIR.max[2]} repaires`,
   `La marée : fournées de 4, les rejetons traquent les héros partout, ${LAIR.max[3]} repaires`];
-import { GEAR_SLOTS, SLOT_NAMES, SLOT_MAIN, RARITY_NAMES, RARITY_CSS, decodeGear, gearName, gearLines, gearScore, affixOf, slotIndex, type Gear } from "../../shared/loot";
+import { GEAR_SLOTS, SLOT_NAMES, SLOT_ICON, RARITY_NAMES, RARITY_CSS, LEG, baseOf, decodeGear, gearIcon, gearName, gearLines, gearScore, affixOf, slotIndex, type Gear } from "../../shared/loot";
 import { GameScene, ORDER_TOOLS, TOOLS, handOf, bossOf, buildOf, champCount, heroCount, lairCount, orderCd, orderCost, spellCd, spellCost, toolAllowed, toolCost } from "./GameScene";
 import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
@@ -748,6 +748,7 @@ function onFx(m: any) {
     : "La porte s'ouvre !<small>Le levier est derrière</small>", 2200);
   if (m.t === "shortcut") banner(meRole === "dm" ? "Un raccourci s'ouvre…<small>Le levier a fait tomber un mur : les héros reviennent plus vite</small>" : "Un raccourci s'ouvre !<small>Le levier a fait tomber un mur : la route est plus courte</small>", 2400);
   // objet ramassé : dire clairement ce qu'on a pris et ce qu'on a laissé (retour de test du 08/12)
+  if (m.t === "drop" && m.r >= LEG && body.dataset.role === "hero" && !scene.fps.active) toast("✦ Un objet légendaire est apparu : il brille sur la carte (Tab) !");
   if (m.t === "equip" && m.id === room?.sessionId) toast(`Équipé : ${m.n} (${(SLOT_NAMES as Record<string, string>)[m.s] ?? "objet"})${m.o ? ` · ${m.o} reste au sol` : ""}`);
   if (m.t === "hollow" && m.id === room?.sessionId) toast("Ce mur sonne creux… reste collé contre lui.");
   if (m.t === "secret") toast(meRole === "dm" ? "Les héros ont trouvé une niche secrète." : "Niche secrète ! Un coffre doré vous attend.");
@@ -876,7 +877,20 @@ function inCamp(s: any, me: any) {
  */
 const sheet = document.createElement("div");
 sheet.id = "hero-sheet";
-sheet.innerHTML = `<section class="hs-skills"><h3>Points de compétence <small></small></h3><p class="hs-where"></p><div class="hs-cards"></div></section><section class="hs-recap"></section>`;
+// 09/12 : fiche refaite en inventaire — personnage au centre, emplacements Tête / Torse / Mains / Arme autour,
+// statistiques, points de compétence et améliorations, équipe et effets ; la carte reste à gauche.
+sheet.innerHTML = `
+  <section class="hs-inv">
+    <div class="hs-id"></div>
+    <div class="doll">
+      <div class="doll-fig"></div>
+      ${GEAR_SLOTS.map((sl) => `<div class="dslot ${sl}" data-slot="${sl}"><i class="frame"><img alt=""></i><b>${SLOT_NAMES[sl]}</b><span></span></div>`).join("")}
+    </div>
+    <div class="hs-stats"></div>
+  </section>
+  <section class="hs-skills"><h3>Améliorations <small></small></h3><p class="hs-where"></p><div class="hs-cards"></div></section>
+  <section class="hs-team"><h4>Équipe</h4><ul></ul></section>
+  <section class="hs-recap"></section>`;
 $("hud").append(sheet);
 function renderPerks(me: any) {
   const s = room?.state;
@@ -892,11 +906,11 @@ function renderPerks(me: any) {
   const all = Object.keys(PERKS).filter((id) => !PERKS[id].cls || PERKS[id].cls === me.cls)
     .sort((a, b) => (PERKS[b].cls ? 1 : 0) - (PERKS[a].cls ? 1 : 0));   // classe propre en premier
   perkChoices = camp ? all.filter((id) => perkCount(me.perks, id) < PERKS[id].max) : [];
-  if (open) renderSheetRecap(me);
+  if (open) { renderSheetRecap(me); renderDoll(me); renderSheetTeam(s); }
   const key = all.map((id) => perkCount(me.perks, id)).join() + "|" + (me.picks ?? 0) + "|" + camp + "|" + open;
   if (key === perkKey) return;
   perkKey = key;
-  sheet.querySelector(".hs-skills small")!.textContent = me.picks ? `${me.picks} à dépenser` : "aucun en attente";
+  sheet.querySelector(".hs-skills small")!.innerHTML = me.picks ? `<span class="pts">${me.picks}</span> point${me.picks > 1 ? "s" : ""} de compétence à dépenser` : "0 point de compétence en attente";
   sheet.querySelector(".hs-where")!.textContent = !me.picks ? "Chaque niveau et chaque levier en donnent un."
     : camp ? "Tu es au camp : clique (ou touches 1 à 9). Les points non dépensés restent."
     : "Retourne au camp pour les dépenser : salle d'entrée, abords d'un levier actionné, ou pendant ta réapparition.";
@@ -1212,7 +1226,7 @@ function updateHud() {
     const dRdy = 1 - scene.pred.dashCd / HERO.dashCd;
     $("act-dash").style.setProperty("--rdy", String(Math.max(0, Math.min(1, dRdy))));
     $("act-dash").classList.toggle("cd", scene.pred.dashCd > 0);
-    $("act-kick").style.setProperty("--rdy", String(Math.max(0, Math.min(1, 1 - scene.localKickCd / KICK.cd))));
+    $("act-kick").style.setProperty("--rdy", String(Math.max(0, Math.min(1, 1 - scene.localKickCd / (KICK.cd * (me.relics.includes("colossus") ? RELIC.colossusCd : 1))))));
     $("act-kick").classList.toggle("cd", scene.localKickCd > 0);
     // améliorations : dans l'infobulle de l'orbe d'expérience plutôt qu'à l'écran
     const chips: string[] = [];
@@ -1356,7 +1370,50 @@ function renderSheetRecap(me: any) {
   const k = fxHtml + recapKeyOf(me);
   if (k === sheetKey) return;
   sheetKey = k;
-  sheet.querySelector(".hs-recap")!.innerHTML = fxHtml + (recapHtml(me, false) ?? "");
+  sheet.querySelector(".hs-recap")!.innerHTML = fxHtml + (recapHtml(me, false, true) ?? "");
+}
+/** Inventaire de la fiche : portrait animé au centre, 4 emplacements à la couleur de leur rareté. */
+let dollKey = "", dollCls = "";
+function renderDoll(me: any) {
+  const C = classOf(me.cls);
+  const dmg = Math.round(heroDamage(me.cls, me.level, me.dmgBonus + (me.weapon ? WEAPON.flatDmg : 0) + WEAPON.forgeDmg * me.wl) * me.dmgMult);
+  const key = `${me.cls}|${me.level}|${[...(me.gear ?? [])].join("|")}|${me.wl}|${Math.ceil(me.hp)}|${me.maxHp}|${dmg}|${Math.round(me.speed)}|${me.gLeech}|${me.gCdr}|${me.gArmor}|${me.name}`;
+  if (key === dollKey) return;
+  dollKey = key;
+  if (dollCls !== me.cls) {
+    dollCls = me.cls;
+    const fig = sheet.querySelector(".doll-fig")!;
+    fig.replaceChildren(artPortrait(me.cls, 132, () => true));
+  }
+  sheet.querySelector(".hs-id")!.innerHTML = `<b>${esc(me.name)}</b><small>${esc(C.name)} · niveau ${me.level}</small>`;
+  GEAR_SLOTS.forEach((sl, i) => {
+    const el = sheet.querySelector<HTMLElement>(`.dslot.${sl}`)!;
+    const g = decodeGear(me.gear?.[i]);
+    el.className = `dslot ${sl} ${g ? "r" + g.r : "empty"}`;
+    el.querySelector("img")!.src = `/ui/${g ? gearIcon(g) : SLOT_ICON[sl]}.png`;
+    el.querySelector("span")!.textContent = g ? gearName(g) + (sl === "weapon" && me.wl ? ` +${me.wl}` : "") : "vide";
+    el.title = g ? `${gearName(g)} · ${RARITY_NAMES[g.r]}\n${gearLines(g).join("\n")}` : `${SLOT_NAMES[sl]} : vide — ouvre des coffres, F sur un objet pour l'équiper`;
+  });
+  const st = (v: string | number, l: string) => `<span><b>${v}</b>${l}</span>`;
+  sheet.querySelector(".hs-stats")!.innerHTML = st(`${Math.ceil(me.hp)}/${me.maxHp}`, "PV") + st(dmg, "dégâts") + st(Math.round(me.speed), "vitesse")
+    + st(`${me.gArmor ?? 0} %`, "armure") + st(`${me.gLeech ?? 0} %`, "vol de vie") + st(`−${me.gCdr ?? 0} %`, "recharge");
+}
+/** Équipe : nom, classe, niveau, vie (comme les points de la carte, même couleur). */
+let teamKey = "";
+function renderSheetTeam(s: any) {
+  const rows: string[] = [];
+  s.players.forEach((p: any, id: string) => {
+    if (p.role !== "hero" && p.role !== "ally") return;
+    const col = p.role === "ally" ? "#80f0a0" : "#" + HERO_COLORS[p.color % 4].toString(16).padStart(6, "0");
+    const hp = Math.max(0, Math.min(100, (100 * p.hp) / p.maxHp));
+    const what = p.role === "ally" ? "allié" : `${classOf(p.cls).name} niv. ${p.level}`;
+    const st = !p.alive ? ` · K.O. ${Math.ceil(p.respawn)} s` : "";
+    rows.push(`<li class="${p.alive ? "" : "down"}${id === room?.sessionId ? " me" : ""}"><i style="background:${col}"></i><b>${esc(p.name)}</b><small>${what}${st}</small><span class="bar"><span style="width:${hp}%"></span></span></li>`);
+  });
+  const html = rows.join("");
+  if (html === teamKey) return;
+  teamKey = html;
+  sheet.querySelector(".hs-team ul")!.innerHTML = html;
 }
 function recapKeyOf(me: any) {
   const perks: [string, number][] = [];
@@ -1364,7 +1421,7 @@ function recapKeyOf(me: any) {
   return `${me.cls}|${me.level}|${me.maxHp}|${Math.round(me.hp)}|${me.dmgBonus}|${me.dmgMult}|${me.speed}|${[...(me.gear ?? [])].join()}|${me.wl}|${[...me.relics]}|${perks}`;
 }
 /** Récapitulatif du héros (pause : avec cache ; fiche : toujours). */
-function recapHtml(me: any, cached: boolean): string | null {
+function recapHtml(me: any, cached: boolean, sheetView = false): string | null {
   const perks: [string, number][] = [];
   me.perks.forEach((n: number, id: string) => { if (PERKS[id]) perks.push([id, n]); });
   const key = recapKeyOf(me);
@@ -1373,25 +1430,29 @@ function recapHtml(me: any, cached: boolean): string | null {
   const C = classOf(me.cls);
   const dmg = Math.round(heroDamage(me.cls, me.level, me.dmgBonus + (me.weapon ? WEAPON.flatDmg : 0) + WEAPON.forgeDmg * me.wl) * me.dmgMult);
   const row = (icon: string, name: string, desc: string, tag = "") =>
-    `<li>${icon ? `<img src="/ui/items/${icon}.png" alt="">` : `<i class="dot"></i>`}<div><b>${esc(name)}</b>${tag ? ` <em>${esc(tag)}</em>` : ""}<span>${esc(desc)}</span></div></li>`;
+    `<li>${icon ? `<img src="/ui/${icon}.png" alt="">` : `<i class="dot"></i>`}<div><b>${esc(name)}</b>${tag ? ` <em>${esc(tag)}</em>` : ""}<span>${esc(desc)}</span></div></li>`;
   const gear: string[] = [];
   GEAR_SLOTS.forEach((sl, i) => {
     const g = decodeGear(me.gear?.[i]);
-    if (g) gear.push(row(GEAR_ICON(g), gearName(g) + (sl === "weapon" && me.wl ? ` +${me.wl}` : ""), gearLines(g).join(" · "), `${SLOT_NAMES[sl]} ${RARITY_NAMES[g.r].toLowerCase()}`));
+    if (g) gear.push(row(gearIcon(g), gearName(g) + (sl === "weapon" && me.wl ? ` +${me.wl}` : ""), gearLines(g).join(" · "), `${SLOT_NAMES[sl]} ${RARITY_NAMES[g.r].toLowerCase()}`));
   });
   const pk = perks.map(([id, n]) => { const d = PERKS[id]; return row("", d.name, d.desc, `${n}/${d.max}`); });
+  if (sheetView) return `
+    <h4>Compétence</h4>
+    <ul>${row("", C.skill.name, `${C.skill.desc} · E · ${C.skill.cd} s de recharge`)}</ul>
+    <h4>Améliorations acquises</h4>
+    <ul>${pk.join("") || `<li class="none">Aucune : dépense tes points au camp.</li>`}</ul>`;
   return `
     <h3>${esc(me.name)} <small>${esc(C.name)} · niveau ${me.level}</small></h3>
     <div class="recap-stats"><span><b>${Math.ceil(me.hp)}</b>/${me.maxHp} PV</span><span><b>${dmg}</b> dégâts</span><span><b>${Math.round(me.speed)}</b> vitesse</span></div>
     <h4>Compétence</h4>
     <ul>${row("", C.skill.name, `${C.skill.desc} · E · ${C.skill.cd} s de recharge`)}</ul>
     <h4>Équipement</h4>
-    <ul>${gear.join("") || `<li class="none">Rien pour l'instant : ouvre des coffres, maintiens F sur un objet pour l'équiper.</li>`}</ul>
+    <ul>${gear.join("") || `<li class="none">Rien pour l'instant : ouvre des coffres, F sur un objet pour l'équiper.</li>`}</ul>
     <h4>Améliorations</h4>
     <ul>${pk.join("") || `<li class="none">Aucune : monte de niveau pour en choisir.</li>`}</ul>`;
 }
 
-const GEAR_ICON = (g: Gear) => g.leg ?? (g.s === "weapon" ? "blade" : g.s === "armor" ? "aegis" : "lantern");
 let gearKey = "";
 function renderGear(me: any) {
   const gear: string[] = [...(me.gear ?? [])];
@@ -1405,20 +1466,27 @@ function renderGear(me: any) {
     const el = document.createElement("span");
     el.className = "gear r" + (g ? g.r : "x") + (g?.leg === "aegis" && me.ward > 0 ? " cd" : "");
     el.title = g ? `${gearName(g)} (${RARITY_NAMES[g.r]}) — ${gearLines(g).join(" · ")}` : `${SLOT_NAMES[sl]} : vide`;
-    const img = document.createElement("img"); img.src = `/ui/items/${g ? GEAR_ICON(g) : sl === "weapon" ? "blade" : sl === "armor" ? "aegis" : "lantern"}.png`; img.alt = "";
+    const img = document.createElement("img"); img.src = `/ui/${g ? gearIcon(g) : SLOT_ICON[sl]}.png`; img.alt = "";
     el.append(img);
     if (sl === "weapon" && me.wl) { const b = document.createElement("b"); b.textContent = `+${me.wl}`; el.append(b); }
     box.append(el);
   });
 }
 
-// ── Carte flottante du butin : chiffre clé comparé, appui long sur F pour équiper ──
-// Un appui = un objet (retour de test du 08/12) : après un échange, il faut relâcher F avant d'en ramasser un autre
-// (sinon l'ancien objet, reposé juste à côté, était repris aussitôt et les deux s'échangeaient en boucle).
-let fHeldSince = 0, lootKey = "", lootSent = "", fSpent = false;
-addEventListener("keydown", (e) => { if ((e.key === "f" || e.key === "F") && !e.repeat && !fHeldSince && !fSpent) fHeldSince = performance.now(); });
-addEventListener("keyup", (e) => { if (e.key === "f" || e.key === "F") { fHeldSince = 0; lootSent = ""; fSpent = false; } });
-const EQUIP_HOLD = 450;
+// ── Carte flottante du butin : chiffre clé comparé, un appui court sur F pour équiper ──
+// 09/12 : l'appui long ratait parfois (relâché trop tôt, carte pas encore à jour) → un appui court suffit.
+// Un appui = un objet : l'ancien objet, reposé juste à côté, n'est pas repris par le même appui.
+let lootKey = "", lootBest = "", lootSent = "", lootSentAt = 0;
+addEventListener("keydown", (e) => {
+  if ((e.target as HTMLElement)?.tagName === "INPUT" || e.repeat) return;
+  if (e.code !== "KeyF" && e.key !== "f" && e.key !== "F") return;
+  if (body.dataset.role !== "hero" || !lootBest) return;
+  const now = performance.now();
+  if (lootBest === lootSent && now - lootSentAt < 800) return;   // déjà demandé, la réponse arrive
+  lootSent = lootBest; lootSentAt = now;
+  room?.send("equip", { id: lootBest });
+  $("loot-card").classList.add("taken");
+});
 function renderLootCard(s: any, me: any) {
   const card = $("loot-card");
   let best: { id: string; g: Gear } | null = null, bd = 46;
@@ -1427,27 +1495,26 @@ function renderLootCard(s: any, me: any) {
     const d = Math.hypot(pk.x - me.x, pk.y - me.y);
     if (d < bd) { const g = decodeGear(pk.data); if (g) { bd = d; best = { id, g }; } }
   });
-  if (!best) { card.hidden = true; lootKey = ""; return; }
+  if (!best) { card.hidden = true; lootKey = ""; lootBest = ""; return; }
   const { id, g } = best as { id: string; g: Gear };
+  lootBest = id;
   card.hidden = false;
-  const held = fHeldSince ? Math.min(1, (performance.now() - fHeldSince) / EQUIP_HOLD) : 0;
-  card.style.setProperty("--hold", String(held));
-  if (held >= 1 && lootSent !== id) { lootSent = id; fSpent = true; fHeldSince = 0; room?.send("equip", { id }); }
   const cur = decodeGear(me.gear?.[slotIndex(g.s)]);
   const key = id + "|" + (me.gear ? [...me.gear].join("|") : "");
   if (key === lootKey) return;
   lootKey = key;
-  const main = SLOT_MAIN[g.s];
+  card.classList.remove("taken");
+  const main = baseOf(g).main;
   const delta = affixOf(g, main) - affixOf(cur, main);
   const better = gearScore(g) >= gearScore(cur);
-  const mainLabel = { dmg: "dégâts", hp: "PV", cdr: "% recharge", spd: "vitesse", leech: "% vol de vie", armor: "% d'armure" }[main];
+  const mainLabel: string = ({ dmg: "dégâts", hp: "PV", cdr: "% recharge", spd: "vitesse", leech: "% vol de vie", armor: "% d'armure" } as Record<string, string>)[main];
   card.style.setProperty("--rar", RARITY_CSS[g.r]);
+  card.classList.toggle("leg", g.r >= LEG);
   card.innerHTML = `
-    <div class="lc-head"><img src="/ui/items/${GEAR_ICON(g)}.png" alt=""><div><b>${esc(gearName(g))}</b><small>${RARITY_NAMES[g.r]} · ${SLOT_NAMES[g.s]} · niv. ${g.il}</small></div></div>
+    <div class="lc-head"><img src="/ui/${gearIcon(g)}.png" alt=""><div><b>${esc(gearName(g))}</b><small>${RARITY_NAMES[g.r]} · ${SLOT_NAMES[g.s]} · niv. ${g.il}</small></div></div>
     <div class="lc-key ${delta > 0 ? "up" : delta < 0 ? "down" : ""}">${delta > 0 ? "▲ +" : delta < 0 ? "▼ " : "= "}${delta} ${mainLabel}</div>
     <ul>${gearLines(g).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
-    <div class="lc-foot">${cur ? `Remplace : ${esc(gearName(cur))}${better ? "" : " <em>(meilleur)</em>"}` : "Emplacement vide"} · <kbd>F</kbd> maintenir pour équiper</div>
-    <i class="lc-hold"></i>`;
+    <div class="lc-foot">${cur ? `Remplace : ${esc(gearName(cur))}${better ? "" : " <em>(meilleur)</em>"}` : "Emplacement vide"} · <kbd>F</kbd> équiper</div>`;
 }
 
 function showEnd(s: any) {

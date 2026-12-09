@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────
 import { SHAPE, TRIAL, legendaryCount, CHAINS, CAMP, LOBBY, GRIMOIRE, MERCHANT, buildValid, defaultBuild, isPower, powerPool, powerCdMult, powerCostMult, type PowerKind } from "../../../shared/constants";
 import { SIEGE, SIEGE_IDS, type SiegeKind, TIDE, ANNEX, type AnnexKind, isAnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, NECRO_RISE, WARCRY, NEMESIS, nemesisName } from "../../../shared/constants";
-import { type Gear, type AffixKind, AFFIXES, rollGear, rollRarity, DROP_WEIGHTS, encodeGear, decodeGear, affixOf, slotIndex, gearName, AFFIX_CAP } from "../../../shared/loot";
+import { type Gear, type AffixKind, AFFIXES, rollGear, rollRarity, DROP_WEIGHTS, CHEST_KEEP, GEAR_SLOTS, LEG, LEGENDARY, encodeGear, decodeGear, affixOf, slotIndex, gearName, gearIcon, AFFIX_CAP } from "../../../shared/loot";
 import { Room, type Client } from "colyseus";
 import fs from "node:fs";
 import os from "node:os";
@@ -263,8 +263,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.heroHp === "number") this.state.players.forEach((p) => { if (p.role === "hero" && p.alive) p.hp = Math.min(p.maxHp, m.heroHp); });
       if (m?.kill) this.state.players.forEach((p, id) => { if (p.role === "hero" && p.alive) { p.invuln = 0; p.dashT = 0; this.damageHero(id, p, 99999, 0, 0, 0); } });
       if (m?.orb && isNum(m.orb.x) && isNum(m.orb.y)) { const pk = new Pickup(); pk.kind = "orb"; pk.x = m.orb.x; pk.y = m.orb.y; this.state.pickups.set(this.newId("p"), pk); }
-      if (typeof m?.drop === "number" && isNum(m.x) && isNum(m.y)) this.dropGear(m.x, m.y, this.gear(Math.max(0, Math.min(3, m.drop)), 5, m.slot ?? "weapon"));
-      if (typeof m?.gear === "number") this.state.players.forEach((p, id) => { if (p.role === "hero") this.equipGear(id, p, this.gear(Math.max(0, Math.min(3, m.gear)), 3, "weapon"), p.x, p.y); });
+      if (typeof m?.drop === "number" && isNum(m.x) && isNum(m.y)) this.dropGear(m.x, m.y, this.gear(Math.max(0, Math.min(LEG, m.drop)), 5, m.slot ?? "weapon"));
+      // équipe un légendaire précis (09/12) : { equipLeg: "colossus" }
+      if (typeof m?.equipLeg === "string") {
+        const slot = (Object.keys(LEGENDARY) as Gear["s"][]).find((k) => (LEGENDARY[k] as string[]).includes(m.equipLeg));
+        if (slot) this.state.players.forEach((p, id) => { if (p.role === "hero") { const g = this.gear(LEG, 3, slot); g.leg = m.equipLeg; this.equipGear(id, p, g, p.x, p.y); } });
+      }
+      if (typeof m?.gear === "number") this.state.players.forEach((p, id) => { if (p.role === "hero") this.equipGear(id, p, this.gear(Math.max(0, Math.min(LEG, m.gear)), 3, m.slot ?? "weapon"), p.x, p.y); });
       if (typeof m?.give === "string" && m.give in ITEMS) this.state.players.forEach((p) => { if (p.role === "hero") this.applyItem(p, m.give); });
       if (typeof m?.mana === "number") this.state.mana = m.mana;
       if (m?.wake && !this.bossWoken && this.state.phase === "run") this.wakeBoss();
@@ -492,7 +497,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // Butin (vision C1) : l'objet d'un coffre est tiré à l'ouverture ; la salle au trésor donne du rare ou du légendaire.
     const tr = d.special.find((sp) => sp.kind === "treasure");
     const trRoom = tr ? d.rooms[tr.room] : null;
-    for (const c of d.chests) this.addChest((c.tx + 0.5) * TILE, (c.ty + 0.5) * TILE, null, !!trRoom && tileInRect(c.tx, c.ty, trRoom));
+    // 09/12 : un peu moins de coffres ordinaires (CHEST_KEEP), ceux de la salle au trésor restent tous
+    const plain = d.chests.filter((c) => !(trRoom && tileInRect(c.tx, c.ty, trRoom)));
+    const keepN = Math.round(plain.length * CHEST_KEEP);
+    const drop = new Set([...plain].sort(() => Math.random() - 0.5).slice(keepN));
+    for (const c of d.chests) if (!drop.has(c)) this.addChest((c.tx + 0.5) * TILE, (c.ty + 0.5) * TILE, null, !!trRoom && tileInRect(c.tx, c.ty, trRoom));
 
     this.placeCrates(d);
 
@@ -557,7 +566,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.skillCd = 0;
     p.dmgMult = 1;
     p.perks.clear(); p.choices.clear(); p.picks = 0; p.cursed = 0;
-    p.weapon = ""; p.wl = 0; p.relics.clear(); p.gear.clear(); p.gear.push("", "", ""); p.gLeech = 0; p.gCdr = 0; p.gArmor = 0; p.ward = 0; p.usedRooms = 0;
+    p.weapon = ""; p.wl = 0; p.relics.clear(); p.gear.clear(); for (const _ of GEAR_SLOTS) p.gear.push(""); p.gLeech = 0; p.gCdr = 0; p.gArmor = 0; p.ward = 0; p.usedRooms = 0;
     p.alive = true; p.respawn = 0; p.invuln = 0;
     p.dashT = 0; p.dashCd = 0; p.dashDx = 0; p.dashDy = 0; p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0; p.slow = 0; p.frozen = 0; p.held = 0;
   }
@@ -909,6 +918,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const id = this.newId("i");
     this.state.pickups.set(id, pk);
     this.broadcast("fx", { t: "drop", x, y, r: g.r });
+    if (g.r >= LEG) this.tell(`Un objet légendaire est apparu : ${gearName(g)} !`, "legend");
     return id;
   }
 
@@ -916,14 +926,14 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   equipGear(id: string, h: Player, g: Gear, x: number, y: number) {
     const i = slotIndex(g.s);
     if (h.role === "hero" && this.state.phase === "run") this.journal.equips++;
-    while (h.gear.length < 3) h.gear.push("");
+    while (h.gear.length < GEAR_SLOTS.length) h.gear.push("");
     const old = decodeGear(h.gear[i]);
     h.gear[i] = "";
     if (old) this.gearStats(h, old, -1);
     h.gear[i] = encodeGear(g);
     this.gearStats(h, g, 1);
     if (old) this.dropGear(x + 14, y + 6, old);
-    this.broadcast("fx", { t: "equip", id, r: g.r, n: gearName(g), o: old ? gearName(old) : "", s: g.s, k: g.leg ?? (g.s === "weapon" ? "blade" : g.s === "armor" ? "aegis" : "lantern") });
+    this.broadcast("fx", { t: "equip", id, r: g.r, n: gearName(g), o: old ? gearName(old) : "", s: g.s, k: g.leg ?? "", ic: gearIcon(g) });
   }
 
   gearStats(h: Player, g: Gear, sign: 1 | -1) {
@@ -939,7 +949,12 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     h.gLeech = sum("leech"); h.gCdr = sum("cdr"); h.gArmor = sum("armor");
     // effets légendaires : l'arme garde le moteur des anciennes armes rares, le talisman celui des reliques
     if (g.leg && g.s === "weapon") h.weapon = sign > 0 ? g.leg : "";
-    if (g.leg && g.s === "charm") { h.relics.clear(); if (sign > 0) h.relics.push(g.leg); }
+    // tête, torse, mains : l'effet légendaire s'ajoute aux reliques (le phénix déjà consommé ne revient pas)
+    if (g.leg && g.s !== "weapon") {
+      const i = h.relics.indexOf(g.leg);
+      if (sign < 0 && i >= 0) h.relics.splice(i, 1);
+      if (sign > 0 && i < 0 && !g.u) h.relics.push(g.leg);
+    }
   }
 
   /** Message « equip » : le héros a maintenu F au-dessus d'un objet. */
@@ -2592,6 +2607,12 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       dx: Math.round(kx * 100) / 100, dy: Math.round(ky * 100) / 100,
     });
     if (m.hp > 0) return;
+    // Griffes sanglantes : chaque ennemi abattu soigne
+    if (attacker?.role === "hero" && attacker.alive && attacker.cursed <= 0 && attacker.relics.includes("bloodclaw")) {
+      const v = Math.round(attacker.maxHp * RELIC.bloodclawHeal);
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + v);
+      this.broadcast("fx", { t: "heal", id: killer, x: attacker.x, y: attacker.y - 20, v, src: "orb" });
+    }
 
     if (m.kind === "hand") {
       // Main détruite : elle lâche sa proie et remonte, blessée (recharge plus longue)
@@ -2642,9 +2663,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
     // Un champion vaincu garde toujours un coffre
     if (sc.champ) {
-      // gerbe du champion (vision C1-B) : 1 objet rare et 3 communs
-      this.dropGear(m.x, m.y, this.gear(2, this.itemLevel()));
-      for (let i = 0; i < 3; i++) this.dropGear(m.x + Math.cos(i * 2.1) * 22, m.y + Math.sin(i * 2.1) * 22, this.gear(0, this.itemLevel()));
+      // gerbe du champion (09/12 : moins d'objets) : 1 rare ou légendaire et 1 commun
+      this.dropGear(m.x, m.y, this.gear(rollRarity(DROP_WEIGHTS.nemesis), this.itemLevel()));
+      for (let i = 0; i < 1; i++) this.dropGear(m.x + Math.cos(i * 2.1) * 22, m.y + Math.sin(i * 2.1) * 22, this.gear(0, this.itemLevel()));
       return;
     }
     // Les ogres gardent parfois un coffre (le Maître arme aussi les héros en les posant…)
@@ -2808,6 +2829,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const ph = p.relics.indexOf("phoenix");
       if (ph >= 0) {
         p.relics.splice(ph, 1);
+        // le plastron reste porté, mais son effet est consommé (il ne revient pas en le rééquipant)
+        p.gear.forEach((e, gi) => { const g = decodeGear(e); if (g?.leg === "phoenix") { g.u = 1; p.gear[gi] = encodeGear(g); } });
         p.hp = p.maxHp * RELIC.phoenixHp; p.invuln = RELIC.phoenixInvuln; p.cursed = 0;
         this.broadcast("fx", { t: "phoenix", id, x: p.x, y: p.y });
         return true;
@@ -4153,7 +4176,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   /** Coup de pied (R) : repousse et renverse les monstres devant le héros, presque sans dégâts (voir KICK). */
   heroKick(id: string, p: Player, h: HeroScratch, aim: number) {
     const s = this.state;
-    h.kickCd = KICK.cd;
+    const colossus = p.relics.includes("colossus");
+    h.kickCd = KICK.cd * (colossus ? RELIC.colossusCd : 1);
     h.atkCd = Math.max(h.atkCd, 0.25);
     let n = 0;
     for (const [mid, m] of [...s.monsters.entries()]) {
@@ -4166,7 +4190,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const a = d > 1 ? Math.atan2(m.y - p.y, m.x - p.x) : aim, kx = Math.cos(a), ky = Math.sin(a);
       n++;
       // les dégâts d'abord (un coup ordinaire n'étourdit que 0,2 s : le coup de pied prend le dessus ensuite)
-      this.damageMonster(mid, m, KICK.dmg, 0, 0, 0, id, false, false);
+      this.damageMonster(mid, m, KICK.dmg * (colossus ? RELIC.colossusDmg : 1), 0, 0, 0, id, false, false);
       if (!s.monsters.has(mid)) continue;
       if (m.kind === "hand") {
         // la Main recule, sonnée, et lâche sa proie
