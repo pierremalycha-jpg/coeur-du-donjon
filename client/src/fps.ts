@@ -10,7 +10,8 @@ import { TILE, type Biome } from "../../shared/constants";
 import { CHASM, GATE, LAVA, WALL, WATER, type Grid } from "../../shared/dungeon";
 import { biomeFloor, biomeWallFace, biomeWallTop, terrainFrames, LOOKS } from "./biomes";
 import { parseHex, type PixImage } from "./pixelart";
-import { FpsGL, type GLDecal, type GLSprite } from "./fpsgl";
+import { FpsGL, type GLDecal, type GLModel, type GLSprite } from "./fpsgl";
+import type { ModelKind } from "./fpsmodels";
 import { settings } from "./settings";
 
 /** Texture lisible pixel par pixel (ABGR 32 bits, petit-boutiste). */
@@ -55,6 +56,11 @@ export interface Sprite3D {
   lit?: number;                // éclairage minimal (0..1) au bord de la lanterne (0,4 par défaut)
   /** Nom et barre de vie à afficher au-dessus (dessinés par l'interface). */
   label?: { name: string; hp: number; color: number; boss?: boolean; foe?: boolean };
+  /**
+   * Objet en volume (décor WebGL seulement) : le sprite ne sert alors qu'au repli du raycaster logiciel.
+   * yaw : cap de la face avant (radians, repère des tuiles) ; open : couvercle 0..1 ou manette -1..1.
+   */
+  model?: { kind: ModelKind; yaw: number; scale?: number; open?: number; roll?: number; glow?: number; outline?: number; ow?: number };
   /** Retourné par render : position à l'écran (pour les étiquettes HTML). */
   out?: { sx: number; sy: number; scale: number; visible: boolean; depth: number };
 }
@@ -618,6 +624,7 @@ export class FpsView {
     }
     list.sort((a, b) => b.d - a.d);
     const out: GLSprite[] = [];
+    const models: GLModel[] = [];
     const c3 = (c: number): [number, number, number] => [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
     for (const { s, d, lat } of list) {
       const tex = s.tex;
@@ -648,6 +655,16 @@ export class FpsView {
         const p = 0.6 + 0.4 * Math.sin(f.t * 8), c = s.aura;
         outline = [Math.min(1, (((c >> 16) & 255) * p + 60 * (1 - p)) / 255), (((c >> 8) & 255) * p) / 255, Math.min(1, ((c & 255) * p + 40) / 255)];
       } else if (!s.bright && a >= 0.5) outline = c3(s.edge ?? 0x06040a);
+      if (s.model) {
+        const md = s.model;
+        if (md.outline !== undefined && s.aura === undefined) outline = c3(md.outline);
+        models.push({
+          kind: md.kind, cx: s.x / TILE, cy: s.y / TILE, z, yaw: md.yaw, scale: md.scale ?? 1, open: md.open ?? 0, roll: md.roll ?? 0,
+          k: s.lit ?? 0.4, tint: s.tint !== undefined ? c3(s.tint) : [1, 1, 1], glow: c3(md.glow ?? 0xffffff),
+          flash: Math.max(fl, whiteFill ? 0.8 : 0), outline: a >= 0.5 ? outline ?? c3(0x06040a) : null, ow: md.ow ?? 2.4,
+        });
+        continue;
+      }
       const pv = Math.max(1, Math.ceil(tex.h / Math.max(1, hPx))), pu = Math.max(1, Math.ceil(tex.w / Math.max(1, wPx)));
       const padV = pv * size / tex.h, padU = pu * wdt / tex.w;
       out.push({
@@ -673,7 +690,7 @@ export class FpsView {
     gl.render({
       px, py, dx, dy, eye: EYE, hor, vis, t: f.t, plane: this.plane, pan: this.pan, proj: this.proj, hf: this.hf, vmin: vMin,
       fog: this.fog, lantern: this.lantern, torch: this.torchCol, light: li,
-      door: (f.exitAlarm ? 5 : 0) + Math.max(0, Math.min(4, f.exitPlanks ?? 4)), sprites: out, decals,
+      door: (f.exitAlarm ? 5 : 0) + Math.max(0, Math.min(4, f.exitPlanks ?? 4)), sprites: out, models, decals,
     });
     void lightAt;
     this.ctx.drawImage(gl.canvas, 0, 0);

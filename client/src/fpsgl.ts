@@ -3,8 +3,10 @@
 //  façon PlayStation 1 : murs, sols, plafonds, gouffres et bassins
 //  sont de vrais volumes, aux textures lissées (filtrage + mipmaps),
 //  éclairés en douceur, avec le tramage et les 15 bits de couleur
-//  de la PS1. Les personnages et objets restent des sprites 2D,
-//  nets, cernés d'un contour noir façon BD : ils ressortent du décor.
+//  de la PS1. Les personnages restent des sprites 2D, nets, cernés
+//  d'un contour noir façon BD ; les objets à actionner (coffres,
+//  leviers, chandeliers, tonneaux, caisses, urnes) sont de vrais
+//  volumes low-poly posés au sol, cernés de noir par une coque inversée.
 //
 //  La scène est rendue en projection plane dans une image tampon,
 //  puis une passe finale la redistribue colonne par colonne selon la
@@ -13,6 +15,7 @@
 // ─────────────────────────────────────────────────────────────
 import { CHASM, GATE, LAVA, WALL, WATER, type Grid } from "../../shared/dungeon";
 import type { Tex } from "./fps";
+import { MAT, modelMeshes, type ModelKind } from "./fpsmodels";
 
 /** Profondeur des gouffres et des bassins (tuiles). */
 const PIT = 2.6;
@@ -49,6 +52,21 @@ export interface GLSprite {
   flip: boolean;
 }
 
+/** Un objet en volume (coffre, levier, chandelier…), posé au sol, cerné d'un contour (coque inversée). */
+export interface GLModel {
+  kind: ModelKind;
+  cx: number; cy: number; z: number;           // tuiles
+  yaw: number; scale: number;
+  open: number;                                // couvercle 0..1 ; manette -1..1
+  roll: number;                                // basculement (coup reçu, vol)
+  k: number;                                   // éclairage minimal
+  tint: [number, number, number];
+  glow: [number, number, number];              // couleur des parties lumineuses (flammes, fente du levier)
+  flash: number;
+  outline: [number, number, number] | null;
+  ow: number;                                  // épaisseur du contour (pixels)
+}
+
 export interface GLDecal {
   cx: number; cy: number; rr: number;          // tuiles
   tex?: Tex; tint: [number, number, number];
@@ -68,6 +86,7 @@ export interface GLFrame {
   light: Float32Array;                         // lumière fixe + dynamique par tuile
   door: number;                                // image de la porte (0..9)
   sprites: GLSprite[];
+  models: GLModel[];
   decals: GLDecal[];
 }
 
@@ -258,6 +277,88 @@ void main() {
   o = vec4(mixk(c * sh.rgb, sh.a), clamp(a, 0.0, 1.0));
 }`;
 
+const VS_MODEL = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aN;
+layout(location=2) in vec3 aCol;
+layout(location=3) in float aMat;
+uniform vec3 uCam; uniform vec2 uDir; uniform vec4 uProj; uniform vec2 uSnap;
+uniform mat4 uM; uniform float uHull; uniform float uPxW;
+out vec3 vPos; out vec3 vL; out vec3 vCol; flat out float vMat;
+vec4 project(vec3 p) {
+  vec2 o = p.xy - uCam.xy;
+  float lat = -uDir.y * o.x + uDir.x * o.y, d = uDir.x * o.x + uDir.y * o.y;
+  float n = 0.04, f = 400.0;
+  return vec4(lat / uProj.x, -(2.0 * ((uCam.z - p.z) - uProj.y * d) / uProj.z - d), d * (f + n) / (f - n) - 2.0 * f * n / (f - n), d);
+}
+void main() {
+  vec3 p = (uM * vec4(aPos, 1.0)).xyz;
+  // coque inversée : la pièce gonflée le long de ses normales lissées, d'une épaisseur constante à l'écran
+  if (uHull > 0.0) {
+    float d = max(0.05, dot(p.xy - uCam.xy, uDir));
+    p += normalize(mat3(uM) * aN) * uHull * uPxW * d;
+  }
+  vPos = p; vL = aPos; vCol = aCol; vMat = aMat;
+  vec4 c = project(p);
+  if (c.w > 0.05) { vec2 q = floor(c.xy / c.w * uSnap + 0.5) / uSnap; c.xy = q * c.w; }
+  gl_Position = c;
+}`;
+
+const FS_MODEL = `#version 300 es
+precision highp float;
+in vec3 vPos; in vec3 vL; in vec3 vCol; flat in float vMat;
+uniform vec3 uCam; uniform vec2 uDir; uniform float uT;
+uniform float uHull; uniform vec3 uOutline; uniform vec3 uTint; uniform vec3 uGlow; uniform float uFlash; uniform float uMinK;
+${SHADE}
+out vec4 o;
+float hash(vec3 p) { return fract(sin(dot(floor(p), vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+void main() {
+  // alpha 0 : les objets restent nets (pas de tramage), comme les sprites
+  if (uHull > 0.0) { o = vec4(uOutline, 0.0); return; }
+  int m = int(vMat + 0.5);
+  if (m == ${MAT.glow}) { o = vec4(min(vec3(1.0), vCol * uGlow), 0.0); return; }
+  float d = dot(vPos.xy - uCam.xy, uDir);
+  vec4 sh = shadeAt(d, vPos.xy);
+  float k = max(sh.a, d < uVis * 1.15 ? uMinK : 0.0);
+  vec3 c = vCol * uTint;
+  // motifs « texture PS1 » basse résolution, calculés dans le repère de l'objet
+  if (m == ${MAT.wood}) {
+    float pl = fract(vL.z * 14.0);
+    c *= (pl < 0.12 ? 0.55 : 1.0) * (0.82 + 0.3 * hash(vec3(vL.x * 36.0, vL.y * 36.0, vL.z * 14.0)));
+  } else if (m == ${MAT.staves}) {
+    float a = atan(vL.y, vL.x) / 6.2831853 * 10.0;
+    c *= (fract(a) < 0.1 ? 0.55 : 1.0) * (0.82 + 0.3 * hash(vec3(a, vL.z * 26.0, 0.0)));
+  } else if (m == ${MAT.bricks}) {
+    float row = floor(vL.z * 11.0);
+    float u = (vL.x + vL.y) * 6.0 + mod(row, 2.0) * 0.5;
+    bool mortar = fract(vL.z * 11.0) < 0.12 || fract(u) < 0.07;
+    c *= mortar ? 0.5 : 0.82 + 0.3 * hash(vec3(floor(u), row, 1.0));
+  } else if (m == ${MAT.stone} || m == ${MAT.ceramic}) {
+    c *= 0.86 + 0.22 * hash(vL * 40.0);
+  } else if (m == ${MAT.metal} || m == ${MAT.gold}) {
+    c *= 0.9 + 0.18 * hash(vL * 50.0);
+  } else if (m == ${MAT.wax}) {
+    k = max(k, 0.75);
+  } else if (m == ${MAT.crystal}) {
+    // cristal (cœur, cristaux, champignons) : lumineux par lui-même, facettes contrastées
+    k = max(k, 0.85);
+  } else if (m == ${MAT.coins}) {
+    float h = hash(vL * 55.0);
+    c *= h > 0.8 ? 1.35 : 0.75 + 0.3 * h;
+  }
+  // ombrage plat par facette, façon PS1 : face tournée vers la lanterne plus claire, dessus éclairé
+  vec3 N = normalize(cross(dFdx(vPos), dFdy(vPos)));
+  vec3 L = normalize(uCam - vPos);
+  if (dot(N, L) < 0.0) N = -N;
+  float lam = max(0.0, dot(N, L));
+  // lumière venue d'en haut (le dessus des objets ressort) + un peu de la lanterne : les volumes se lisent
+  k *= 0.3 + 0.45 * lam + 0.45 * max(0.0, N.z) + 0.12 * max(0.0, dot(N, vec3(0.6, -0.5, 0.62)));
+  if (m == ${MAT.metal} || m == ${MAT.gold} || m == ${MAT.coins}) c += c * pow(lam, 10.0) * 1.2;
+  if (m == ${MAT.crystal}) c += vec3(0.5) * pow(lam, 6.0);
+  c += (1.0 - c) * uFlash;
+  o = vec4(mixk(c * sh.rgb, k), 0.0);
+}`;
+
 const VS_POST = `#version 300 es
 void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
 const FS_POST = `#version 300 es
@@ -287,7 +388,9 @@ const rgbOf = (c: number): [number, number, number] => [(c & 255) / 255, ((c >> 
 export class FpsGL {
   readonly canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext;
-  private pWorld: WebGLProgram; private pQuad: WebGLProgram; private pDecal: WebGLProgram; private pPost: WebGLProgram;
+  private pWorld: WebGLProgram; private pQuad: WebGLProgram; private pDecal: WebGLProgram; private pPost: WebGLProgram; private pModel: WebGLProgram;
+  private parts = new Map<ModelKind, { vao: WebGLVertexArrayObject; count: number; anim?: "lid" | "handle"; pivot?: [number, number, number] }[]>();
+  private mat = new Float32Array(16);
   private u = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
   private vao: WebGLVertexArrayObject | null = null;
   private nIdx = 0;
@@ -316,6 +419,23 @@ export class FpsGL {
     this.pQuad = this.program(VS_QUAD, FS_SPRITE);
     this.pDecal = this.program(VS_QUAD, FS_DECAL);
     this.pPost = this.program(VS_POST, FS_POST);
+    this.pModel = this.program(VS_MODEL, FS_MODEL);
+    // maillages des objets (une fois pour toutes)
+    for (const [kind, list] of Object.entries(modelMeshes()) as [ModelKind, ReturnType<typeof modelMeshes>[ModelKind]][]) {
+      this.parts.set(kind, list.map((pm) => {
+        const vao = gl.createVertexArray()!;
+        gl.bindVertexArray(vao);
+        const b = gl.createBuffer()!;
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, pm.data, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 40, 24);
+        gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 40, 36);
+        return { vao, count: pm.count, anim: pm.anim, pivot: pm.pivot };
+      }));
+    }
+    gl.bindVertexArray(null);
     const ext = gl.getExtension("EXT_texture_filter_anisotropic");
     if (ext) this.aniso = ext.TEXTURE_MAX_ANISOTROPY_EXT;
     // quad unité (sprites, marques au sol)
@@ -582,6 +702,19 @@ export class FpsGL {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
+  /** Matrice d'une pièce : position, cap, échelle, basculement, puis son mouvement propre (couvercle, manette). */
+  private modelMatrix(m: GLModel, anim?: "lid" | "handle", pivot?: [number, number, number]) {
+    // composition à la main (colonnes) : M = T · Rz(yaw) · S · Bascule(autour du centre) · Anim(autour du pivot)
+    let A = ident();
+    if (anim && pivot) {
+      const a = anim === "lid" ? -m.open * 1.9 : -m.open * 0.6;
+      A = mul(translate(pivot[0], pivot[1], pivot[2]), mul(anim === "lid" ? rotX(a) : rotY(a), translate(-pivot[0], -pivot[1], -pivot[2])));
+    }
+    if (m.roll) A = mul(mul(translate(0, 0, 0.2), mul(rotY(m.roll), translate(0, 0, -0.2))), A);
+    const M = mul(translate(m.cx, m.cy, m.z), mul(rotZ(m.yaw), mul(scaleM(m.scale), A)));
+    this.mat.set(M);
+  }
+
   /** Texture d'un sprite (mise en cache ; oubliée quand elle ne sert plus). */
   private spriteTex(t: Tex) {
     const gl = this.gl;
@@ -696,6 +829,44 @@ export class FpsGL {
       }
     }
 
+    // ── objets en volume : la pièce, puis sa coque inversée (faces arrière seules) pour le contour ──
+    if (f.models.length) {
+      gl.disable(gl.BLEND);
+      gl.depthMask(true); gl.depthFunc(gl.LESS);
+      const pm = this.pModel;
+      common(pm);
+      gl.uniform2f(this.U(pm, "uSnap"), fw / 2, fh / 2);
+      gl.uniform1f(this.U(pm, "uPxW"), 2 * f.plane / W);
+      // la projection du jeu est en miroir de celle d'OpenGL : les faces tournées vers nous sont « horaires »
+      gl.frontFace(gl.CW);
+      for (const m of f.models) {
+        const list = this.parts.get(m.kind);
+        if (!list) continue;
+        gl.uniform3f(this.U(pm, "uTint"), m.tint[0], m.tint[1], m.tint[2]);
+        gl.uniform3f(this.U(pm, "uGlow"), m.glow[0], m.glow[1], m.glow[2]);
+        gl.uniform1f(this.U(pm, "uFlash"), m.flash);
+        gl.uniform1f(this.U(pm, "uMinK"), m.k);
+        if (m.outline) gl.uniform3f(this.U(pm, "uOutline"), m.outline[0], m.outline[1], m.outline[2]);
+        for (const part of list) {
+          this.modelMatrix(m, part.anim, part.pivot);
+          gl.uniformMatrix4fv(this.U(pm, "uM"), false, this.mat);
+          gl.bindVertexArray(part.vao);
+          gl.disable(gl.CULL_FACE);
+          gl.uniform1f(this.U(pm, "uHull"), 0);
+          gl.drawArrays(gl.TRIANGLES, 0, part.count);
+          if (m.outline && m.ow > 0) {
+            gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT);
+            gl.uniform1f(this.U(pm, "uHull"), m.ow);
+            gl.drawArrays(gl.TRIANGLES, 0, part.count);
+          }
+        }
+      }
+      gl.disable(gl.CULL_FACE);
+      gl.frontFace(gl.CCW);
+      gl.bindVertexArray(this.quadVao);
+      gl.enable(gl.BLEND);
+    }
+
     // ── sprites, du plus lointain au plus proche ──
     gl.depthFunc(gl.LESS);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ZERO);
@@ -743,4 +914,22 @@ export class FpsGL {
     // textures de sprites oubliées
     if (this.frameNo % 120 === 0) for (const [t, e] of this.sprTex) if (this.frameNo - e.used > 600) { gl.deleteTexture(e.t); this.sprTex.delete(t); }
   }
+}
+
+// ── petites matrices 4×4 (colonnes, comme WebGL) ──
+type M4 = number[];
+const ident = (): M4 => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const translate = (x: number, y: number, z: number): M4 => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+const scaleM = (k: number): M4 => [k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1];
+const rotX = (a: number): M4 => { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]; };
+const rotY = (a: number): M4 => { const c = Math.cos(a), s = Math.sin(a); return [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]; };
+const rotZ = (a: number): M4 => { const c = Math.cos(a), s = Math.sin(a); return [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; };
+function mul(a: M4, b: M4): M4 {
+  const o = new Array(16).fill(0);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let v = 0;
+    for (let k = 0; k < 4; k++) v += a[k * 4 + r] * b[c * 4 + k];
+    o[c * 4 + r] = v;
+  }
+  return o;
 }
