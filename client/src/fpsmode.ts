@@ -934,7 +934,7 @@ export class FpsMode {
       if (c.t < 0.8) lights.push({ x: c.x, y: c.y, r: 2.5 * TILE, k: 0.8 * (1 - c.t / 0.8), color: 0xffe0a0 });
     }
     // Caisses et tonneaux : soulevés par la main du Maître (lueur violette) ou en vol, avec leur ombre au sol
-    sc.props.forEach((v) => {
+    sc.props.forEach((v, id) => {
       const sp = add(v.img, v.rx, v.ry, { z: v.z / TILE });
       if (!sp) return;
       const key = v.img.texture.key;
@@ -947,7 +947,8 @@ export class FpsMode {
       if (key === "candle" && sc.darkK < 0.5) lights.push({ x: v.rx, y: v.ry, r: 3 * TILE, k: flick, color: 0xffc070 });
       // en 3D : un vrai volume posé au sol (basculé par les coups, en vrille quand il vole)
       if (key === "barrel" || key === "crate" || key === "urn" || key === "candle") {
-        const h = seedOf(`${Math.round(v.rx / 8)},${Math.round(v.ry / 8)}`);
+        // cap tiré de l'identifiant (pas de la position : la caisse ne pivote plus au hasard pendant son vol)
+        const h = seedOf(id);
         if (v.z <= 3) sp.z = 0;
         sp.model = {
           kind: key, yaw: key === "crate" ? (h % 4) * Math.PI / 2 + ((h >> 3) % 7 - 3) * 0.05 : (h / 97) * Math.PI * 2,
