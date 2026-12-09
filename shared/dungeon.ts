@@ -736,7 +736,7 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
     }
   }
 
-  // 6) Coffres dans environ la moitié des autres salles, 3 dans la salle au trésor
+  // 6) Coffres dans environ la moitié des autres salles, un dans la salle au trésor
   const chests: { tx: number; ty: number }[] = [];
   rooms.forEach((r, i) => {
     if (i === entrance || i === heartRoom || isSpecial(i) || rnd() < 0.45) return;
@@ -746,13 +746,16 @@ function generatePlan(seed: number, biome: Biome, force = false, w = MAP_W, h = 
       c = { tx: ri(r.x + 1, r.x + r.w - 2), ty: ri(r.y + 1, r.y + r.h - 2) };
     if (planTiles[c.ty * w + c.tx] !== WALL && !nearChasm(new Grid(w, h, planTiles), c.tx, c.ty)) chests.push(c);
   });
-  for (const a of alcoves) if (planTiles[a.ty * w + a.tx] === FLOOR && !nearChasm(new Grid(w, h, planTiles), a.tx, a.ty) && !tileInRect(a.tx, a.ty, rooms[heartRoom], 2)) chests.push({ tx: a.tx, ty: a.ty });
+  // un seul coffre par endroit (09/12, Pierre en voyait 3 dans une pièce) : une alcôve près d'un coffre reste vide
+  const lone = (tx: number, ty: number) => chests.every((c) => Math.abs(c.tx - tx) + Math.abs(c.ty - ty) > 7);
+  for (const a of alcoves) if (planTiles[a.ty * w + a.tx] === FLOOR && !nearChasm(new Grid(w, h, planTiles), a.tx, a.ty) && !tileInRect(a.tx, a.ty, rooms[heartRoom], 2) && lone(a.tx, a.ty)) chests.push({ tx: a.tx, ty: a.ty });
   // un coffre repose toujours sur du sol sec
   const dry = () => { for (const c of chests) tiles[c.ty * w + c.tx] = FLOOR; };
   const tr = special.find((sp) => sp.kind === "treasure");
   if (tr) {
     const r = rooms[tr.room], c = roomCenter(r);
-    for (const dx of [-1, 0, 1]) chests.push({ tx: c.tx + dx * 2 >= r.x && c.tx + dx * 2 < r.x + r.w ? c.tx + dx * 2 : c.tx, ty: r.y + 1 });
+    // un seul coffre doré, au fond de la salle (il donne du rare ou du légendaire)
+    chests.push({ tx: c.tx, ty: r.y + 1 });
   }
 
   dry();
