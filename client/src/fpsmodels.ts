@@ -8,9 +8,10 @@
 // ─────────────────────────────────────────────────────────────
 
 /** Matières : le shader leur ajoute un motif (planches, cerclages, briques…). */
-export const MAT = { plain: 0, wood: 1, metal: 2, stone: 3, glow: 4, wax: 5, gold: 6, staves: 7, bricks: 8, ceramic: 9 } as const;
+export const MAT = { plain: 0, wood: 1, metal: 2, stone: 3, glow: 4, wax: 5, gold: 6, staves: 7, bricks: 8, ceramic: 9, crystal: 10, coins: 11 } as const;
 
-export type ModelKind = "chest" | "barrel" | "crate" | "urn" | "candle" | "lever";
+export type ModelKind = "chest" | "barrel" | "crate" | "urn" | "candle" | "lever" | "altar" | "fountain" | "fountainDry" | "well" | "heart" | "pedestal"
+  | "gold" | "sarcophagus" | "stalagmite" | "crystals" | "mushrooms" | "brazier" | "anvil" | "cart";
 
 /** Une pièce : triangles (x, y, z, nx, ny, nz lissée, r, g, b, matière), pivot et axe de son animation. */
 export interface PartMesh {
@@ -88,6 +89,10 @@ class Builder {
       this.tri([sec[0][0], y1, sec[0][1]], [sec[i][0], y1, sec[i][1]], [sec[i + 1][0], y1, sec[i + 1][1]], col, m, [0, 1, 0]);
     }
   }
+  /** Nombre de triangles posés (pour transformer après coup une sous-partie : cristal penché, roue…). */
+  get n() { return this.tris.length; }
+  /** Applique f aux sommets des triangles posés depuis from (orientation conservée si f est une rotation). */
+  xform(from: number, f: (p: V3) => V3) { for (let i = from; i < this.tris.length; i++) this.tris[i].p = this.tris[i].p.map(f) as V3[]; }
   build(anim?: PartMesh["anim"], pivot?: V3): PartMesh {
     // normales lissées : moyenne des faces qui se touchent en un même point (le contour reste fermé)
     const key = (p: V3) => `${Math.round(p[0] * 2000)},${Math.round(p[1] * 2000)},${Math.round(p[2] * 2000)}`;
@@ -239,8 +244,195 @@ function lever(): PartMesh[] {
   return [body, slot, h.build("handle", [0, 0, Hp + 0.02])];
 }
 
+const STONE_D = hex(0x7a7488), STONE_V = hex(0x8a7aa0), CLOTH = hex(0x9a2040), BONE = hex(0xd8ccb0);
+const rotAround = (ax: "x" | "y" | "z", a: number, c: V3) => (p: V3): V3 => {
+  const x = p[0] - c[0], y = p[1] - c[1], z = p[2] - c[2], co = Math.cos(a), si = Math.sin(a);
+  if (ax === "x") return [c[0] + x, c[1] + y * co - z * si, c[2] + y * si + z * co];
+  if (ax === "y") return [c[0] + x * co + z * si, c[1] + y, c[2] - x * si + z * co];
+  return [c[0] + x * co - y * si, c[1] + x * si + y * co, c[2] + z];
+};
+/** Flamme : losange lumineux (sa couleur vient de la flamme du modèle, uGlow). */
+function flame(b: Builder, x: number, y: number, z: number, r: number, h: number, col = hex(0xffc060)) {
+  b.lathe(x, y, [[0, z], [r, z + h * 0.35], [r * 0.55, z + h * 0.75], [0, z + h]], 4, col, MAT.glow, false, Math.PI / 4);
+}
+
+// Autel de l'épreuve (et autels du Maître) : marches, retable de pierre, niche lumineuse, flèches et chandelles
+function altar(): PartMesh[] {
+  const b = new Builder([0, 0, 0.3]);
+  b.box(-0.5, -0.34, 0, 0.5, 0.34, 0.07, STONE_D, MAT.stone);
+  b.box(-0.42, -0.24, 0.07, 0.42, 0.28, 0.14, STONE, MAT.stone);
+  // table drapée de rouge
+  b.box(-0.28, -0.16, 0.14, 0.28, 0.06, 0.36, STONE, MAT.bricks);
+  b.box(-0.12, -0.168, 0.12, 0.12, 0.068, 0.368, CLOTH, MAT.plain);
+  // retable à pignon
+  b.box(-0.26, 0.08, 0.14, 0.26, 0.24, 0.72, STONE_V, MAT.bricks);
+  b.prismY([[-0.28, 0.72], [0.28, 0.72], [0, 0.9]], 0.07, 0.25, STONE_V, MAT.stone);
+  b.box(-0.11, 0.072, 0.3, 0.11, 0.08, 0.62, hex(0xff60d0), MAT.glow);
+  // flèches
+  for (const s of [-1, 1]) {
+    b.box(s * 0.4 - 0.05, 0.06, 0.14, s * 0.4 + 0.05, 0.18, 0.56, STONE_V, MAT.stone);
+    b.lathe(s * 0.4, 0.12, [[0.06, 0.56], [0, 0.72]], 4, STONE_V, MAT.stone, false, Math.PI / 4);
+    b.lathe(s * 0.25, -0.2, [[0.022, 0.14], [0.022, 0.26]], 5, WAX, MAT.wax);
+    flame(b, s * 0.25, -0.2, 0.26, 0.02, 0.07);
+  }
+  return [b.build()];
+}
+
+function fountain(dry: boolean): PartMesh[] {
+  const b = new Builder([0, 0, 0.3]);
+  b.lathe(0, -0.05, [[0.46, 0], [0.47, 0.05], [0.44, 0.22], [0.38, 0.24], [0.36, 0.14]], 10, STONE, MAT.bricks, false);
+  b.lathe(0, -0.05, [[0.365, 0.14], [0, 0.14]], 10, dry ? STONE_D : hex(0x40c8ff), dry ? MAT.stone : MAT.glow, false);
+  // stèle à la croix, bec d'où coule l'eau
+  b.box(-0.26, 0.3, 0, 0.26, 0.44, 0.78, STONE_V, MAT.bricks);
+  b.prismY([[-0.28, 0.78], [0.28, 0.78], [0.18, 0.88], [-0.18, 0.88]], 0.28, 0.46, STONE_V, MAT.stone);
+  b.box(-0.025, 0.29, 0.52, 0.025, 0.3, 0.72, STONE_D, MAT.stone);
+  b.box(-0.08, 0.29, 0.62, 0.08, 0.3, 0.66, STONE_D, MAT.stone);
+  b.box(-0.04, 0.2, 0.44, 0.04, 0.3, 0.48, STONE_D, MAT.stone);
+  if (!dry) b.box(-0.025, 0.18, 0.14, 0.025, 0.22, 0.45, hex(0x90e8ff), MAT.glow);
+  return [b.build()];
+}
+
+function well(): PartMesh[] {
+  const b = new Builder([0, 0, 0.15]);
+  b.lathe(0, 0, [[0.34, 0], [0.35, 0.03], [0.35, 0.26], [0.33, 0.29]], 10, STONE, MAT.bricks, false);
+  b.lathe(0, 0, [[0.33, 0.29], [0.22, 0.29], [0.22, 0.12]], 10, STONE_D, MAT.stone, false);
+  b.lathe(0, 0, [[0.221, 0.16], [0, 0.16]], 10, hex(0x80b0ff), MAT.glow, false);
+  return [b.build()];
+}
+
+// Cœur du donjon : un cœur de cristal à facettes, enchaîné, qui tourne au-dessus du piédestal
+function heart(): PartMesh[] {
+  const b = new Builder([0, 0, 0]);
+  const pts: [number, number][] = [];
+  const N = 18;
+  for (let i = 0; i < N; i++) {
+    const t = (i / N) * Math.PI * 2;
+    const x = 16 * Math.sin(t) ** 3, z = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+    pts.push([x * 0.019, z * 0.019]);
+  }
+  const zc = -0.03, col = hex(0xff5a9a);
+  for (let i = 0; i < N; i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % N];
+    for (const s of [-1, 1]) b.tri([0, s * 0.15, zc], [ax, s * 0.05, az], [bx, s * 0.05, bz], col, MAT.crystal, [0, s, 0]);
+    b.quad([ax, -0.05, az], [bx, -0.05, bz], [bx, 0.05, bz], [ax, 0.05, az], col, MAT.crystal, [(ax + bx) / 2, 0, (az + bz) / 2 - zc]);
+  }
+  const heartM = b.build();
+  // chaînes en travers
+  const c = new Builder([0, 0, 0]);
+  for (const s of [-1, 1]) {
+    const k = c.n;
+    for (let i = -3; i <= 3; i++) c.box(i * 0.07 - 0.025, -0.17, -0.02, i * 0.07 + 0.025, 0.17, 0.02, IRON_L, MAT.metal);
+    c.xform(k, rotAround("y", s * 0.6, [0, 0, 0]));
+  }
+  return [heartM, c.build()];
+}
+function pedestal(): PartMesh[] {
+  const b = new Builder([0, 0, 0.12]);
+  b.lathe(0, 0, [[0.5, 0], [0.5, 0.06], [0.42, 0.08], [0.36, 0.1], [0.36, 0.22], [0.44, 0.24], [0.44, 0.28]], 10, STONE_V, MAT.bricks);
+  b.lathe(0, 0, [[0.38, 0.285], [0, 0.285]], 10, hex(0xd02040), MAT.glow, false);
+  return [b.build()];
+}
+
+function gold(): PartMesh[] {
+  const b = new Builder([0, 0, 0.04]);
+  b.lathe(0, 0, [[0.24, 0], [0.2, 0.04], [0.12, 0.08], [0, 0.1]], 7, GOLD, MAT.coins, false);
+  for (const [x, y, a] of [[0.17, 0.08, 0.4], [-0.15, -0.1, -0.3], [0.05, -0.18, 1]]) {
+    const k = b.n;
+    b.lathe(x, y, [[0.045, 0], [0.045, 0.012]], 6, GOLD, MAT.gold);
+    b.xform(k, rotAround("x", a * 0.4, [x, y, 0]));
+  }
+  return [b.build()];
+}
+
+function sarcophagus(): PartMesh[] {
+  const b = new Builder([0, 0, 0.2]);
+  b.box(-0.42, -0.2, 0, 0.42, 0.2, 0.3, STONE_D, MAT.bricks);
+  b.box(-0.45, -0.23, 0.3, 0.45, 0.23, 0.35, STONE, MAT.stone);
+  b.prismY([[-0.42, 0.35], [0.42, 0.35], [0.38, 0.4], [-0.38, 0.4]], -0.2, 0.2, STONE, MAT.stone);
+  b.box(-0.03, -0.12, 0.4, 0.03, 0.12, 0.42, BONE, MAT.stone);
+  b.box(-0.18, -0.03, 0.4, 0.22, 0.03, 0.42, BONE, MAT.stone);
+  return [b.build()];
+}
+
+function stalagmite(): PartMesh[] {
+  const b = new Builder([0, 0, 0.2]);
+  b.lathe(0, 0, [[0.13, 0], [0.1, 0.15], [0.06, 0.34], [0, 0.56]], 6, STONE_V, MAT.stone);
+  b.lathe(0.14, 0.06, [[0.07, 0], [0.04, 0.1], [0, 0.22]], 5, STONE_D, MAT.stone);
+  return [b.build()];
+}
+
+function crystals(): PartMesh[] {
+  const b = new Builder([0, 0, 0.15]);
+  b.lathe(0, 0, [[0.22, 0], [0.16, 0.08], [0, 0.1]], 6, hex(0x5a4a78), MAT.stone);
+  const C = hex(0x70e8ff);
+  for (const [x, y, h, r, ax, ay] of [[0, 0, 0.5, 0.06, 0, 0], [0.1, 0.03, 0.34, 0.045, 0.45, 0.1], [-0.1, -0.02, 0.38, 0.05, -0.4, 0.2], [0.02, -0.1, 0.26, 0.04, 0.1, -0.5]]) {
+    const k = b.n;
+    b.lathe(x, y, [[r, 0.03], [r, 0.03 + h * 0.75], [0, 0.03 + h]], 6, C, MAT.crystal);
+    b.xform(k, rotAround("y", ax, [x, y, 0.05]));
+    b.xform(k, rotAround("x", ay, [x, y, 0.05]));
+  }
+  return [b.build()];
+}
+
+function mushrooms(): PartMesh[] {
+  const b = new Builder([0, 0, 0.12]);
+  for (const [x, y, h, r] of [[0, 0, 0.3, 0.13], [0.14, 0.06, 0.18, 0.08], [-0.12, 0.05, 0.14, 0.07]]) {
+    b.lathe(x, y, [[r * 0.28, 0], [r * 0.22, h]], 6, BONE, MAT.stone);
+    b.lathe(x, y, [[r * 0.3, h - 0.01], [r, h + r * 0.25], [r * 0.7, h + r * 0.6], [0, h + r * 0.75]], 7, hex(0xff8ad0), MAT.crystal);
+  }
+  return [b.build()];
+}
+
+function brazier(): PartMesh[] {
+  const b = new Builder([0, 0, 0.25]);
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2, x = Math.cos(a) * 0.1, y = Math.sin(a) * 0.1;
+    const k = b.n;
+    b.box(x - 0.015, y - 0.015, 0, x + 0.015, y + 0.015, 0.34, IRON, MAT.metal);
+    b.xform(k, (p) => [p[0] + Math.cos(a) * (0.34 - p[2]) * 0.25, p[1] + Math.sin(a) * (0.34 - p[2]) * 0.25, p[2]]);
+  }
+  b.lathe(0, 0, [[0.04, 0.3], [0.17, 0.38], [0.19, 0.44]], 8, IRON_L, MAT.metal);
+  b.lathe(0, 0, [[0.17, 0.42], [0, 0.42]], 8, hex(0xff6020), MAT.glow, false);
+  const body = b.build();
+  const f = new Builder([0, 0, 0.6]);
+  flame(f, 0, 0, 0.42, 0.12, 0.3, hex(0xffa040));
+  flame(f, 0.06, 0.03, 0.42, 0.06, 0.18, hex(0xffd070));
+  flame(f, -0.06, -0.02, 0.42, 0.06, 0.2, hex(0xff7030));
+  return [body, f.build()];
+}
+
+function anvil(): PartMesh[] {
+  const b = new Builder([0, 0, 0.2]);
+  b.lathe(0, 0, [[0.15, 0], [0.14, 0.22]], 8, WOOD_B, MAT.staves);
+  b.box(-0.07, -0.05, 0.22, 0.07, 0.05, 0.28, IRON, MAT.metal);
+  b.box(-0.16, -0.07, 0.28, 0.11, 0.07, 0.36, IRON, MAT.metal);
+  b.prismY([[0.11, 0.36], [0.11, 0.29], [0.26, 0.34], [0.26, 0.36]], -0.04, 0.04, IRON, MAT.metal);
+  return [b.build()];
+}
+
+function cart(): PartMesh[] {
+  const b = new Builder([0, 0, 0.25]);
+  b.prismY([[-0.3, 0.42], [-0.22, 0.12], [0.22, 0.12], [0.3, 0.42]], -0.2, 0.2, hex(0x5a3a28), MAT.wood);
+  for (const z of [0.2, 0.36]) b.box(-0.29, -0.215, z, 0.29, 0.215, z + 0.03, IRON, MAT.metal);
+  for (const [x, y] of [[-0.16, -0.21], [0.16, -0.21], [-0.16, 0.21], [0.16, 0.21]]) {
+    const k = b.n;
+    b.lathe(x, 0, [[0.09, -0.025], [0.09, 0.025]], 8, IRON, MAT.metal);
+    // roue : cylindre couché (rotation, l'orientation des faces est conservée), puis posée au bord du chariot
+    b.xform(k, rotAround("x", Math.PI / 2, [x, 0, 0]));
+    b.xform(k, (p) => [p[0], p[1] + y, p[2] + 0.09]);
+  }
+  // minerai rougeoyant
+  for (const [x, y, s] of [[-0.1, 0, 0.08], [0.05, 0.06, 0.07], [0.12, -0.07, 0.06], [-0.02, -0.08, 0.06]]) b.box(x - s, y - s, 0.4, x + s, y + s, 0.4 + s * 1.2, hex(0xff6020), MAT.glow);
+  return [b.build()];
+}
+
 let cache: Record<ModelKind, PartMesh[]> | null = null;
 export function modelMeshes(): Record<ModelKind, PartMesh[]> {
-  if (!cache) cache = { chest: chest(), barrel: barrel(), crate: crate(), urn: urn(), candle: candle(), lever: lever() };
+  if (!cache) cache = {
+    chest: chest(), barrel: barrel(), crate: crate(), urn: urn(), candle: candle(), lever: lever(),
+    altar: altar(), fountain: fountain(false), fountainDry: fountain(true), well: well(), heart: heart(), pedestal: pedestal(),
+    gold: gold(), sarcophagus: sarcophagus(), stalagmite: stalagmite(), crystals: crystals(), mushrooms: mushrooms(),
+    brazier: brazier(), anvil: anvil(), cart: cart(),
+  };
   return cache;
 }

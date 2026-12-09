@@ -17,6 +17,7 @@ import { fpWeapon } from "./weapons";
 import { FP_ART, artAttack, artDir, seedOf, artFp, artDeath, artHurt, artHurtSide, artKick, artDown, KICK_ANIM_T } from "./art";
 import { fxZ } from "./vfx";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
+import type { ModelKind } from "./fpsmodels";
 import { PIXEL_FONT } from "./fonts";
 import { settings } from "./settings";
 import { play } from "./sfx";
@@ -28,6 +29,13 @@ const wrap = (a: number) => Phaser.Math.Angle.Wrap(a);
 const LOW_H = 225;                 // hauteur de la vue basse résolution (pixels)
 const SENS = 0.0026;               // radians par pixel de souris (× réglage)
 const TURN = 3.4;                  // radians/s aux flèches
+/** Décors debout (images PixelLab) rendus en volumes dans la vue 3D. */
+const EXTRA_MODELS: Record<string, ModelKind> = {
+  pedestal: "pedestal", "deco-sarcophage": "sarcophagus", "deco-candelabre": "candle", "deco-cristaux": "crystals", "deco-stalagmite": "stalagmite",
+  "deco-champignons": "mushrooms", "deco-brasero": "brazier", "deco-enclume": "anvil", "deco-wagonnet": "cart",
+};
+/** Simple décor (on n'interagit pas avec) : contour plus fin et violet sombre ; le noir épais reste aux objets à actionner. */
+const DECOR_EDGE = { outline: 0x1c1228, ow: 1.3 };
 const PITCH_MAX = 0.6;             // regard vertical maximal (radians, ≈ 34° vers le haut ou le bas)
 
 /** Éclat (étincelle, os, sang) projeté dans le monde : petit sprite soumis à la gravité. */
@@ -862,10 +870,11 @@ export class FpsMode {
       // un coffre se repère de loin : petite lueur autour et reflets (dessinés par l'interface)
       if (sp && img.texture.key === "chest") {
         // un peu plus petit qu'un monstre : on ne confond pas un coffre avec un ennemi
-        sp.size = Math.min(0.62, Math.max(0.42, (sp.size ?? 0.5) * 0.78));
+        // nettement plus petit qu'un monstre (09/12) : on ne confond pas un coffre avec un ennemi
+        sp.size = Math.min(0.44, Math.max(0.3, (sp.size ?? 0.5) * 0.56));
         lights.push({ x: img.x, y: img.y, r: 2 * TILE, k: 0.45 });
         // en 3D : un vrai coffre posé au sol, dos au mur, cerné de noir (doré à portée de main)
-        const yaw = this.faceYaw(img.x, img.y), scale = Math.abs(img.scaleY) * 0.95;
+        const yaw = this.faceYaw(img.x, img.y), scale = 0.66 * (1 + (Math.abs(img.scaleY) - 1) * 0.5);
         sp.z = 0; sp.lit = 0.5;
         sp.model = { kind: "chest", yaw, scale, outline: this.reachOutline(img.x, img.y, cx, cy) };
         chestNow.set(img.name || `${img.x},${img.y}`, { x: img.x, y: img.y, yaw, scale, tint: sp.tint, tex: sp.tex });
@@ -957,10 +966,27 @@ export class FpsMode {
         }
       }
       if (sp && v.img.texture.key === "gold") sp.size = 0.35;
+      // salles spéciales en volumes : autel, fontaine, puits, tas d'or
+      if (sp && f) {
+        const key = v.img.texture.key;
+        const kind = key === "altar" || key === "altar_used" ? "altar" : key === "fountain" ? "fountain" : key === "fountain_dry" ? "fountainDry"
+          : key === "well" ? "well" : key === "gold" ? "gold" : null;
+        if (kind) {
+          sp.x = f.x; sp.y = f.y; sp.z = 0;
+          sp.model = {
+            kind, yaw: kind === "well" || kind === "gold" ? this.hashYaw(f.x, f.y) : this.faceYaw(f.x, f.y, true),
+            glow: kind === "altar" ? (key === "altar_used" ? 0x403040 : 0xffffff) : kind === "well" ? (f.v >= 1 ? 0xffffff : 0x506080) : undefined,
+          };
+        }
+      }
       if (sp && f?.kind === "well") { lights.push({ x: f.x, y: f.y, r: (f.v >= 1 ? 3.5 : 2) * TILE, k: f.v >= 1 ? 0.6 : 0.3 }); }
       if (f?.kind === "lever" && f.v < 2 && near(f.x, f.y, 24)) this.beams.push({ x: f.x, y: f.y });
       // mobilier des salles (tombeaux, braseros, étagères…) : un peu plus petit que les monstres
-      for (const d of v.deco) { const ds = add(d); if (ds?.size) ds.size *= 0.8; }
+      for (const d of v.deco) {
+        const ds = add(d);
+        if (ds?.size) ds.size *= 0.8;
+        if (ds && d.texture.key === "gold") { ds.z = 0; ds.model = { kind: "gold", yaw: this.hashYaw(d.x, d.y), scale: Math.abs(d.scaleX), ...DECOR_EDGE }; }
+      }
       if (v.glow.visible && near(v.glow.x, v.glow.y)) lights.push({ x: v.glow.x, y: v.glow.y, r: v.glow.displayWidth / 2, k: 0.5 * v.glow.alpha });
     });
     // Salles annexées : l'autel du Maître luit à la couleur de sa fonction ; cercle de purification au sol
@@ -968,7 +994,11 @@ export class FpsMode {
       const a = s.annexes?.get(id);
       if (!a) return;
       const sp = add(v.img);
-      if (sp) sp.size = 0.8;
+      if (sp) {
+        sp.size = 0.8;
+        sp.x = a.x; sp.y = a.y; sp.z = 0; delete sp.tint;
+        sp.model = { kind: "altar", yaw: this.faceYaw(a.x, a.y, true), glow: (v.img as any).tintTopLeft ?? 0xb060ff };
+      }
       if (a.v >= 2) {
         // salle purifiée : braseros dorés aux quatre coins et cercle sacré au sol, lisibles de loin
         lights.push({ x: a.x, y: a.y, r: 3.5 * TILE, k: 0.7 });
@@ -988,7 +1018,14 @@ export class FpsMode {
       // le cœur flotte au-dessus de son piédestal (chambre du cœur, 08/12)
       const hx = s.heart?.x ?? sc.heartImg.x, hy = s.heart?.y ?? sc.heartImg.y;
       const sp = add(sc.heartImg, hx, hy, { z: 0.4 });
-      if (sp) { sp.size = 1.0; sp.bright = true; }
+      if (sp) {
+        sp.size = 1.0; sp.bright = true;
+        // cœur de cristal à facettes qui tourne lentement et bat au-dessus du piédestal
+        const tt = sc.time.now / 1000, beat = Math.max(0, Math.sin(tt * 5)) ** 6;
+        sp.z = 0.84 + 0.04 * Math.sin(tt * 1.6); sp.lit = 0.9;
+        // tourné vers nous, il oscille (de profil il ne se lirait plus)
+        sp.model = { kind: "heart", yaw: Math.atan2(cx - hx, -(cy - hy)) + 0.5 * Math.sin(tt * 0.9), scale: 1.5 * (1 + 0.08 * beat) };
+      }
       if (sc.heartImg.visible) lights.push({ x: hx, y: hy, r: 6 * TILE, k: 0.9 });
       // cercle de runes au sol
       if (near(hx, hy, 14)) {
@@ -1002,6 +1039,17 @@ export class FpsMode {
       if (!e.img.active) continue;
       const sp = add(e.img, e.gx, e.gy, { z: e.z?.() ?? 0 });
       if (sp && e.size) sp.size = e.size;
+      // piédestal du cœur et décors debout des lieux : en volumes
+      const mk = sp ? EXTRA_MODELS[e.img.texture.key] : undefined;
+      if (sp && mk) {
+        sp.z = 0;
+        const flick = 0.5 + 0.5 * Math.sin(sc.time.now / 70 + e.gx);
+        sp.model = {
+          kind: mk, yaw: mk === "pedestal" || mk === "stalagmite" || mk === "crystals" || mk === "mushrooms" ? this.hashYaw(e.gx, e.gy) : this.faceYaw(e.gx, e.gy),
+          glow: mk === "brazier" || mk === "candle" ? (flick > 0.5 ? 0xffe0a0 : 0xffb060) : undefined,
+          ...(mk === "pedestal" ? {} : DECOR_EDGE),
+        };
+      }
       // ombre de contact : le décor pose au sol au lieu de flotter (retour de test du 08/12)
       if (sp && e.shadow) decals.push({ x: e.gx, y: e.gy, r: e.shadow, color: 0x000000, a: 0.55 });
     }
@@ -1126,14 +1174,16 @@ export class FpsMode {
 
   /** Levier sur son piédestal (5 positions de la manette) : pommeau rouge avant, vert une fois actionné. */
   /** Cap d'un objet posé : dos au mur voisin s'il y en a un, sinon une orientation fixe tirée de sa position. */
-  private faceYaw(x: number, y: number) {
+  private faceYaw(x: number, y: number, south = false) {
     const g = this.sc.grid!, tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
     let fx = 0, fy = 0;
     for (const [nx, ny] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (g.tileAt(tx + nx, ty + ny) === WALL) { fx -= nx; fy -= ny; }
-    if (fx === 0 && fy === 0) { const k = (tx * 7 + ty * 13) & 3; fx = [0, 1, 0, -1][k]; fy = [1, 0, -1, 0][k]; }
+    if (fx === 0 && fy === 0) { const k = south ? 0 : (tx * 7 + ty * 13) & 3; fx = [0, 1, 0, -1][k]; fy = [1, 0, -1, 0][k]; }
     if (fx !== 0 && fy !== 0) fy = 0;
     return Math.atan2(fx, -fy);
   }
+  /** Orientation fixe tirée de la position (objets posés au milieu d'une salle). */
+  private hashYaw(x: number, y: number) { return (seedOf(`${Math.round(x / 4)},${Math.round(y / 4)}`) / 97) * Math.PI * 2; }
   /** Contour d'un objet à actionner : noir, doré qui pulse quand on est à portée. */
   private reachOutline(x: number, y: number, cx: number, cy: number, r = 1.4 * TILE): number | undefined {
     if (Math.hypot(x - cx, y - cy) > r) return undefined;

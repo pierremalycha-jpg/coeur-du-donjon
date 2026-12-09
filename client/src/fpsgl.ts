@@ -339,6 +339,12 @@ void main() {
     c *= 0.9 + 0.18 * hash(vL * 50.0);
   } else if (m == ${MAT.wax}) {
     k = max(k, 0.75);
+  } else if (m == ${MAT.crystal}) {
+    // cristal (cœur, cristaux, champignons) : lumineux par lui-même, facettes contrastées
+    k = max(k, 0.85);
+  } else if (m == ${MAT.coins}) {
+    float h = hash(vL * 55.0);
+    c *= h > 0.8 ? 1.35 : 0.75 + 0.3 * h;
   }
   // ombrage plat par facette, façon PS1 : face tournée vers la lanterne plus claire, dessus éclairé
   vec3 N = normalize(cross(dFdx(vPos), dFdy(vPos)));
@@ -347,7 +353,8 @@ void main() {
   float lam = max(0.0, dot(N, L));
   // lumière venue d'en haut (le dessus des objets ressort) + un peu de la lanterne : les volumes se lisent
   k *= 0.3 + 0.45 * lam + 0.45 * max(0.0, N.z) + 0.12 * max(0.0, dot(N, vec3(0.6, -0.5, 0.62)));
-  if (m == ${MAT.metal} || m == ${MAT.gold}) c += c * pow(lam, 10.0) * 1.2;
+  if (m == ${MAT.metal} || m == ${MAT.gold} || m == ${MAT.coins}) c += c * pow(lam, 10.0) * 1.2;
+  if (m == ${MAT.crystal}) c += vec3(0.5) * pow(lam, 6.0);
   c += (1.0 - c) * uFlash;
   o = vec4(mixk(c * sh.rgb, k), 0.0);
 }`;

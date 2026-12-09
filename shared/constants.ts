@@ -92,7 +92,7 @@ export const ROOMS = {
   // Autel du pacte : rester 1 s dessus → +25 % de dégâts définitifs, mais maudit 12 s. Usage unique.
   altar: { radius: 1.1 * TILE, activate: 1.0, dmgMult: 1.25, curse: 12 },
   // Salle au trésor : 3 coffres, gardés par des monstres présents dès l'ouverture des portes
-  treasure: { chests: 3, guards: ["brute", "archer", "grunt"] as const },
+  treasure: { chests: 1, guards: ["brute", "archer", "grunt"] as const },
   // Bibliothèque : lire le grimoire (1 s) donne un sort à 3 charges (touche F). Une fois par héros.
   library: { radius: 1.2 * TILE, activate: 1.0, charges: 3 },
   // Forge : rester 1,5 s à l'enclume améliore l'arme (+1 niveau). Une fois par héros.
