@@ -16,6 +16,8 @@ import type { Tex } from "./fps";
 
 /** Profondeur des gouffres et des bassins (tuiles). */
 const PIT = 2.6;
+/** Hauteur (et avancée) du pan de voûte biseauté entre mur et plafond. */
+const VB = 0.32;
 const LIQ = 0.12;
 
 /** Ce que FpsView passe pour construire le décor d'un lieu. */
@@ -75,7 +77,8 @@ layout(location=1) in vec2 aUv;
 layout(location=2) in vec4 aInfo;   // couche de texture, genre, normale x, normale y
 layout(location=3) in float aE;
 uniform vec3 uCam; uniform vec2 uDir; uniform vec4 uProj;   // pl, ytMin, ytR, (rien)
-out vec3 vPos; out vec2 vUv; flat out float vLayer; flat out int vKind; flat out vec2 vN; out float vE;
+uniform vec2 uSnap;   // grille d'accrochage des sommets (demi-taille du tampon en pixels)
+out vec3 vPos; out vec3 vUvW; flat out float vLayer; flat out int vKind; flat out vec2 vN; out float vE;
 vec4 project(vec3 p) {
   vec2 o = p.xy - uCam.xy;
   float lat = -uDir.y * o.x + uDir.x * o.y, d = uDir.x * o.x + uDir.y * o.y;
@@ -83,8 +86,13 @@ vec4 project(vec3 p) {
   return vec4(lat / uProj.x, -(2.0 * ((uCam.z - p.z) - uProj.y * d) / uProj.z - d), d * (f + n) / (f - n) - 2.0 * f * n / (f - n), d);
 }
 void main() {
-  vPos = aPos; vUv = aUv; vLayer = aInfo.x; vKind = int(aInfo.y + 0.5); vN = aInfo.zw; vE = aE;
-  gl_Position = project(aPos);
+  vPos = aPos; vLayer = aInfo.x; vKind = int(aInfo.y + 0.5); vN = aInfo.zw; vE = aE;
+  vec4 c = project(aPos);
+  // PS1 : sommets accrochés à la grille des pixels (léger tremblement des polygones)…
+  if (c.w > 0.05) { vec2 n = floor(c.xy / c.w * uSnap + 0.5) / uSnap; c.xy = n * c.w; }
+  // … et textures plaquées sans correction de perspective (elles « ondulent » sur les grands polygones)
+  vUvW = vec3(aUv * c.w, c.w);
+  gl_Position = c;
 }`;
 
 /** Éclairage commun : lanterne du héros + lumières des torches, de la lave et des sorts (carte par tuile, lissée). */
@@ -106,17 +114,18 @@ vec3 mixk(vec3 c, float k) {
 
 const FS_WORLD = `#version 300 es
 precision highp float; precision highp sampler2DArray;
-in vec3 vPos; in vec2 vUv; flat in float vLayer; flat in int vKind; flat in vec2 vN; in float vE;
+in vec3 vPos; in vec3 vUvW; flat in float vLayer; flat in int vKind; flat in vec2 vN; in float vE;
 uniform sampler2DArray uTex; uniform vec3 uCam; uniform vec2 uDir; uniform float uT;
 uniform vec4 uAnim;   // eau : base, nombre ; lave : base, nombre
 uniform float uDoor; uniform vec3 uAbyss; uniform vec3 uRim; uniform vec3 uBank; uniform float uPit;
 ${SHADE}
 out vec4 o;
 void main() {
+  vec2 vUv = vUvW.xy / vUvW.z;
   float d = dot(vPos.xy - uCam.xy, uDir);
   vec4 sh = shadeAt(d, vPos.xy + vN * 0.5);
   float k = sh.a;
-  bool wall = vKind == 2 || vKind == 5;
+  bool wall = vKind == 2 || vKind == 5 || vKind == 12;
   if (d > uVis * 1.05 && !(wall && gL > 0.12 && d < uVis * 3.0)) { o = vec4(uFog, 1.0); return; }
   vec3 c; bool bright = false;
   if (vKind == 3) c = texture(uTex, vec3(vUv, uAnim.x + mod(floor(uT * 6.0), uAnim.y))).rgb;
@@ -135,9 +144,16 @@ void main() {
     vec4 t = texture(uTex, vec3(vUv, vLayer));
     if (vKind == 10 && t.a < 0.5) discard;
     c = t.rgb;
+    if (vKind == 12) c *= 0.72;                          // plinthes et corniches : pierre plus sombre
+    if (vKind == 13) c = c * vec3(0.62, 0.42, 0.3) + vec3(0.05, 0.03, 0.02);   // poutres de bois
   }
-  if (vKind == 1) k *= 0.55;
-  if (wall && abs(vN.y) > 0.5) k *= 0.78;
+  if (vKind == 1 || vKind == 13) k *= 0.6;
+  // ombrage par facette (normale du triangle) : les volumes et les polygones se lisent, comme sur PS1
+  if (wall || vKind == 8 || vKind == 13) {
+    vec3 N = normalize(cross(dFdx(vPos), dFdy(vPos)));
+    vec3 L = normalize(uCam - vPos);
+    k *= 0.3 + 0.85 * abs(dot(N, L));
+  }
   vec3 col = bright ? c : c * sh.rgb;
   col = mixk(col, bright ? 1.0 : k);
   // parois d'un gouffre : elles plongent dans le noir du vide
@@ -373,11 +389,11 @@ export class FpsGL {
       gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, S, S, layers.length, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
       gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
       // textures lisses : filtrage bilinéaire et mipmaps (le décor ne « fourmille » plus au loin)
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      // texels nets de près (PS1), mipmaps au loin pour éviter le fourmillement
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
-      if (this.aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, this.aniso, 4);
     }
     // ── géométrie ──
     const g = lv.grid, gw = g.w, gh = g.h, T = g.tiles, H = lv.wallH;
@@ -393,15 +409,46 @@ export class FpsGL {
     const open = (t: number) => t !== WALL && t !== CHASM;
     const floorL = lv.floors.map(L), wallL = lv.walls.map(L), ceilL = L(lv.ceil), barsL = L(lv.bars);
     const N4: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-    // face verticale sur le bord (tx,ty)→voisin (nx,ny), vue depuis le voisin ; de z0 à z1
-    const face = (tx: number, ty: number, nx: number, ny: number, z0: number, z1: number, layer: number, kind: number, vScale = 1) => {
-      // arête commune : du coin gauche au coin droit, vu depuis le voisin (qui regarde vers -n)
-      const cx = tx + 0.5 + nx * 0.5, cy = ty + 0.5 + ny * 0.5;
+    // relief des murs : bosses déterministes (mêmes pour un sommet partagé)
+    const bumpAt = (x: number, y: number, z: number) => {
+      let h = (Math.round(x * 8) * 73856093) ^ (Math.round(y * 8) * 19349663) ^ (Math.round(z * 8) * 83492791);
+      h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); h ^= h >>> 15;
+      return ((h >>> 0) % 1000) / 1000 - 0.5;
+    };
+    // face verticale sur le bord (tx,ty)→voisin (nx,ny), vue depuis le voisin ; de z0 à z1.
+    // Découpée en petits polygones (bossus si bump) : murs de pierre irréguliers façon MediEvil.
+    const face = (tx: number, ty: number, nx: number, ny: number, z0: number, z1: number, layer: number, kind: number, vScale = 1, bump = 0, off = 0) => {
+      const cx = tx + 0.5 + nx * (0.5 + off), cy = ty + 0.5 + ny * (0.5 + off);
       const rx = ny, ry = -nx;   // droite de celui qui regarde la face
+      const ax = cx - rx * 0.5, ay = cy - ry * 0.5;
+      const ua = ax * rx + ay * ry;
+      const nu = bump ? 3 : 1, nv = bump ? Math.max(2, Math.round((z1 - z0) / 0.45)) : 1;
+      const b = V.length / 10;
+      for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+        const u = i / nu, z = z1 + (z0 - z1) * j / nv;
+        let x = ax + rx * u, y = ay + ry * u;
+        if (bump && i > 0 && i < nu && j > 0 && j < nv) { let k = bumpAt(x, y, z) * bump; if (k > 0) k *= 0.4; x += nx * k; y += ny * k; }
+        V.push(x, y, z, ua + u, (H - z) * vScale, layer, kind, nx, ny, 0);
+      }
+      for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+        const q = b + j * (nu + 1) + i;
+        // diagonales alternées : les facettes accrochent la lumière différemment
+        if ((i + j) & 1) I.push(q, q + 1, q + nu + 2, q, q + nu + 2, q + nu + 1);
+        else I.push(q, q + 1, q + nu + 1, q + 1, q + nu + 2, q + nu + 1);
+      }
+    };
+    // bande horizontale le long d'un bord (dessus d'une plinthe, dessous d'une corniche)
+    const ledge = (tx: number, ty: number, nx: number, ny: number, z: number, depth: number, layer: number, kind: number) => {
+      const cx = tx + 0.5 + nx * 0.5, cy = ty + 0.5 + ny * 0.5, rx = ny, ry = -nx;
       const ax = cx - rx * 0.5, ay = cy - ry * 0.5, bx = cx + rx * 0.5, by = cy + ry * 0.5;
-      const ua = ax * rx + ay * ry, ub = ua + 1;
-      const va = (H - z1) * vScale, vb = (H - z0) * vScale;
-      quad([[ax, ay, z1], [bx, by, z1], [bx, by, z0], [ax, ay, z0]], [[ua, va], [ub, va], [ub, vb], [ua, vb]], layer, kind, nx, ny);
+      quad([[ax, ay, z], [bx, by, z], [bx + nx * depth, by + ny * depth, z], [ax + nx * depth, ay + ny * depth, z]],
+        [[ax, ay], [bx, by], [bx + nx * depth, by + ny * depth], [ax + nx * depth, ay + ny * depth]], layer, kind, nx, ny);
+    };
+    // sol ou plafond découpé (2×2 : la texture ondule moins sous les pieds)
+    const flat = (tx: number, ty: number, z: number, layer: number, kind: number, n: number) => {
+      const b = V.length / 10;
+      for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) V.push(tx + i / n, ty + j / n, z, tx + i / n, ty + j / n, layer, kind, 0, 0, 0);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const q = b + j * (n + 1) + i; I.push(q, q + 1, q + n + 2, q, q + n + 2, q + n + 1); }
     };
     for (let ty = 0; ty < gh; ty++) for (let tx = 0; tx < gw; tx++) {
       const t = T[ty * gw + tx];
@@ -413,13 +460,55 @@ export class FpsGL {
           if (nt === WALL) continue;
           const z0 = nt === CHASM ? -PIT : liquid(nt) ? -LIQ : 0;
           if (door) face(tx, ty, nx, ny, 0, H, 0, 5, 1 / H);
-          else face(tx, ty, nx, ny, z0, H, wl, 2);
+          else {
+            face(tx, ty, nx, ny, z0, H - VB, wl, 2, 1, 0.34);
+            // pilastre (demi-colonne) une case sur trois le long des murs droits : rythme les salles
+            {
+              const rx = ny, ry = -nx;
+              const straight = at(tx + rx, ty + ry) === WALL && at(tx - rx, ty - ry) === WALL
+                && open(at(tx + rx + nx, ty + ry + ny)) && open(at(tx - rx + nx, ty - ry + ny));
+              if (straight && ((tx * rx + ty * ry) % 3 + 3) % 3 === 0 && z0 === 0) {
+                const cx = tx + 0.5 + nx * 0.5, cy = ty + 0.5 + ny * 0.5, hw = 0.17, dp = 0.16, top = H - VB * 0.5;
+                const ua = cx * rx + cy * ry;
+                const P = (u: number, o: number, z: number) => [cx + rx * u + nx * o, cy + ry * u + ny * o, z];
+                quad([P(-hw, dp, top), P(hw, dp, top), P(hw, dp, 0), P(-hw, dp, 0)], [[ua - hw, H - top], [ua + hw, H - top], [ua + hw, H], [ua - hw, H]], wl, 12, nx, ny);
+                quad([P(-hw, 0, top), P(-hw, dp, top), P(-hw, dp, 0), P(-hw, 0, 0)], [[0, H - top], [dp, H - top], [dp, H], [0, H]], wl, 12, nx, ny);
+                quad([P(hw, dp, top), P(hw, 0, top), P(hw, 0, 0), P(hw, dp, 0)], [[0, H - top], [dp, H - top], [dp, H], [0, H]], wl, 12, nx, ny);
+                quad([P(-hw, 0, top), P(hw, 0, top), P(hw, dp, top), P(-hw, dp, top)], [[0, 0], [1, 0], [1, dp], [0, dp]], wl, 12, nx, ny);
+              }
+            }
+            // voûte biseautée : un pan incliné relie le haut du mur au plafond
+            {
+              const cx = tx + 0.5 + nx * 0.5, cy = ty + 0.5 + ny * 0.5, rx = ny, ry = -nx;
+              const ax = cx - rx * 0.5, ay = cy - ry * 0.5, bx = cx + rx * 0.5, by = cy + ry * 0.5;
+              // les pans voisins se rejoignent en onglet dans les coins rentrants
+              const inA = at(tx - rx + nx, ty - ry + ny) === WALL ? VB : 0, inB = at(tx + rx + nx, ty + ry + ny) === WALL ? VB : 0;
+              const ua = ax * rx + ay * ry;
+              quad([[ax + nx * VB + rx * inA, ay + ny * VB + ry * inA, H], [bx + nx * VB - rx * inB, by + ny * VB - ry * inB, H], [bx, by, H - VB], [ax, ay, H - VB]],
+                [[ua + inA, 0], [ua + 1 - inB, 0], [ua + 1, VB * 1.4], [ua, VB * 1.4]], wl, 12, nx, ny);
+            }
+            if (z0 === 0) { face(tx, ty, nx, ny, 0, 0.11, wl, 12, 1, 0, 0.05); ledge(tx, ty, nx, ny, 0.11, 0.05, wl, 12); }
+          }
           if (door && z0 < 0) face(tx, ty, nx, ny, z0, 0, wl, 2);
         }
         continue;
       }
       // plafond
-      quad([[tx, ty, H], [tx + 1, ty, H], [tx + 1, ty + 1, H], [tx, ty + 1, H]], [[tx, ty], [tx + 1, ty], [tx + 1, ty + 1], [tx, ty + 1]], ceilL, 1, 0, 0);
+      flat(tx, ty, H, ceilL, 1, 1);
+      // poutres de bois en travers des couloirs et des salles, une case sur quatre
+      {
+        const hall = at(tx, ty - 1) === WALL && at(tx, ty + 1) === WALL;   // couloir est-ouest : poutres nord-sud
+        const bw = 0.1, bz = H - 0.24;
+        if (hall ? tx % 4 === 1 : ty % 4 === 1) {
+          const box = (x0: number, y0: number, x1: number, y1: number) => {
+            quad([[x0, y0, bz], [x1, y0, bz], [x1, y1, bz], [x0, y1, bz]], [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], ceilL, 13, 0, 0);
+            const side = (ax: number, ay: number, bx: number, by: number) =>
+              quad([[ax, ay, H], [bx, by, H], [bx, by, bz], [ax, ay, bz]], [[ax + ay, 0], [bx + by, 0], [bx + by, H - bz], [ax + ay, H - bz]], ceilL, 13, 0, 0);
+            if (hall) { side(x0, y0, x0, y1); side(x1, y0, x1, y1); } else { side(x0, y0, x1, y0); side(x0, y1, x1, y1); }
+          };
+          if (hall) box(tx + 0.5 - bw, ty, tx + 0.5 + bw, ty + 1); else box(tx, ty + 0.5 - bw, tx + 1, ty + 0.5 + bw);
+        }
+      }
       if (t === CHASM) {
         quad([[tx, ty, -PIT], [tx + 1, ty, -PIT], [tx + 1, ty + 1, -PIT], [tx, ty + 1, -PIT]], [[0, 0], [1, 0], [1, 1], [0, 1]], 0, 9, 0, 0);
         // parois du gouffre sous le sol des cases voisines
@@ -427,7 +516,7 @@ export class FpsGL {
           const nt = at(tx + nx, ty + ny);
           if (nt === WALL || nt === CHASM) continue;
           // face du voisin, vue depuis le gouffre
-          face(tx + nx, ty + ny, -nx, -ny, -PIT, liquid(nt) ? -LIQ : 0, wallL[0], 8);
+          face(tx + nx, ty + ny, -nx, -ny, -PIT, liquid(nt) ? -LIQ : 0, wallL[0], 8, 1, 0.3);
         }
         continue;
       }
@@ -443,7 +532,7 @@ export class FpsGL {
       // sol
       const fl = lv.cellFloor?.[ty * gw + tx];
       const layer = fl ? L(fl) : floorL[((tx * 7 + ty * 13) & 0x7fffffff) % floorL.length];
-      quad([[tx, ty, 0], [tx + 1, ty, 0], [tx + 1, ty + 1, 0], [tx, ty + 1, 0]], [[tx, ty], [tx + 1, ty], [tx + 1, ty + 1], [tx, ty + 1]], layer, 0, 0, 0);
+      flat(tx, ty, 0, layer, 0, 2);
       // bandes de berge (eau, lave) et liseré du gouffre, posées sur le bord du sol
       for (const [nx, ny] of N4) {
         const nt = at(tx + nx, ty + ny);
@@ -577,6 +666,7 @@ export class FpsGL {
     gl.uniform3f(this.U(pw, "uRim"), rm[0], rm[1], rm[2]);
     gl.uniform3f(this.U(pw, "uBank"), bk[0], bk[1], bk[2]);
     gl.uniform1f(this.U(pw, "uPit"), PIT);
+    gl.uniform2f(this.U(pw, "uSnap"), fw / 2, fh / 2);
     gl.bindVertexArray(this.vao);
     gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_INT, 0);
 
