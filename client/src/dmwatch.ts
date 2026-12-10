@@ -7,6 +7,7 @@
 import { HERO_COLORS, MONSTERS, TILE, isBoss } from "../../shared/constants";
 import type { GameScene } from "./GameScene";
 import { PIXEL_FONT } from "./fonts";
+import { noteEventAt } from "./feed";
 import { play } from "./sfx";
 import "./dmwatch.css";
 
@@ -46,7 +47,7 @@ export function installDmWatch(scene: GameScene) {
   function log(html: string, color = "#e8b65a", at?: { x: number; y: number }) {
     const li = document.createElement("li");
     li.innerHTML = `<i style="background:${color}"></i><span>${html}</span>`;
-    if (at) { li.classList.add("link"); li.title = "Clic : la caméra y va"; li.onclick = () => panTo(at.x, at.y); }
+    if (at) { li.classList.add("link"); li.title = "Clic : la caméra y va (X : dernier événement)"; li.onclick = () => panTo(at.x, at.y); noteEventAt(at.x, at.y); }
     feed.prepend(li);
     while (feed.children.length > 6) feed.lastElementChild!.remove();
     window.setTimeout(() => li.classList.add("old"), 9000);

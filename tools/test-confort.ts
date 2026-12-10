@@ -73,6 +73,7 @@ while (!got.dm.some((f) => f.k === "hit") && Date.now() - t0 < 15000) {
 }
 const hit = got.dm.find((f) => f.k === "hit");
 check(`fil du Maître : ${hit ? `${hit.s} → ${hit.n} −${hit.v}` : "rien"}`, !!hit && hit.s === "Pointes" && hit.n === "Brann" && hit.v > 0);
+check("la ligne du fil porte le lieu du coup (clic : la caméra y va)", typeof hit?.x === "number" && typeof hit?.y === "number");
 check("les héros ne reçoivent pas les coups des pièges", !got.hero.some((f) => f.k === "hit") && !got.mate.some((f) => f.k === "hit"));
 
 // ── K.O. : annoncé à tout le monde ──
@@ -80,6 +81,21 @@ dm.send("test", { kill: true });
 await sleep(400);
 const ko = got.mate.filter((f) => f.k === "ko").map((f) => f.n).sort();
 check(`K.O. annoncés à tous (${ko.join(", ")})`, ko.join() === "Brann,Ysolde" && got.dm.filter((f) => f.k === "ko").length === 2);
+
+check("le K.O. porte son lieu", got.dm.filter((f) => f.k === "ko").every((f) => typeof f.x === "number" && typeof f.y === "number"));
+
+// ── Journal de partie : lieux des K.O., leviers, mana pleine (serveur lancé avec CDD_LOG) ──
+if (process.env.CDD_LOG) {
+  const fs = await import("node:fs");
+  const before = fs.existsSync(process.env.CDD_LOG) ? fs.readFileSync(process.env.CDD_LOG, "utf8").split("\n").filter(Boolean).length : 0;
+  dm.send("test", { heart: 0 });
+  await sleep(800);
+  const rows = fs.existsSync(process.env.CDD_LOG) ? fs.readFileSync(process.env.CDD_LOG, "utf8").split("\n").filter(Boolean) : [];
+  const j = rows.length > before ? JSON.parse(rows[rows.length - 1]) : null;
+  check(`journal : ${j ? `${j.downsAt?.length} K.O. situés, mana pleine ${j.manaFull} s, leviers ${JSON.stringify(j.leverGaps)}` : "aucune ligne écrite"}`,
+    !!j && Array.isArray(j.downsAt) && j.downsAt.length >= 2 && j.downsAt.every((d: any[]) => d.length === 4 && typeof d[1] === "number")
+    && Array.isArray(j.leverGaps) && typeof j.manaFull === "number" && typeof j.manaFullPct === "number");
+} else console.log("(journal non vérifié : lancer le serveur et le test avec CDD_LOG=<fichier>)");
 
 await hero.leave(); await mate.leave(); await dm.leave();
 console.log(ok ? "\nTout est bon." : "\nDes vérifications ont échoué.");

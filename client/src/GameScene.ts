@@ -15,6 +15,7 @@ import {
   CHAINS, CAMP, CHARGE, defaultBuild, powerCostMult, HEART_ROOM,
 } from "../../shared/constants";
 import { doorShut, keyRoom, leverDoorRuns, type DoorRun } from "./landmarks";
+import { lastFeedAt } from "./feed";
 import { PING_COLOR, PING_LABEL, PING_LIFE, pingAt, hex, type Ping } from "./ping";
 import { CHASM, FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, flameDir, nearChasm, ringField, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
@@ -374,6 +375,9 @@ export class GameScene extends Phaser.Scene {
           if (e.key === "Escape") this.togglePossess();
           return;
         }
+        // Espace : caméra sur le héros suivant (Maj+Espace : le précédent) ; X : au dernier événement du fil
+        if (e.code === "Space") { e.preventDefault(); if (!e.repeat) this.jumpToHero(e.shiftKey ? -1 : 1); return; }
+        if (key === "x" && !e.repeat) { const at = lastFeedAt(); if (at) this.dmGoTo(at.x, at.y); return; }
         const t = TOOLS.find((t) => t.key === key && toolAllowed(t, this.state));
         if (t) this.pickTool(t);
         if (e.key === "Escape") { if (this.tool) this.onHand("cancel"); this.setTool(null); }
@@ -3277,6 +3281,26 @@ export class GameScene extends Phaser.Scene {
     el.classList.add("on");
   }
 
+  /** Maître : la caméra glisse jusqu'au point (x, y). */
+  dmGoTo(x: number, y: number, ring = true) {
+    if (this.role !== "dm" || this.possessed) return;
+    const cam = this.cameras.main;
+    cam.pan(x, y, 320, "Sine.easeInOut", true);
+    if (ring) this.time.delayedCall(300, () => this.ring(x, y, 46, 0xd8a0ff, 450));
+  }
+  private heroJump = -1;
+  /** Maître : caméra sur le héros suivant (dir = 1) ou précédent (dir = -1), dans l'ordre d'arrivée. */
+  jumpToHero(dir: 1 | -1) {
+    const list: { id: string; x: number; y: number; name: string }[] = [];
+    this.state.players.forEach((p: any, id: string) => { if (p.role === "hero") list.push({ id, x: p.x, y: p.y, name: p.name }); });
+    if (!list.length) return;
+    this.heroJump = ((this.heroJump + dir) % list.length + list.length) % list.length;
+    const h = list[this.heroJump], v = this.heroes.get(h.id);
+    this.dmGoTo(v?.rx ?? h.x, v?.ry ?? h.y, false);
+    this.time.delayedCall(300, () => { const w = this.heroes.get(h.id); this.ring(w?.rx ?? h.x, w?.ry ?? h.y, 34, 0xffe080, 450); });
+    play("tick");
+  }
+
   placeTool(p: Phaser.Input.Pointer) {
     const s = this.state;
     if (!this.tool || (s.phase !== "prep" && s.phase !== "run")) return;
@@ -3291,7 +3315,9 @@ export class GameScene extends Phaser.Scene {
       : { a: t.a, k: t.k, x: wp.x, y: wp.y, id: t.id });
     this.onHand("place");
     if (t.a === "throw") { this.tool = null; this.onToolChange(null); return; }   // la caisse est partie (pas de « drop »)
-    if (t.a === "spell" || t.a === "hand" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || (t.a === "herse" && s.phase === "run")) this.setTool(null);   // un sort = un clic ; un piège déplacé est reposé
+    // un sort = un clic ; un piège déplacé est reposé. Maj tenue : on garde en main ce qui se pose en série (mimique, meute, nid, herse…)
+    const keep = (p.event as MouseEvent | undefined)?.shiftKey && (t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || t.a === "herse");
+    if (!keep && (t.a === "spell" || t.a === "hand" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || (t.a === "herse" && s.phase === "run"))) this.setTool(null);
   }
 
   // ── Effets (messages "fx" du serveur) ────────────────────────
@@ -3710,6 +3736,13 @@ export class GameScene extends Phaser.Scene {
       }
       case "die": {
         if (m.k === "lair") break;   // effondrement : voir « lairdown »
+        // notre coup a achevé le monstre : marque de K.O. sur le réticule et son propre au coup final
+        if (m.o && m.o === this.me && this.role === "hero") {
+          const big = isBoss(m.k) || isChamp(m.k) || m.k === "brute";
+          this.fps.onKillConfirm(big);
+          playPan("killMe", big ? 1 : 0.8);
+          if (settings.heroView !== "fps") this.ring(m.x, m.y, big ? 46 : 30, 0xff5040, 260);
+        }
         if (isBoss(m.k)) {
           const c1 = m.k === "lich" ? 0x7ff0e0 : m.k === "spider" ? 0xc03050 : 0xff8040;
           const c2 = m.k === "lich" ? 0xe0fffa : m.k === "spider" ? 0x45304f : 0xfff0c0;

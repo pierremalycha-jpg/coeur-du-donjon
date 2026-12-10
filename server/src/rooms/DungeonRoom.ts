@@ -86,7 +86,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   grid: Grid | null = null;
   dungeon: Dungeon | null = null;
-  journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0 };
+  journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0, downsAt: [] as [number, number, number, string][], manaFull: 0 };
   deathAt = new Map<Player, { x: number; y: number }>();   // lieu de la dernière mort (temps de marche pour y revenir)
   walkBack = new Map<Player, { x: number; y: number; t: number }>();   // journal de partie (vision : mesurer les 45 %)
   story: { t: number; k: string; text: string }[] = [];   // récit de la partie (vision I17)
@@ -641,7 +641,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.dmTalents.clear(); s.dmChoices.clear(); s.dmPicks = 0; s.possessed = false; s.possessId = "";
     s.dmKos = 0; s.dmRenown = 0;
     this.stats = newStats();
-    this.journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0 }; this.deathAt.clear(); this.walkBack.clear();
+    this.journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0, downsAt: [] as [number, number, number, string][], manaFull: 0 }; this.deathAt.clear(); this.walkBack.clear();
     this.story = []; this.risers = []; this.herseTiles.clear(); this.herseOrig.clear();
     this.siegeUsed.clear();
     s.annexes.clear(); s.herses.clear(); s.rg.siege.clear(); s.rg.siegeT = 0; s.rg.siegeStep = 0; s.rg.heartShield = 0; s.rg.collapse = 0;
@@ -983,6 +983,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         // touches du Maître utilisées, décisions du Maître pendant l'assaut
         deathsBy: this.journal.deathsBy, at5: this.journal.at5, equipsPerMin: Math.round((10 * this.journal.equips) / Math.max(1, this.elapsed / 60)) / 10,
         walkBack: this.journal.walkBack, dmUsed: [...this.journal.dmUsed].sort(), dmAssault: this.journal.dmAssault,
+        // confort (10/12) : lieux des K.O., temps de recherche de chaque levier, mana pleine inutilisée
+        downsAt: this.journal.downsAt, leverGaps: this.journal.levers.map((t, i, a) => t - (i ? a[i - 1] : 0)),
+        manaFull: Math.round(this.journal.manaFull), manaFullPct: Math.round((100 * this.journal.manaFull) / Math.max(1, this.elapsed)),
         heroLevels: st.heroes.map((h: any) => h.lvl), gear: [...s.players.values()].filter((p) => p.role === "hero").map((p) => [...p.gear].map((g) => decodeGear(g)?.r ?? -1)),
       };
       fs.appendFileSync(file, JSON.stringify(line) + "\n");
@@ -2121,6 +2124,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         // Le Maître panique (et se renforce) quand le cœur passe sous la moitié
         const panic = s.heart.hp < s.heart.maxHp * 0.5 ? GAME.panicRegen : 1;
         s.mana = Math.min(s.manaMax, s.mana + manaRegenAt(this.elapsed / s.runTime) * this.manaMult * panic * DM_T.regen(s.dmTalents) * dt);
+        // journal : temps passé par le Maître à mana pleine (de la mana perdue faute de la dépenser)
+        if (s.mana >= s.manaMax - 0.5) this.journal.manaFull += dt;
         this.dmXp(DM_PROG.xpPassive * dt);
         // courbe du cœur : un point toutes les 10 s (écran de fin et journal)
         this.journal.sample -= dt;
@@ -2794,7 +2799,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.state.monsters.delete(mid);
     this.ms.delete(mid);
     if (mid === this.state.possessId) this.release();
-    this.broadcast("fx", { t: "die", x: m.x, y: m.y, k: m.kind });
+    this.broadcast("fx", { t: "die", x: m.x, y: m.y, k: m.kind, o: killer });
     if (m.kind === "grunt") this.corpses.push({ x: m.x, y: m.y, t: NECRO.corpseLife });
     // Passif du Nécromant : le squelette se relève une fois, 3 s plus tard
     if (m.kind === "grunt" && !sc.risen && this.state.phase === "run"
@@ -3000,7 +3005,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.kbx += kx * knock;
     p.kby += ky * knock;
     this.broadcast("fx", { t: "hurt", id, x: p.x, y: p.y - 16, v: Math.round(dmg), kx: Math.round(kx * 100) / 100, ky: Math.round(ky * 100) / 100 });
-    if (p.role === "hero" && dmg >= 1 && DM_FEED_SRC.has(src)) this.dmSend("feed", { k: "hit", s: src, n: p.name, v: Math.round(dmg) });
+    if (p.role === "hero" && dmg >= 1 && DM_FEED_SRC.has(src)) this.dmSend("feed", { k: "hit", s: src, n: p.name, v: Math.round(dmg), x: Math.round(p.x), y: Math.round(p.y) });
     if (p.hp <= 0) {
       // Plume de phénix : se relève sur place, une seule fois
       const ph = p.relics.indexOf("phoenix");
@@ -3015,7 +3020,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       p.hp = 0; p.alive = false; p.respawn = p.role === "ally" ? 2.5 : HERO.respawn;
       p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0; p.dashT = 0; p.cursed = 0; p.frozen = 0; p.held = 0;
       this.broadcast("fx", { t: "down", id, x: p.x, y: p.y });
-      if (p.role === "hero") this.broadcast("feed", { k: "ko", n: p.name, s: src });
+      if (p.role === "hero") this.broadcast("feed", { k: "ko", n: p.name, s: src, x: Math.round(p.x), y: Math.round(p.y) });
       // Chaque héros abattu nourrit le Maître
       if (p.role === "hero") {
         const s = this.state, v = DM_T.soul(s.dmTalents);
@@ -3025,6 +3030,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         s.dmKos++;
         heroStat(this.stats, id).downs++; this.journal.downs.push(Math.round(this.elapsed));
         { const src = (this.curMid && s.monsters.get(this.curMid)?.kind) || "piège/sort"; this.journal.deathsBy[src] = (this.journal.deathsBy[src] ?? 0) + 1; }
+        // où et de quoi : [s, tuile x, tuile y, source nommée] (carte des morts pour l'équilibrage)
+        this.journal.downsAt.push([Math.round(this.elapsed), Math.floor(p.x / TILE), Math.floor(p.y / TILE), src || "?"]);
         this.deathAt.set(p, { x: p.x, y: p.y }); this.walkBack.delete(p);
         if (this.curMid) this.makeNemesis(id, p, this.curMid);
         this.broadcast("fx", { t: "soul", x: p.x, y: p.y, v });
@@ -3575,7 +3582,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       s.players.forEach((h, hid) => {
         if (!over(h, def.radius + HERO.radius * 0.5)) return;
         this.broadcast("fx", { t: "fall", id: hid, x: h.x, y: h.y });
-        this.dmSend("feed", { k: "pit", n: h.name });
+        this.dmSend("feed", { k: "pit", n: h.name, x: Math.round(h.x), y: Math.round(h.y) });
         const fallDmg = Math.min(def.dmg * DM_T.trapDmg(s.dmTalents), h.hp - 1);
         h.hp -= fallDmg;
         this.dmXp(Math.max(0, fallDmg) * DM_PROG.xpDmg);

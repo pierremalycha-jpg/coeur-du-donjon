@@ -214,6 +214,10 @@ const SOUNDS: Record<string, Sfx> = {
   chains: (v, pan) => { for (let i = 0; i < 7; i++) noise({ dur: 0.06, f: vary(2600, 0.4), q: 7, vol: 0.12 * v, at: i * 0.06, pan }); tone({ f: 140, to: 90, dur: 0.4, type: "sawtooth", vol: 0.06 * v, at: 0.3, pan }); [392, 494, 587].forEach((f, i) => tone({ f, dur: 0.5, type: "triangle", vol: 0.09 * v, at: 0.5 + i * 0.09, pan })); },
   order: (v) => { tone({ f: 110, to: 82, dur: 0.5, type: "sawtooth", vol: 0.1 * v }); tone({ f: 165, to: 123, dur: 0.5, type: "square", vol: 0.04 * v }); },
   rare: (v, pan) => { [659, 831, 988, 1319].forEach((f, i) => tone({ f, dur: 0.5, type: "triangle", vol: 0.12 * v, at: i * 0.06, pan })); noise({ dur: 0.5, f: 7000, q: 3, vol: 0.05 * v, attack: 0.1, pan }); },
+  // coup final du héros local : choc sourd puis tintement clair, distinct du coup ordinaire
+  killMe: (v) => { tone({ f: 140, to: 60, dur: 0.14, vol: 0.32 * v }); tone({ f: vary(1568, 0.03), dur: 0.16, type: "triangle", vol: 0.1 * v, at: 0.03 }); tone({ f: vary(2093, 0.03), dur: 0.22, type: "sine", vol: 0.07 * v, at: 0.07 }); },
+  // un tireur nous met en joue hors du champ : corde qui se tend, sifflement montant
+  aimWarn: (v, pan) => { tone({ f: 330, to: 620, dur: 0.22, type: "triangle", vol: 0.09 * v, attack: 0.06, pan }); noise({ dur: 0.2, f: 2400, to: 4200, q: 6, vol: 0.05 * v, attack: 0.08, pan }); },
   tick: (v) => tone({ f: 1400, dur: 0.05, type: "square", vol: 0.05 * v }),
   go: (v) => { [262, 330, 392, 523].forEach((f, i) => tone({ f, dur: 0.5, type: "sawtooth", vol: 0.06 * v, at: i * 0.1 })); tone({ f: 65, dur: 1.2, vol: 0.3 * v }); },
   win: (v) => { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone({ f, dur: 0.4, type: "triangle", vol: 0.14 * v, at: i * 0.12 })); },

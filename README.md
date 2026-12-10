@@ -180,13 +180,34 @@ La suite est décrite dans [ROADMAP.md](ROADMAP.md).
 | Clic gauche, main vide | sur un **piège** : le saisir pour le reposer ailleurs · sur un **monstre** : le gifler |
 | Clic droit / Échap | annuler (Mac : clic à deux doigts ou Échap) |
 | ZQSD / flèches, molette | caméra, zoom (trackpad : glisser à deux doigts) |
+| Espace (Maj+Espace) | caméra sur le héros suivant (précédent) |
+| X | caméra au dernier événement signalé dans les fils |
+| Maj + clic | garder en main une mimique, une meute, un champion, un nid ou une herse pour en poser plusieurs (repaires et pièges restent déjà en main) |
 
 Outil en main, le Maître voit en rouge où il ne peut pas poser (autour des
 héros, à la bonne distance pour cet outil ; autour du cœur ; salle d'entrée),
 et la raison du refus s'écrit sous la main avant même de cliquer. Un **fil
 d'événements** (en haut à droite) raconte ce que font ses pièges, sa main et
 ses caisses (« Pointes → Brann −24 ×2 », « Trappe : Brann retourne à
-l'entrée ») ; tout le monde y voit qui tombe K.O., et à cause de quoi.
+l'entrée ») ; tout le monde y voit qui tombe K.O., et à cause de quoi. Un
+clic sur une ligne de ce fil, ou du journal sous la minicarte, y mène la
+caméra.
+
+Côté héros, un coup qui achève un monstre laisse une **croix rouge** sur le
+réticule, avec un son à lui. Un tireur (archer, roi des os, liche) qui vous
+met en joue hors du champ s'annonce par un chevron et une **mire rouge** au
+bord de l'écran, et par un son placé du bon côté.
+
+**Conseils de première fois.** Une bulle explique chaque nouveauté la
+première fois qu'on la rencontre (premier levier, premier point de
+compétence, mana pleine du Maître…), une seule fois par navigateur.
+Réglages → Aide : les couper ou les revoir.
+
+**Journal des parties.** Le serveur ajoute une ligne par partie à
+`~/CoeurDuDonjon/parties.jsonl` (ou au fichier `CDD_LOG`) : lieux et causes
+des K.O., temps de recherche de chaque levier, temps passé par le Maître à
+mana pleine, etc. `npm run journal` en fait le bilan, pour équilibrer sur
+des chiffres plutôt qu'au jugé.
 
 ## Classes de héros
 

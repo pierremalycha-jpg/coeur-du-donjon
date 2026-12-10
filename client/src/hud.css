@@ -338,6 +338,8 @@ body.fps #minimap:not(.big) { width: 168px; opacity: .88; }
 #feed li.big { font-size: 14px; }
 #feed li.pop .v { animation: feed-pop .25s ease-out; display: inline-block; }
 #feed li.out { opacity: 0; }
+body[data-role="dm"] #feed li.go { pointer-events: auto; cursor: pointer; }
+body[data-role="dm"] #feed li.go:hover { background: rgba(48, 24, 64, .9); }
 @keyframes feed-in { from { opacity: 0; transform: translateX(16px); } }
 @keyframes feed-pop { 40% { transform: scale(1.35); } }
 body:not([data-screen="game"]) #feed, body[data-phase="lobby"] #feed { display: none; }
@@ -348,3 +350,15 @@ body:not([data-screen="game"]) #feed, body[data-phase="lobby"] #feed { display: 
   border: 1px solid #a8303c; text-shadow: 0 1px 0 #000; }
 #dm-why.on { display: block; }
 body:not([data-role="dm"]) #dm-why, body:not([data-screen="game"]) #dm-why { display: none; }
+
+/* Conseils de première fois (tips.ts) */
+#tip { position: absolute; top: 74px; left: 50%; transform: translate(-50%, -8px); z-index: 30; max-width: min(560px, 90vw);
+  padding: 9px 16px 8px; border-radius: 6px; background: rgba(20, 14, 30, .92); border: 1px solid #8a6cc0;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .55); color: #eee4f4; font-size: 15px; line-height: 1.4; text-align: center;
+  opacity: 0; pointer-events: none; transition: opacity .3s, transform .3s; cursor: pointer; }
+#tip.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+#tip i { display: block; font-style: normal; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #c8a8ff; margin-bottom: 2px; }
+#tip b { color: #ffe0a0; }
+#tip kbd { font-size: 12px; padding: 0 5px; border: 1px solid #7a6a90; border-radius: 3px; background: #2a2036; }
+#tip small { display: block; margin-top: 3px; font-size: 11px; color: #9a8aac; }
+body:not([data-screen="game"]) #tip, body[data-phase="lobby"] #tip { display: none; }

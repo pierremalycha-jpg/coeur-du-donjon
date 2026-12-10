@@ -31,7 +31,7 @@ import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Setting
 import { applyLocalResult, prof, toggleStart, currentAccount, isLoggedIn, setAccountEndpoint, setRemoteProfile, onProfileChange } from "./profile";
 import { renderEndReport } from "./endreport";
 import { initRefuge } from "./refuge";
-import { clearFeed, pushFeed } from "./feed";
+import { clearFeed, onFeedGo, pushFeed } from "./feed";
 import { owns, nodeOf, classTitle } from "../../shared/progression";
 import { initAccountUi } from "./accountui";
 import { renderEndStats, type EndStats } from "./endstats";
@@ -39,6 +39,7 @@ import { loadFonts } from "./fonts";
 import { boot, goToHost, inviteLink, onHosting, parseInvite, renderInvite, setToast } from "./frontend";
 import { installMinimap } from "./minimap";
 import { installDmWatch } from "./dmwatch";
+import { clearTips, installTips, resetTips } from "./tips";
 import { setSoloHandler } from "./solo";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -67,6 +68,8 @@ initTips();
 let leaving = false;
 installMinimap(scene);
 installDmWatch(scene);
+installTips(scene);
+$("set-tips-reset").onclick = () => { resetTips(); errorToast("Les conseils s'afficheront de nouveau."); };
 
 // ── Toast ────────────────────────────────────────────────────
 let toastTimer = 0;
@@ -167,7 +170,7 @@ window.addEventListener("keydown", (e) => {
 
 // ── Réglages : volumes, secousses, éclairs, curseur ──────────
 const RANGES: [keyof Settings, string][] = [["volume", "set-volume"], ["music", "set-music"], ["sfx", "set-sfx"], ["shake", "set-shake"], ["mouseSens", "set-sens"]];
-const CHECKS: [keyof Settings, string][] = [["flash", "set-flash"], ["hand", "set-hand"], ["glow", "set-glow"], ["toon", "set-toon"], ["fxAuto", "set-fxauto"], ["invertY", "set-inverty"], ["heroTrail", "set-trail"], ["fps3d", "set-fps3d"], ["aa", "set-aa"]];
+const CHECKS: [keyof Settings, string][] = [["flash", "set-flash"], ["hand", "set-hand"], ["glow", "set-glow"], ["toon", "set-toon"], ["fxAuto", "set-fxauto"], ["invertY", "set-inverty"], ["heroTrail", "set-trail"], ["fps3d", "set-fps3d"], ["aa", "set-aa"], ["tips", "set-tips"]];
 function renderSettings() {
   for (const [k, id] of RANGES) {
     const v = Math.round((settings[k] as number) * 100);
@@ -250,6 +253,7 @@ function onJoined(r: Room<any, any>) {
   r.onMessage("fx", (m: any) => onFx(m));
   r.onMessage("feed", (m: any) => pushFeed(m, body.dataset.role === "dm"));
   r.onMessage("ping", (m: any) => scene.addPing(m));
+  onFeedGo((x, y) => scene.dmGoTo(x, y));
   r.onMessage("renown", () => { /* renommée du Maître : désormais dans « result » / « profile » */ });
   r.onMessage("stats", (m: EndStats) => { lastStats = m; renderBoard(); });
   // Fin de partie, invité : le serveur envoie le résultat, ce navigateur l'applique à son profil
@@ -271,7 +275,7 @@ function onJoined(r: Room<any, any>) {
   r.onReconnect(() => { $("banner").classList.remove("show"); toast("Reconnecté !"); });
   r.onLeave(() => {
     room = null;
-    clearFeed();
+    clearFeed(); clearTips();
     closeAll();
     scene.detach();
     body.dataset.screen = "menu";
