@@ -27,6 +27,30 @@ cd desktop && npm install && npm run dist   # → desktop/release/CoeurDuDonjon.
 
 `npm start` dans `desktop/` lance l'appli sans la packager.
 
+## Jouer sur Mac
+
+Prends **CoeurDuDonjon-Mac-AppleSilicon.zip** (puces M1 à M4) ou
+**CoeurDuDonjon-Mac-Intel.zip**, double-clique pour le décompresser et glisse
+**Coeur du Donjon.app** dans Applications. L'appli n'est pas signée par un
+compte développeur Apple : au premier lancement, fais **clic droit → Ouvrir**,
+puis **Ouvrir**. Si macOS dit qu'elle est « endommagée », tape une fois dans
+le Terminal :
+
+```bash
+xattr -cr "/Applications/Coeur du Donjon.app"
+```
+
+Construire les deux versions (depuis Linux ou Mac) :
+
+```bash
+cd desktop && npm install && npm run dist:mac   # → desktop/release/CoeurDuDonjon-Mac-*.zip
+```
+
+Sur Apple Silicon, une appli doit au moins porter une signature « ad hoc »
+pour s'ouvrir : sur Mac, `codesign --force --deep -s - "Coeur du Donjon.app"` ;
+sous Linux, `rcodesign sign "Coeur du Donjon.app"` (`cargo install apple-codesign`),
+puis recompresser avec `zip -qry` (le `-y` garde les liens du framework).
+
 ## Lancer le jeu
 
 Prérequis : [Node.js](https://nodejs.org) 20 ou plus récent.

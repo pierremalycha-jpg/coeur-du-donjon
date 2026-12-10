@@ -8,3 +8,4 @@ desktop/app/
 desktop/release/
 desktop/resources/cloudflared.exe
 desktop/resources/cloudflared
+desktop/resources/mac-*/

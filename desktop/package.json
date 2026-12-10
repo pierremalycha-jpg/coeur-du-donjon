@@ -10,7 +10,8 @@
   "scripts": {
     "prepare-app": "node build.mjs",
     "start": "node build.mjs && electron .",
-    "dist": "node build.mjs && electron-builder --win portable --x64"
+    "dist": "node build.mjs && electron-builder --win portable --x64",
+    "dist:mac": "node build.mjs --mac && electron-builder --mac zip --arm64 --x64 --publish never"
   },
   "dependencies": {
     "@colyseus/schema": "^5.0.52",
@@ -38,20 +39,34 @@
       "!node_modules/@msgpackr-extract/**",
       "!node_modules/msgpackr-extract/**"
     ],
-    "extraResources": [
-      {
-        "from": "resources/cloudflared.exe",
-        "to": "cloudflared.exe"
-      }
-    ],
     "win": {
       "target": "portable",
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "extraResources": [
+        {
+          "from": "resources/cloudflared.exe",
+          "to": "cloudflared.exe"
+        }
+      ]
     },
     "portable": {
       "artifactName": "CoeurDuDonjon.exe"
     },
     "asar": true,
-    "npmRebuild": false
+    "npmRebuild": false,
+    "mac": {
+      "target": "zip",
+      "icon": "build/icon.png",
+      "category": "public.app-category.games",
+      "identity": null,
+      "extraResources": [
+        {
+          "from": "resources/mac-${arch}/cloudflared",
+          "to": "cloudflared"
+        }
+      ],
+      "artifactName": "CoeurDuDonjon-Mac-${arch}.${ext}"
+    },
+    "publish": []
   }
 }
