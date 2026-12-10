@@ -794,7 +794,7 @@ function onFx(m: any) {
   // ── Étape 2 de la vision : siège, marées, territoire, herses, Némésis ──
   if (m.t === "siege") {
     if (meRole === "dm") banner(`Siège du cœur, palier ${m.n} !<small>Choisis ta défense en haut de l'écran</small>`, 2200, "ic-heart");
-    else banner(`Le cœur vacille !<small>Le Maître prépare sa défense…</small>`, 2000, "ic-heart");
+    else banner(`Le cœur vacille !`, 1600, "ic-heart");
   }
   if (m.t === "siegepick") {
     const I = SIEGE.info[m.k as SiegeKind];
@@ -1031,11 +1031,12 @@ function renderTalents(s: any, me: any) {
 const siegeEl = $("siege-pick");
 let siegeKey = "";
 function renderSiege(s: any, me: any) {
-  const list: string[] = s.phase === "run" && s.rg?.siege ? [...s.rg?.siege] : [];
+  const dm = me?.role === "dm";
+  // Le choix de défense ne concerne que le Maître : rien à afficher côté héros.
+  const list: string[] = dm && s.phase === "run" && s.rg?.siege ? [...s.rg?.siege] : [];
   const on = list.length > 0;
   siegeEl.classList.toggle("on", on);
   if (!on) { siegeKey = ""; return; }
-  const dm = me?.role === "dm";
   const key = list.join(",") + s.rg?.siegeStep + dm;
   if (key !== siegeKey) {
     siegeKey = key;
