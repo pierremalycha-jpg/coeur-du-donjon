@@ -73,7 +73,15 @@ const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFin
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const pick = <T,>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
 
+const mName = (m: Monster) => MONSTERS[m.kind as MonsterKind]?.name ?? "";
+/** Sources de dégâts qui viennent des outils du Maître : elles remplissent son fil d'événements. */
+/** Pings d'équipe : genres admis et délai minimal entre deux pings d'un même joueur (ms). */
+const PING_KINDS = new Set(["here", "danger", "chest"]);
+const PING_GAP = 700;
+const DM_FEED_SRC = new Set(["Pointes", "Mur de flammes", "Mimique", "Main du Maître", "Caisse", "Explosion"]);
+
 export class DungeonRoom extends Room<{ state: GameState }> {
+  pingAt = new Map<string, number>();
   maxClients = GAME.maxHeroes + 1;
 
   grid: Grid | null = null;
@@ -200,6 +208,20 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (p && this.state.phase === "lobby" && typeof m?.cls === "string" && m.cls in CLASSES && p.cls !== m.cls) { p.cls = m.cls; p.ready = false; this.refreshMeta(c.sessionId); this.checkReady(); }
     });
     this.onMessage("in", (c, m: any) => this.onInput(c, m));
+    // Ping d'équipe : un héros marque un endroit, ses coéquipiers le voient (jamais le Maître)
+    this.onMessage("ping", (c, m: any) => {
+      const p = this.state.players.get(c.sessionId), now = Date.now();
+      if (!p || (p.role !== "hero" && p.role !== "ally") || !this.grid || this.state.phase === "lobby") return;
+      if (!isNum(m?.x) || !isNum(m?.y) || !PING_KINDS.has(m?.k)) return;
+      if (now - (this.pingAt.get(c.sessionId) ?? 0) < PING_GAP) return;
+      if (!this.grid.isFloor(Math.floor(m.x / TILE), Math.floor(m.y / TILE))) return;
+      this.pingAt.set(c.sessionId, now);
+      const msg = { id: c.sessionId, x: Math.round(m.x), y: Math.round(m.y), k: m.k };
+      for (const cl of this.clients) {
+        const r = this.state.players.get(cl.sessionId)?.role;
+        if (r === "hero" || r === "ally") cl.send("ping", msg);
+      }
+    });
     this.onMessage("equip", (c, m: any) => this.onEquip(c, m));
     this.onMessage("siege", (c, m: any) => this.pickSiege(c, m?.k));
     this.onMessage("doctrine", (c, m: any) => {
@@ -1733,7 +1755,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           // plus fort au centre ; le recul passe même pendant l'esquive (on ne traverse pas le vent)
           const k = G.knock * (1 - 0.45 * Math.min(1, d / G.radius));
           if (h.dashT > 0 || h.invuln > 0) { h.kbx += Math.cos(a) * k; h.kby += Math.sin(a) * k; return; }
-          this.damageHero(id, h, G.dmg, Math.cos(a), Math.sin(a), k);
+          this.damageHero(id, h, G.dmg, Math.cos(a), Math.sin(a), k, "Explosion");
         });
         // les caisses au sol s'envolent un peu aussi : non, elles restent (lourdes) ; les monstres légers sont bousculés
         s.monsters.forEach((m, mid) => {
@@ -1799,7 +1821,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         sc.hits!.add(hid);
         const side = Math.sign(Math.cos(sc.lock) * (h.y - m.y) - Math.sin(sc.lock) * (h.x - m.x)) || 1;
         const a = sc.lock + side * Math.PI / 2.5;
-        this.damageHero(hid, h, this.monDmg(m, C.charge.dmg), Math.cos(a), Math.sin(a), C.charge.knock);
+        this.damageHero(hid, h, this.monDmg(m, C.charge.dmg), Math.cos(a), Math.sin(a), C.charge.knock, mName(m));
       }
       return [Math.cos(sc.lock) * C.charge.speed, Math.sin(sc.lock) * C.charge.speed];
     }
@@ -1854,7 +1876,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const d = Math.hypot(h.x - m.x, h.y - m.y);
         if (d > C.quake.radius + HERO.radius) continue;
         const a = Math.atan2(h.y - m.y, h.x - m.x);
-        this.damageHero(hid, h, this.monDmg(m, C.quake.dmg), Math.cos(a), Math.sin(a), C.quake.knock);
+        this.damageHero(hid, h, this.monDmg(m, C.quake.dmg), Math.cos(a), Math.sin(a), C.quake.knock, mName(m));
       }
       return;
     }
@@ -1889,7 +1911,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d > reach) continue;
       const a = Math.atan2(h.y - m.y, h.x - m.x);
       if (d > def.radius + HERO.radius + 4 && angDiff(a, sc.lock) > Math.PI * 0.42) continue;
-      this.damageHero(hid, h, this.monDmg(m, def.dmg), Math.cos(a), Math.sin(a), def.knock);
+      this.damageHero(hid, h, this.monDmg(m, def.dmg), Math.cos(a), Math.sin(a), def.knock, mName(m));
     }
   }
 
@@ -2019,7 +2041,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const d = Math.hypot(h.x - pr.x, h.y - pr.y);
         if (d > B.radius + HERO.radius) return;
         const a = Math.atan2(h.y - pr.y, h.x - pr.x);
-        if (this.damageHero(hid, h, B.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), B.knock) && h.role === "hero") n++;
+        if (this.damageHero(hid, h, B.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), B.knock, "Caisse") && h.role === "hero") n++;
       });
       this.stats.dm.crateHits += n;
       if (n) this.dmXp(6 * n);
@@ -2217,7 +2239,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.broadcast("fx", { t: "chasm", id, x: Math.round(fx), y: Math.round(fy) });
     // la chute frappe même pendant le court répit d'après-coup ; une invulnérabilité plus longue (Phénix) tient bon
     if (inv <= HERO.hurtInvuln) p.invuln = 0;
-    this.damageHero(id, p, p.maxHp * FALL.dmg, 0, 0, 0);
+    this.damageHero(id, p, p.maxHp * FALL.dmg, 0, 0, 0, "Chute");
     p.invuln = Math.max(p.invuln, inv);
     if (p.alive) {
       p.x = (best.tx + 0.5) * TILE; p.y = (best.ty + 0.5) * TILE;
@@ -2411,7 +2433,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         // projeté sur le côté de la trajectoire
         const side = Math.sign(Math.cos(sc.lock) * (h.y - m.y) - Math.sin(sc.lock) * (h.x - m.x)) || 1;
         const a = sc.lock + side * Math.PI / 2.5;
-        this.damageHero(hid, h, BOSS.charge.dmg, Math.cos(a), Math.sin(a), BOSS.charge.knock);
+        this.damageHero(hid, h, BOSS.charge.dmg, Math.cos(a), Math.sin(a), BOSS.charge.knock, mName(m));
       }
       return [Math.cos(sc.lock) * BOSS.charge.speed, Math.sin(sc.lock) * BOSS.charge.speed];
     }
@@ -2534,7 +2556,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           const d = Math.hypot(h.x - m.x, h.y - m.y);
           if (d > L.radius + HERO.radius) continue;
           const a = Math.atan2(h.y - m.y, h.x - m.x);
-          this.damageHero(hid, h, L.dmg, Math.cos(a), Math.sin(a), L.knock);
+          this.damageHero(hid, h, L.dmg, Math.cos(a), Math.sin(a), L.knock, mName(m));
         }
         m.st = MST.RECOVER; m.stT = def.recover;
         return [0, 0];
@@ -2595,7 +2617,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d > reach) continue;
       if (d > def.radius + HERO.radius && angDiff(Math.atan2(h.y - m.y, h.x - m.x), sc.lock) > SPIDER.biteHalfArc) continue;
       const a = Math.atan2(h.y - m.y, h.x - m.x);
-      this.damageHero(hid, h, def.dmg, Math.cos(a), Math.sin(a), def.knock);
+      this.damageHero(hid, h, def.dmg, Math.cos(a), Math.sin(a), def.knock, mName(m));
     }
   }
 
@@ -2614,7 +2636,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const d = Math.hypot(h.x - m.x, h.y - m.y);
         if (d > BOSS.nova.radius + HERO.radius) continue;
         const a = Math.atan2(h.y - m.y, h.x - m.x);
-        this.damageHero(hid, h, BOSS.nova.dmg, Math.cos(a), Math.sin(a), BOSS.nova.knock);
+        this.damageHero(hid, h, BOSS.nova.dmg, Math.cos(a), Math.sin(a), BOSS.nova.knock, mName(m));
       }
       return;
     }
@@ -2626,7 +2648,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d > reach) continue;
       if (d > def.radius + HERO.radius && angDiff(Math.atan2(h.y - m.y, h.x - m.x), sc.lock) > BOSS.slamHalfArc) continue;
       const a = Math.atan2(h.y - m.y, h.x - m.x);
-      this.damageHero(hid, h, def.dmg, Math.cos(a), Math.sin(a), def.knock);
+      this.damageHero(hid, h, def.dmg, Math.cos(a), Math.sin(a), def.knock, mName(m));
     }
   }
 
@@ -2954,7 +2976,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   }
 
   /** Inflige des dégâts à un héros. L'esquive (dash) et l'invulnérabilité les annulent. */
-  damageHero(id: string, p: Player, dmg: number, kx: number, ky: number, knock: number) {
+  /** Messages du fil d'événements réservés au Maître (ce que ses pièges et sa main ont fait). */
+  dmSend(type: string, msg: unknown) {
+    for (const c of this.clients) if (this.state.players.get(c.sessionId)?.role === "dm") c.send(type, msg);
+  }
+
+  /** src : ce qui frappe (nom du monstre, du piège…), pour le fil d'événements. */
+  damageHero(id: string, p: Player, dmg: number, kx: number, ky: number, knock: number, src = "") {
     if (!p.alive || p.invuln > 0 || p.dashT > 0) return false;
     // Égide : le coup est entièrement bloqué, puis le bouclier se recharge
     if (dmg > 0 && p.ward <= 0 && p.relics.includes("aegis")) {
@@ -2972,6 +3000,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.kbx += kx * knock;
     p.kby += ky * knock;
     this.broadcast("fx", { t: "hurt", id, x: p.x, y: p.y - 16, v: Math.round(dmg), kx: Math.round(kx * 100) / 100, ky: Math.round(ky * 100) / 100 });
+    if (p.role === "hero" && dmg >= 1 && DM_FEED_SRC.has(src)) this.dmSend("feed", { k: "hit", s: src, n: p.name, v: Math.round(dmg) });
     if (p.hp <= 0) {
       // Plume de phénix : se relève sur place, une seule fois
       const ph = p.relics.indexOf("phoenix");
@@ -2986,6 +3015,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       p.hp = 0; p.alive = false; p.respawn = p.role === "ally" ? 2.5 : HERO.respawn;
       p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0; p.dashT = 0; p.cursed = 0; p.frozen = 0; p.held = 0;
       this.broadcast("fx", { t: "down", id, x: p.x, y: p.y });
+      if (p.role === "hero") this.broadcast("feed", { k: "ko", n: p.name, s: src });
       // Chaque héros abattu nourrit le Maître
       if (p.role === "hero") {
         const s = this.state, v = DM_T.soul(s.dmTalents);
@@ -3258,7 +3288,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d > def.range + def.radius + HERO.radius) continue;
       const a = Math.atan2(h.y - m.y, h.x - m.x);
       if (angDiff(a, sc.lock) > Math.PI * 0.42 && d > def.radius + HERO.radius + 4) continue;
-      this.damageHero(hid, h, this.monDmg(m, def.dmg), Math.cos(a), Math.sin(a), def.knock);
+      this.damageHero(hid, h, this.monDmg(m, def.dmg), Math.cos(a), Math.sin(a), def.knock, mName(m));
     }
   }
 
@@ -3279,7 +3309,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         if (!dead) s.players.forEach((h, hid) => {
           if (dead || (h.role !== "hero" && h.role !== "ally") || !h.alive || h.dashT > 0) return;
           if (Math.hypot(h.x - pr.x, h.y - pr.y) < HERO.radius + ARROW.radius) {
-            this.damageHero(hid, h, sc.dmg, ux, uy, sc.knock);
+            this.damageHero(hid, h, sc.dmg, ux, uy, sc.knock, "Tir ennemi");
             dead = true;
           }
         });
@@ -3488,7 +3518,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         s.players.forEach((h, hid) => {
           if (h.role !== "hero" || sc.hit.has(hid)) return;
           if (Math.hypot(h.x - t.x, h.y - t.y) < def.radius + HERO.radius) {
-            if (this.damageHero(hid, h, def.dmg * DM_T.trapDmg(s.dmTalents), 0, 0, 0)) sc.hit.add(hid);
+            if (this.damageHero(hid, h, def.dmg * DM_T.trapDmg(s.dmTalents), 0, 0, 0, "Pointes")) sc.hit.add(hid);
           }
         });
         for (const [mid, m] of [...s.monsters.entries()]) {
@@ -3522,7 +3552,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.state.players.forEach((h, hid) => {
           if (h.role !== "hero" || !h.alive) return;
           if (Math.abs(h.x - t.x) < hx + HERO.radius * 0.6 && Math.abs(h.y - t.y) < hy + HERO.radius * 0.6)
-            this.damageHero(hid, h, def.dmg * DM_T.trapDmg(this.state.dmTalents), 0, 0, 0);
+            this.damageHero(hid, h, def.dmg * DM_T.trapDmg(this.state.dmTalents), 0, 0, 0, "Mur de flammes");
         });
       }
       if (sc.t <= 0) { t.st = TST.COOLDOWN; sc.t = def.cooldown; }
@@ -3545,6 +3575,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       s.players.forEach((h, hid) => {
         if (!over(h, def.radius + HERO.radius * 0.5)) return;
         this.broadcast("fx", { t: "fall", id: hid, x: h.x, y: h.y });
+        this.dmSend("feed", { k: "pit", n: h.name });
         const fallDmg = Math.min(def.dmg * DM_T.trapDmg(s.dmTalents), h.hp - 1);
         h.hp -= fallDmg;
         this.dmXp(Math.max(0, fallDmg) * DM_PROG.xpDmg);
@@ -3626,7 +3657,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       // la brûlure passe même pendant l'invulnérabilité d'un coup reçu, et n'en accorde pas
       const inv = h.invuln;
       h.invuln = 0;
-      this.damageHero(id, h, TERRAIN.lavaDmg, 0, 0, 0);
+      this.damageHero(id, h, TERRAIN.lavaDmg, 0, 0, 0, "Lave");
       if (h.alive) h.invuln = inv;
       this.broadcast("fx", { t: "burn", id, x: h.x, y: h.y });
     });
@@ -3655,7 +3686,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (sc) sc.stun = 0.35;
     this.mimicLoot.set(mid, { item, gold });
     const d = Math.hypot(h.x - x, h.y - y) || 1, hp0 = h.hp;
-    this.damageHero(hid, h, MIMIC.bite, (h.x - x) / d, (h.y - y) / d, MIMIC.biteKnock);
+    this.damageHero(hid, h, MIMIC.bite, (h.x - x) / d, (h.y - y) / d, MIMIC.biteKnock, "Mimique");
     this.broadcast("fx", { t: "mimic", x, y, id: hid, b: h.hp < hp0 ? 1 : 0 });
     this.sendMimics();
   }
@@ -4414,7 +4445,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const d = Math.hypot(h.x - hd.x, h.y - hd.y);
         if (d > L.radius + HERO.radius) return;
         const a = d > 1 ? Math.atan2(h.y - hd.y, h.x - hd.x) : Math.random() * Math.PI * 2;
-        if (this.damageHero(hid, h, L.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), L.knock)) hit++;
+        if (this.damageHero(hid, h, L.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), L.knock, "Main du Maître")) hit++;
       });
       if (hit) this.dmXp(GIANT_HAND.xp * hit);
       this.broadcast("fx", { t: "handland", x: Math.round(hd.x), y: Math.round(hd.y), r: L.radius });
@@ -4451,10 +4482,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.invuln = 0;
     if (how === "toss") {
       const T = GIANT_HAND.toss;
-      const ok = this.damageHero(hid, p, T.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(aim), Math.sin(aim), T.knock);
+      const ok = this.damageHero(hid, p, T.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(aim), Math.sin(aim), T.knock, "Main du Maître");
       if (ok) this.dmXp(GIANT_HAND.xp);
     } else if (how === "drop") {
-      this.damageHero(hid, p, GIANT_HAND.drop.dmg * DM_T.trapDmg(s.dmTalents), 0, 0, 0);
+      this.damageHero(hid, p, GIANT_HAND.drop.dmg * DM_T.trapDmg(s.dmTalents), 0, 0, 0, "Main du Maître");
     } else p.invuln = Math.max(p.invuln, 0.6);
     // lâché au-dessus du vide : il tombe et se relève sur la rive la plus proche
     if (p.alive && this.grid!.tileAt(Math.floor(p.x / TILE), Math.floor(p.y / TILE)) === CHASM) this.dropInChasm(hid, p);
@@ -4473,7 +4504,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
     this.broadcast("fx", { t: "chasm", id, x: Math.round(p.x), y: Math.round(p.y) });
     p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0; p.invuln = 0;
-    this.damageHero(id, p, p.maxHp * FALL.dmg, 0, 0, 0);
+    this.damageHero(id, p, p.maxHp * FALL.dmg, 0, 0, 0, "Chute");
     if (p.alive && best) { p.x = (best.tx + 0.5) * TILE; p.y = (best.ty + 0.5) * TILE; p.slow = Math.max(p.slow, FALL.stun); }
   }
 
@@ -4557,7 +4588,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d > S.reach + HERO.radius) continue;
       if (d > GIANT_HAND.radius + HERO.radius && angDiff(Math.atan2(h.y - m.y, h.x - m.x), sc.lock) > S.halfArc) continue;
       const a = d > 1 ? Math.atan2(h.y - m.y, h.x - m.x) : sc.lock;
-      if (this.damageHero(hid, h, S.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), S.knock) && h.role === "hero") n++;
+      if (this.damageHero(hid, h, S.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), S.knock, "Main du Maître") && h.role === "hero") n++;
     }
     if (n) this.dmXp(GIANT_HAND.xp * n);
     this.broadcast("fx", { t: "handslap", x: Math.round(m.x), y: Math.round(m.y), r: Math.round(sc.lock * 100) / 100, n });
@@ -4649,7 +4680,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.broadcast("fx", { t: "pulse", x: heart.x, y: heart.y });
     for (const [id, p] of near) {
       const a = Math.atan2(p.y - heart.y, p.x - heart.x);
-      this.damageHero(id, p, GAME.heartPulseDmg, Math.cos(a), Math.sin(a), GAME.heartPulseKnock);
+      this.damageHero(id, p, GAME.heartPulseDmg, Math.cos(a), Math.sin(a), GAME.heartPulseKnock, "Onde du cœur");
     }
   }
 }

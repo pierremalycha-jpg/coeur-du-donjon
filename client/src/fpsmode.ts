@@ -21,6 +21,7 @@ import { LEG, RARITY_COLORS } from "../../shared/loot";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
 import type { ModelKind } from "./fpsmodels";
 import { PIXEL_FONT } from "./fonts";
+import { PING_LABEL, PING_LIFE, hex } from "./ping";
 import { settings } from "./settings";
 import { play } from "./sfx";
 import { heroTexKey } from "./textures";
@@ -1648,6 +1649,61 @@ export class FpsMode {
   }
 
   // ── Cap vers l'objectif : boussole en haut, repère dans le monde, reflets des coffres ──
+  /** Point visé au centre de l'écran : le premier monstre dans l'axe, sinon le sol juste avant le mur (12 cases au plus). */
+  aimPoint(): { x: number; y: number } {
+    const sc = this.sc, g = sc.grid!, a = this.yaw, cx = Math.cos(a), cy = Math.sin(a);
+    let d = 0;
+    while (d < 12 && g.isFloorAt(sc.pred.x + cx * (d + 0.25) * TILE, sc.pred.y + cy * (d + 0.25) * TILE)) d += 0.25;
+    let best: { x: number; y: number } | null = null, bd = d;
+    sc.state.monsters?.forEach((m: any) => {
+      if (m.kind === "lair") return;
+      const ox = (m.x - sc.pred.x) / TILE, oy = (m.y - sc.pred.y) / TILE;
+      const along = ox * cx + oy * cy, side = Math.abs(-cy * ox + cx * oy);
+      if (along > 0.3 && along < bd && side < 0.45 + along * 0.06) { bd = along; best = { x: m.x, y: m.y }; }
+    });
+    if (best) return best;
+    const k = Math.max(0.5, d - 0.4) * TILE;
+    return { x: sc.pred.x + cx * k, y: sc.pred.y + cy * k };
+  }
+
+  /** Pings d'équipe : losange et distance sur le monde (même à travers les murs) ; flèche au bord quand ils sont hors champ. */
+  private drawPings(g: CanvasRenderingContext2D, W: number, H: number, kx: number, ky: number) {
+    const view = this.view!, sc = this.sc, now = sc.time.now / 1000;
+    for (const q of sc.pings) {
+      const age = now - q.t0, fade = Math.max(0, Math.min(1, (PING_LIFE - age) / 0.8));
+      const col = hex(q.color), dist = Math.round(Math.hypot(q.x - sc.pred.x, q.y - sc.pred.y) / TILE);
+      const p = view.project(q.x, q.y, 0.55);
+      const label = `${PING_LABEL[q.k]}${q.name ? ` · ${q.name}` : ""}`;
+      g.globalAlpha = fade;
+      g.textAlign = "center";
+      if (p && p.sx > 0 && p.sx < view.W) {
+        const x = p.sx * kx, y = Math.max(150, Math.min(H - 170, p.sy * ky));
+        const r = 9 + 3 * Math.sin(age * 8), r2 = 12 + (age % 1) * 26;
+        g.lineWidth = 3; g.strokeStyle = col;
+        g.globalAlpha = fade * (1 - (age % 1)); g.beginPath(); g.arc(x, y, r2, 0, Math.PI * 2); g.stroke();
+        g.globalAlpha = fade;
+        g.fillStyle = "rgba(0,0,0,.55)"; g.strokeStyle = col;
+        g.beginPath(); g.moveTo(x, y - r - 4); g.lineTo(x + r, y); g.lineTo(x, y + r + 4); g.lineTo(x - r, y); g.closePath(); g.fill(); g.stroke();
+        g.font = `bold 15px ${PIXEL_FONT}`;
+        g.lineWidth = 4; g.strokeStyle = "#000"; g.strokeText(label, x, y - r - 12); g.fillStyle = col; g.fillText(label, x, y - r - 12);
+        g.font = `bold 12px ${PIXEL_FONT}`;
+        g.strokeText(`${dist} m`, x, y + r + 20); g.fillStyle = "#f0e8f0"; g.fillText(`${dist} m`, x, y + r + 20);
+      } else {
+        // hors champ : flèche sur le bord gauche ou droit, à mi-hauteur
+        const rel = wrap(Math.atan2(q.y - sc.pred.y, q.x - sc.pred.x) - this.yaw), right = rel > 0;
+        const x = right ? W - 34 : 34, y = H / 2, L = 16;
+        g.fillStyle = col; g.strokeStyle = "#000"; g.lineWidth = 3;
+        g.beginPath();
+        if (right) { g.moveTo(x + L, y); g.lineTo(x - L * 0.6, y - L); g.lineTo(x - L * 0.6, y + L); }
+        else { g.moveTo(x - L, y); g.lineTo(x + L * 0.6, y - L); g.lineTo(x + L * 0.6, y + L); }
+        g.closePath(); g.stroke(); g.fill();
+        g.font = `bold 13px ${PIXEL_FONT}`; g.lineWidth = 4;
+        g.strokeText(`${PING_LABEL[q.k]} ${dist} m`, x, y + L + 16); g.fillText(`${PING_LABEL[q.k]} ${dist} m`, x, y + L + 16);
+      }
+    }
+    g.globalAlpha = 1;
+  }
+
   private drawGuide(g: CanvasRenderingContext2D, W: number, H: number, kx: number, ky: number, dead: boolean) {
     const view = this.view!, sc = this.sc;
     const now = performance.now() / 1000;
@@ -1895,6 +1951,7 @@ export class FpsMode {
       g.fillStyle = w.done ? "#a0e8a0" : "#f0e2c0"; g.fillText(w.name, x, y - R - 8);
     }
     this.drawGuide(g, W, H, kx, ky, dead);
+    this.drawPings(g, W, H, kx, ky);
     g.restore();
     // alerte : onde du cœur, chute de rochers
     if (this.warn && !dead) {

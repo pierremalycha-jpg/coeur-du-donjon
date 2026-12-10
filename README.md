@@ -162,7 +162,8 @@ La suite est décrite dans [ROADMAP.md](ROADMAP.md).
 | Clic gauche (maintenu) | attaque de classe vers la souris |
 | Clic droit / E | compétence spéciale (Mac : clic à deux doigts ou E) |
 | F | sort de grimoire (après un passage à la bibliothèque) |
-| Espace / Maj | esquive (invulnérable pendant l'élan) |
+| Espace / Maj | esquive (invulnérable pendant l'élan) ; une touche pressée jusqu'à 0,15 s avant la fin d'une recharge part dès que possible |
+| G / clic molette | ping d'équipe : marque l'endroit visé (« Danger ! » sur un monstre, « Coffre » sur un coffre) ; le Maître ne le voit pas |
 | 1 à 9 | dépenser un point de compétence (au camp) |
 | M | couper / remettre le son (aussi : bouton en haut à droite) |
 | Bouton « Réglages » | volumes, secousses, éclairs, curseur (voir plus bas) |
@@ -179,6 +180,13 @@ La suite est décrite dans [ROADMAP.md](ROADMAP.md).
 | Clic gauche, main vide | sur un **piège** : le saisir pour le reposer ailleurs · sur un **monstre** : le gifler |
 | Clic droit / Échap | annuler (Mac : clic à deux doigts ou Échap) |
 | ZQSD / flèches, molette | caméra, zoom (trackpad : glisser à deux doigts) |
+
+Outil en main, le Maître voit en rouge où il ne peut pas poser (autour des
+héros, à la bonne distance pour cet outil ; autour du cœur ; salle d'entrée),
+et la raison du refus s'écrit sous la main avant même de cliquer. Un **fil
+d'événements** (en haut à droite) raconte ce que font ses pièges, sa main et
+ses caisses (« Pointes → Brann −24 ×2 », « Trappe : Brann retourne à
+l'entrée ») ; tout le monde y voit qui tombe K.O., et à cause de quoi.
 
 ## Classes de héros
 

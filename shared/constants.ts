@@ -9,6 +9,8 @@ export const MAP_H = 96;
 
 /** Pas fixe de simulation des entrées héros (client et serveur). */
 export const INPUT_DT = 1 / 60;
+/** Mémoire des touches du héros : un appui pendant la recharge reste valable ce temps-là (s). */
+export const INPUT_BUFFER = 0.15;
 /** Fréquence de simulation serveur (ms). */
 export const SERVER_TICK_MS = 1000 / 60;
 /** Fréquence d'envoi des patchs d'état (ms). */

@@ -31,6 +31,7 @@ import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Setting
 import { applyLocalResult, prof, toggleStart, currentAccount, isLoggedIn, setAccountEndpoint, setRemoteProfile, onProfileChange } from "./profile";
 import { renderEndReport } from "./endreport";
 import { initRefuge } from "./refuge";
+import { clearFeed, pushFeed } from "./feed";
 import { owns, nodeOf, classTitle } from "../../shared/progression";
 import { initAccountUi } from "./accountui";
 import { renderEndStats, type EndStats } from "./endstats";
@@ -247,6 +248,8 @@ function onJoined(r: Room<any, any>) {
   scene.attach(r);
   r.onMessage("err", (m: any) => errorToast(m.m));
   r.onMessage("fx", (m: any) => onFx(m));
+  r.onMessage("feed", (m: any) => pushFeed(m, body.dataset.role === "dm"));
+  r.onMessage("ping", (m: any) => scene.addPing(m));
   r.onMessage("renown", () => { /* renommée du Maître : désormais dans « result » / « profile » */ });
   r.onMessage("stats", (m: EndStats) => { lastStats = m; renderBoard(); });
   // Fin de partie, invité : le serveur envoie le résultat, ce navigateur l'applique à son profil
@@ -268,6 +271,7 @@ function onJoined(r: Room<any, any>) {
   r.onReconnect(() => { $("banner").classList.remove("show"); toast("Reconnecté !"); });
   r.onLeave(() => {
     room = null;
+    clearFeed();
     closeAll();
     scene.detach();
     body.dataset.screen = "menu";
