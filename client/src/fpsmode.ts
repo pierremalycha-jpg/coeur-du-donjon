@@ -45,7 +45,9 @@ const DECOR_EDGE = { outline: 0x1c1228, ow: 1.3 };
 const PITCH_MAX = 0.6;             // regard vertical maximal (radians, ≈ 34° vers le haut ou le bas)
 
 /** Éclat (étincelle, os, sang) projeté dans le monde : petit sprite soumis à la gravité. */
-interface Shard { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; dur: number; tex: Tex; size: number; bright: boolean; rest: boolean }
+/** Durée du bond d'un monstre soulevé par un coup de pied (s). */
+const KICK_HOP = 0.36;
+interface Shard { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; dur: number; tex: Tex; size: number; bright: boolean; rest: boolean; g?: number; pit?: boolean }
 const shardTex = new Map<number, Tex>();
 /** Texture unie de 2×2 pixels (couleur ABGR mise en cache). */
 function solidTex(rgb: number): Tex {
@@ -393,6 +395,51 @@ export class FpsMode {
     d.z = 0; d.vz = hit ? (d.crit ? 3.4 : 2.5) * Math.sqrt(k) : 0.6;
     d.air = d.vz > 1; d.squash = 0; d.bounces = 0;
   }
+  /** Corps d'un monstre tombé dans le gouffre, la lave ou l'eau (renversé par un coup de pied). */
+  private hazardBody(d: any, out: Sprite3D[], lights: { x: number; y: number; r: number; k: number; color?: number }[], cx: number, cy: number, dt: number) {
+    const t = (this.sc.time.now - d.t0) / 1000;
+    if (t > 2.6) return;
+    if (d.x0 === undefined) { d.x0 = d.x; d.y0 = d.y; }
+    const ux = d.hx ?? 0, uy = d.hy ?? 0;
+    const base = Math.max(d.kind === "brute" ? 1.25 : 0, this.monSize.get(d.id) ?? 0.9);
+    const a = artDeath(d.kind, wrap(d.dir - Math.atan2(cy - d.y, cx - d.x)), Math.min(0.999, t / 0.55));
+    if (!a) return;
+    let z = 0, size = base * a.k, alpha = 1, tint = 0xb8a8b0, flip = a.flip, bright = false;
+    if (d.haz === "chasm") {
+      // emporté au-dessus du vide, il bascule et tombe en tournoyant, de plus en plus petit
+      const slide = Math.min(t, 0.3);
+      d.x = d.x0 + ux * slide * 1.6 * TILE; d.y = d.y0 + uy * slide * 1.6 * TILE;
+      z = t < 0.18 ? Math.sin((t / 0.18) * Math.PI) * 0.12 : -Math.pow(t - 0.18, 2) * 6;
+      size *= Math.max(0.15, 1 - Math.max(0, t - 0.18) * 0.7);
+      flip = Math.floor(t / 0.11) % 2 === 0 ? a.flip : !a.flip;
+      alpha = Math.min(1, Math.max(0, 1.5 - t) / 0.5);
+      tint = 0x9a8a98;
+    } else if (d.haz === "lava") {
+      // il se débat, s'enfonce en rougeoyant, noircit, et ne laisse que des braises
+      const sink = Math.min(1, Math.max(0, t - 0.25) / 1.4);
+      z = -sink * base * 0.95 + (t < 0.6 ? Math.abs(Math.sin(t * 22)) * 0.04 : 0);
+      const glow = Math.min(1, t / 0.3);
+      tint = t < 0.9 ? 0xff8a40 : 0x6a2a10;
+      bright = t < 0.9 && glow > 0.5;
+      alpha = Math.min(1, Math.max(0, 2.0 - t) / 0.5);
+      lights.push({ x: d.x, y: d.y, r: 2.6 * TILE, k: 0.7 * (1 - Math.min(1, t / 2.2)), color: 0xff6020 });
+      if (Math.random() < dt * 26) {
+        const ang = Math.random() * Math.PI * 2, sp = 0.2 + Math.random() * 0.5;
+        this.shard(d.x + (Math.random() - 0.5) * 14, d.y + (Math.random() - 0.5) * 14, 0.05, Math.cos(ang) * sp, Math.sin(ang) * sp, 1.6 + Math.random() * 1.6, 0.5 + Math.random() * 0.5, Math.random() < 0.5 ? 0xffb040 : 0xff5010, 0.03 + Math.random() * 0.02, true);
+      }
+    } else {
+      // plongeon : il coule en battant des bras, puis des bulles remontent
+      const sink = Math.min(1, Math.max(0, t - 0.2) / 1.2);
+      z = -sink * base * 0.95 + (t < 0.9 ? Math.sin(t * 15) * 0.03 : 0);
+      tint = 0x8ab0d0;
+      alpha = Math.min(1, Math.max(0, 1.7 - t) / 0.5);
+      if (t > 0.4 && t < 2.4 && Math.random() < dt * 9) {
+        this.shard(d.x + (Math.random() - 0.5) * 16, d.y + (Math.random() - 0.5) * 16, -0.05, 0, 0, 0.4 + Math.random() * 0.3, 0.45, Math.random() < 0.5 ? 0xe0f4ff : 0xa8d8f0, 0.028 + Math.random() * 0.02, true, -0.5);
+      }
+    }
+    if (alpha <= 0 || Math.hypot(d.x - cx, d.y - cy) > 14 * TILE) return;
+    out.push({ tex: a.tex, x: d.x, y: d.y, z, size, flip, alpha, tint, edge: 0x140a1c, ...(bright ? { bright: true } : {}) });
+  }
   /** Un pas de la fausse physique du corps (gravité, rebond, frottement au sol, murs). */
   private stepBody(d: any, dt: number) {
     const g = this.sc.grid;
@@ -440,8 +487,8 @@ export class FpsMode {
         1.6 + Math.random() * 1.2, i % 4 === 0 ? dark : blood && i % 5 === 0 ? 0x8a1010 : color, (big ? 0.075 : 0.055) * (0.7 + Math.random() * 0.6), false);
     }
   }
-  private shard(x: number, y: number, z: number, vx: number, vy: number, vz: number, dur: number, color: number, size: number, bright: boolean) {
-    this.shards.push({ x, y, z, vx: vx * TILE, vy: vy * TILE, vz, t: 0, dur, tex: solidTex(color), size, bright, rest: false });
+  private shard(x: number, y: number, z: number, vx: number, vy: number, vz: number, dur: number, color: number, size: number, bright: boolean, g?: number, pit = false) {
+    this.shards.push({ x, y, z, vx: vx * TILE, vy: vy * TILE, vz, t: 0, dur, tex: solidTex(color), size, bright, rest: false, g, pit });
     if (this.shards.length > 160) this.shards.shift();
   }
   /** À-coup de la caméra (radians) : ressort amorti qui revient au centre. */
@@ -454,6 +501,36 @@ export class FpsMode {
   onKick() { if (!this.active) return; this.kickT = FpsMode.KICK_DUR; this.kick(-0.012, 0); }
   /** Le pied a touché : à-coup franc et croix sur le réticule. */
   onKickHit() { if (!this.active) return; this.hitT = 0.16; this.hitCrit = false; this.kick(0.03, (Math.random() - 0.5) * 0.01); this.freezeT = 0.06; this.trauma = Math.min(1, this.trauma + 0.45); }
+  /** Le pied s'écrase sur un monstre : bouffée de poussière et étincelles au point d'impact. */
+  onKickImpact(x: number, y: number) {
+    if (!this.active || Math.hypot(x - this.sc.pred.x, y - this.sc.pred.y) > 8 * TILE) return;
+    this.dust(x, y, 8, 0.35);
+    for (let i = 0; i < 7; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 1.4 + Math.random() * 1.2;
+      this.shard(x, y, 0.45, Math.cos(a) * sp, Math.sin(a) * sp, 1.2 + Math.random() * 1.5, 0.25 + Math.random() * 0.15, i % 2 ? 0xffffff : 0xfff0a0, 0.045, true);
+    }
+  }
+  /** Un monstre renversé tombe dans le décor : gerbe d'eau, de lave ou de poussière au point de chute. */
+  onHazard(h: string, x: number, y: number) {
+    if (!this.active || Math.hypot(x - this.sc.pred.x, y - this.sc.pred.y) > 14 * TILE) return;
+    if (h === "water") {
+      for (let i = 0; i < 34; i++) {
+        const a = Math.random() * Math.PI * 2, sp = 0.4 + Math.random() * 1.3;
+        this.shard(x, y, 0.05, Math.cos(a) * sp, Math.sin(a) * sp, 2.4 + Math.random() * 2.8, 0.7 + Math.random() * 0.5,
+          i % 3 === 0 ? 0xffffff : i % 3 === 1 ? 0xa8d8f0 : 0x5a9ac8, 0.04 + Math.random() * 0.035, i % 3 === 0);
+      }
+    } else if (h === "lava") {
+      for (let i = 0; i < 30; i++) {
+        const a = Math.random() * Math.PI * 2, sp = 0.3 + Math.random() * 1.1;
+        this.shard(x, y, 0.05, Math.cos(a) * sp, Math.sin(a) * sp, 2 + Math.random() * 2.6, 0.6 + Math.random() * 0.6,
+          i % 3 === 0 ? 0xfff0a0 : i % 3 === 1 ? 0xff9030 : 0xff4010, 0.035 + Math.random() * 0.04, true);
+      }
+      this.trauma = Math.min(1, this.trauma + 0.15);
+    } else {
+      this.dust(x, y, 10, 0.1);
+      for (let i = 0; i < 8; i++) this.shard(x + (Math.random() - 0.5) * 12, y + (Math.random() - 0.5) * 12, 0.1, (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.4, 0.5, 1.2, i % 2 ? 0x5a4a40 : 0x3a2e28, 0.05, false, 4, true);
+    }
+  }
   private walks = new Map<string, { x: number; y: number; t: number; at: number; moved: number }>();
   /** Temps de marche d'un personnage (s), ou -1 s'il est immobile depuis un instant : choisit l'image de marche. */
   private walkTime(id: string, x: number, y: number) {
@@ -631,8 +708,8 @@ export class FpsMode {
         const nx = p.x + p.vx * dt, ny = p.y + p.vy * dt;
         if (g.isFloorAt(nx, p.y)) p.x = nx; else p.vx *= -0.3;
         if (g.isFloorAt(p.x, ny)) p.y = ny; else p.vy *= -0.3;
-        p.vz -= 9 * dt; p.z += p.vz * dt;
-        if (p.z <= 0) {
+        p.vz -= (p.g ?? 9) * dt; p.z += p.vz * dt;
+        if (p.z <= 0 && p.vz <= 0 && !p.pit) {
           p.z = 0;
           if (p.vz < -1.2) { p.vz *= -0.35; p.vx *= 0.5; p.vy *= 0.5; } else { p.rest = true; }
         }
@@ -786,6 +863,10 @@ export class FpsMode {
           const a = artDown(m.kind, mrel, full, m.down);
           if (a) { const base = this.monSize.get(id) ?? sp.size ?? 0.9; sp.tex = a.tex; sp.flip = a.flip; sp.size = base * a.k; }
           else sp.size = (sp.size ?? 0.9) * (1 - 0.45 * Math.min(fallP, riseP));
+          // le pied le soulève : il décolle, part en arrière, retombe, et laisse une traînée de poussière en glissant
+          const kp = vv.kickAt !== undefined ? (sc.time.now - vv.kickAt) / 1000 : 9;
+          if (kp < KICK_HOP) sp.z = (sp.z ?? 0) + Math.sin((kp / KICK_HOP) * Math.PI) * (m.kind === "brute" ? 0.14 : 0.3);
+          if (kp > KICK_HOP * 0.8 && kp < 0.75 && Math.random() < dt * 22) this.dust(m.x, m.y, 1);
         }
         // Main du Maître : elle plane, son nom et sa vie restent affichés ; invisible pour le héros qu'elle tient
         if (m.kind === "hand") {
@@ -851,6 +932,8 @@ export class FpsMode {
     sc.dying = sc.dying.filter((d) => sc.time.now - d.t0 < 2700);
     const rx = -Math.sin(this.yaw), ry = Math.cos(this.yaw);   // droite de l'écran, au sol
     for (const d of sc.dying as any[]) {
+      // tombé dans le décor (coup de pied) : chute dans le gouffre, enfoncement dans la lave ou dans l'eau
+      if (d.haz) { this.hazardBody(d, out, lights, cx, cy, dt); continue; }
       // fausse physique : le corps est emporté dans le sens du coup, décolle, retombe, rebondit, glisse et heurte les murs
       if (d.vx === undefined) this.launchBody(d, cx, cy);
       this.stepBody(d, Math.min(dt, 0.05));

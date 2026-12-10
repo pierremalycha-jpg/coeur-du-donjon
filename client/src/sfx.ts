@@ -108,6 +108,26 @@ function route(node: AudioNode, bus?: GainNode, pan?: number) {
 }
 
 const vary = (f: number, amt = 0.08) => f * (1 + (Math.random() * 2 - 1) * amt);
+/** Cri bref : la voix monte (f0 → f1) puis retombe (→ f2), avec un léger chevrotement (vib Hz). */
+function yelp(f0: number, f1: number, f2: number, dur: number, type: Wave, vol: number, pan?: number, vib = 22) {
+  if (!ctx) return;
+  const t0 = ctx.currentTime;
+  const osc = ctx.createOscillator(), g = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain();
+  const flt = ctx.createBiquadFilter();
+  flt.type = "lowpass"; flt.frequency.value = Math.min(6000, f1 * 3.2); flt.Q.value = 2;
+  osc.type = type;
+  osc.frequency.setValueAtTime(f0, t0);
+  osc.frequency.exponentialRampToValueAtTime(f1, t0 + dur * 0.25);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(30, f2), t0 + dur);
+  lfo.frequency.value = vib; lg.gain.value = f1 * 0.035;
+  lfo.connect(lg); lg.connect(osc.frequency);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(vol, t0 + 0.02);
+  g.gain.setValueAtTime(vol, t0 + dur * 0.6);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(flt); flt.connect(g); route(g, undefined, pan);
+  osc.start(t0); lfo.start(t0); osc.stop(t0 + dur + 0.05); lfo.stop(t0 + dur + 0.05);
+}
 
 // ── Catalogue des sons ───────────────────────────────────────
 type Sfx = (v: number, pan: number) => void;
@@ -240,6 +260,26 @@ const SOUNDS: Record<string, Sfx> = {
   plop: (v, pan) => { tone({ f: vary(300, 0.15), to: 120, dur: 0.12, type: "sine", vol: 0.3 * v, pan }); noise({ dur: 0.05, f: 2200, q: 1.5, vol: 0.08 * v, pan }); },
   sizzle: (v) => { for (let i = 0; i < 26; i++) noise({ dur: 0.05 + Math.random() * 0.08, f: vary(6500, 0.35), q: 4, vol: (0.03 + Math.random() * 0.05) * v, at: i * 0.06 + Math.random() * 0.04 }); noise({ dur: 1.8, f: 5000, q: 0.6, vol: 0.05 * v, attack: 0.2 }); },
   fanfare: (v) => { [[262, 330, 392], [294, 370, 440], [392, 494, 587, 784]].forEach((ch, i) => ch.forEach((f) => tone({ f, dur: i === 2 ? 1.4 : 0.22, type: "sawtooth", vol: 0.045 * v, at: i * 0.16, attack: 0.01 }))); tone({ f: 98, dur: 1.4, vol: 0.3 * v, at: 0.32 }); noise({ dur: 1.2, f: 7000, q: 1, vol: 0.05 * v, at: 0.32, attack: 0.05 }); },
+  // ── Coup de pied (10/12) : cris des monstres renversés, chutes dans le gouffre, la lave, l'eau ──
+  cryBone: (v, pan) => { yelp(520, 760, 340, 0.22, "square", 0.07 * v, pan); for (let i = 0; i < 6; i++) noise({ dur: 0.04, f: vary(2600, 0.35), q: 7, vol: 0.13 * v, at: 0.02 + i * 0.035, pan }); },
+  cryYelp: (v, pan) => { yelp(vary(430, 0.1), 720, 300, 0.3, "sawtooth", 0.09 * v, pan); noise({ dur: 0.18, f: 1400, q: 2.5, vol: 0.07 * v, attack: 0.02, pan }); },
+  crySqueal: (v, pan) => { yelp(vary(900, 0.1), 1500, 650, 0.26, "triangle", 0.13 * v, pan); yelp(vary(1350, 0.1), 2100, 900, 0.2, "square", 0.03 * v, pan); },
+  cryGrunt: (v, pan) => { yelp(vary(150, 0.08), 190, 85, 0.4, "sawtooth", 0.16 * v, pan); noise({ dur: 0.35, f: 380, to: 160, q: 1.2, filter: "lowpass", vol: 0.25 * v, attack: 0.03, pan }); },
+  cryScreech: (v, pan) => { noise({ dur: 0.3, f: 4800, to: 3400, q: 3, vol: 0.2 * v, attack: 0.01, pan }); yelp(1900, 2600, 1500, 0.22, "sawtooth", 0.04 * v, pan); },
+  fallScream: (v, pan) => { yelp(vary(620, 0.08), 700, 110, 1.15, "sawtooth", 0.08 * v, pan, 9); tone({ f: 60, to: 35, dur: 0.35, vol: 0.18 * v, at: 1.25, pan }); noise({ dur: 0.3, f: 500, to: 120, q: 0.7, filter: "lowpass", vol: 0.14 * v, at: 1.25, pan }); },
+  splash: (v, pan) => {
+    noise({ dur: 0.5, f: 2600, to: 350, q: 0.6, filter: "lowpass", vol: 0.5 * v, attack: 0.005, pan });
+    noise({ dur: 0.7, f: 5200, to: 2600, q: 0.8, vol: 0.12 * v, attack: 0.02, at: 0.05, pan });
+    tone({ f: 110, to: 55, dur: 0.25, vol: 0.25 * v, pan });
+    for (let i = 0; i < 7; i++) tone({ f: vary(420 + i * 40, 0.25), to: 900 + i * 60, dur: 0.07, vol: 0.09 * v, at: 0.45 + i * 0.11 + Math.random() * 0.06, pan });
+  },
+  lavaBurn: (v, pan) => {
+    noise({ dur: 0.35, f: 900, to: 220, q: 0.7, filter: "lowpass", vol: 0.38 * v, pan });
+    for (let i = 0; i < 18; i++) noise({ dur: 0.05 + Math.random() * 0.07, f: vary(6200, 0.35), q: 4, vol: (0.04 + Math.random() * 0.06) * v, at: 0.05 + i * 0.07 + Math.random() * 0.04, pan });
+    noise({ dur: 1.5, f: 4800, q: 0.6, vol: 0.08 * v, attack: 0.15, pan });
+    for (let i = 0; i < 4; i++) tone({ f: vary(90, 0.2), to: 50, dur: 0.18, vol: 0.14 * v, at: 0.3 + i * 0.28, pan });
+  },
+  kickImpact: (v, pan) => { tone({ f: 120, to: 48, dur: 0.18, vol: 0.4 * v, pan }); noise({ dur: 0.12, f: 1400, to: 400, q: 0.8, vol: 0.3 * v, pan }); },
   count: (v) => { tone({ f: 220, to: 110, dur: 0.3, type: "triangle", vol: 0.22 * v }); tone({ f: 880, dur: 0.06, type: "square", vol: 0.04 * v }); },
 };
 
@@ -327,6 +367,9 @@ const SAMPLES: Record<string, Smp> = {
   tome: { f: ["tome"], v: 0.6 },
   read: { f: ["page"], v: 0.6 },
   slap: { f: ["slap"], v: 0.9, r: 0.08 },
+  cryYelp: { f: ["hurt", "hurt2"], v: 0.75, r: 0.1, rate: 1.35 },
+  cryGrunt: { f: ["hurt", "hurt2"], v: 0.9, r: 0.06, rate: 0.72 },
+  kickImpact: { f: ["meaty", "bodyhit"], v: 1.3, r: 0.06, rate: 0.85 },
   grab: { f: ["grab"], v: 0.6, r: 0.08 },
   drop: { f: ["drop"], v: 0.7, r: 0.08 },
   leap: { f: ["leap"], v: 0.6, r: 0.05 },

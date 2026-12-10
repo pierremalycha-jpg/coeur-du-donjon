@@ -146,7 +146,8 @@ export const FALL = { minKnock: 300, dmg: 0.3, stun: 1.5 };
 /**
  * Coup de pied des héros (08/12, à la Dark Messiah) : touche R ou clic molette. Peu de dégâts : il sert à gagner du temps.
  * Les petits monstres reculent et tombent à la renverse (down s), l'ogre et les pillards un peu moins longtemps ;
- * champions et boss ne font que reculer un peu. Poussé dans un gouffre, un petit monstre y tombe.
+ * champions et boss ne font que reculer un peu. Poussé dans un gouffre, dans la lave ou dans l'eau (10/12), un petit
+ * monstre y tombe et meurt (l'eau ne noie que celui qui n'y pataugeait pas déjà). Chaque monstre touché pousse un cri.
  * Sur la Main du Maître : elle recule et lâche le héros qu'elle tenait.
  */
 export const KICK = {

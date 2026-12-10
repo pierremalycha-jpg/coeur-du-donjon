@@ -25,6 +25,7 @@
     "test:stats": "tsx tools/test-stats.ts",
     "test:champions": "tsx tools/test-champions.ts",
     "test:chute": "tsx tools/test-chute.ts",
+    "test:pied-decor": "tsx tools/test-pied-decor.ts",
     "test:vision": "tsx tools/test-vision.ts",
     "test:vision2": "tsx tools/test-vision2.ts",
     "test:vision3": "tsx tools/test-vision3.ts",

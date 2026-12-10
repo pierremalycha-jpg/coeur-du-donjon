@@ -37,6 +37,8 @@ interface MonScratch {
   aggro: boolean; kbx: number; kby: number; stun: number; atkCd: number; lock: number;
   risen?: boolean;
   kickBy?: string;                       // renversé par ce héros (s'il tombe dans un gouffre, c'est sa victime)
+  kickFrom?: number;                     // terrain sous ses pieds au moment du coup de pied (l'eau ne noie que s'il y est poussé)
+  hazard?: "chasm" | "lava" | "water";   // mort dans le décor (gouffre, lave, eau) : pas de cadavre ni d'éclats
   // Main du Maître
   grabCd?: number; heldDmg?: number; prevG?: number; prevA?: number;   // déjà relevé une fois (Ossuaire, Nécromant)
   // Gardien du cœur
@@ -2799,10 +2801,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.state.monsters.delete(mid);
     this.ms.delete(mid);
     if (mid === this.state.possessId) this.release();
-    this.broadcast("fx", { t: "die", x: m.x, y: m.y, k: m.kind, o: killer });
-    if (m.kind === "grunt") this.corpses.push({ x: m.x, y: m.y, t: NECRO.corpseLife });
-    // Passif du Nécromant : le squelette se relève une fois, 3 s plus tard
-    if (m.kind === "grunt" && !sc.risen && this.state.phase === "run"
+    this.broadcast("fx", { t: "die", x: m.x, y: m.y, k: m.kind, o: killer, h: sc.hazard });
+    if (m.kind === "grunt" && !sc.hazard) this.corpses.push({ x: m.x, y: m.y, t: NECRO.corpseLife });
+    // Passif du Nécromant : le squelette se relève une fois, 3 s plus tard (pas du fond d'un gouffre ni de la lave)
+    if (m.kind === "grunt" && !sc.risen && !sc.hazard && this.state.phase === "run"
       && this.state.doctrine === "necro" && Math.random() < NECRO_RISE)
       this.risers.push({ x: m.x, y: m.y, t: 3, lair: sc.lair });
     // Némésis vaincue : le héros récupère son dû
@@ -3188,17 +3190,21 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
       vx += sc.kbx; vy += sc.kby;
       // renversé par un coup de pied et poussé au bord d'un gouffre : il y tombe (jamais un champion ni un boss)
-      if (m.down > 0 && sc.kickBy && Math.hypot(sc.kbx, sc.kby) > 120) {
+      if (m.down > 0 && sc.kickBy && Math.hypot(sc.kbx, sc.kby) > 40) {
         const kb = Math.hypot(sc.kbx, sc.kby), ux = sc.kbx / kb, uy = sc.kby / kb, r = def.radius + 4;
-        if (g.tileAt(Math.floor((m.x + ux * r) / TILE), Math.floor((m.y + uy * r) / TILE)) === CHASM) {
-          const fx = m.x + ux * (r + 6), fy = m.y + uy * (r + 6);
-          this.broadcast("fx", { t: "mchasm", x: Math.round(fx), y: Math.round(fy), k: m.kind, d: Math.round(m.dir * 100) / 100 });
-          const by = sc.kickBy;
-          this.damageMonster(mid, m, m.hp + 1, ux, uy, 0, by, true);
+        if (kb > 120 && g.tileAt(Math.floor((m.x + ux * r) / TILE), Math.floor((m.y + uy * r) / TILE)) === CHASM) {
+          this.kickedInto(mid, m, sc, "chasm", m.x + ux * (r + 6), m.y + uy * (r + 6), ux, uy);
+          continue;
+        }
+        // … ou dans la lave, ou dans l'eau (s'il n'y était pas déjà : on ne noie pas un monstre qui pataugeait) ;
+        // vérifié jusqu'au bout de la glissade, la lave ou l'eau étant au sol et non au bord
+        const t = g.terrainAt(m.x, m.y);
+        if (t === LAVA || (t === WATER && sc.kickFrom !== WATER)) {
+          this.kickedInto(mid, m, sc, t === LAVA ? "lava" : "water", m.x, m.y, ux, uy);
           continue;
         }
       }
-      if (m.down <= 0) sc.kickBy = undefined;
+      if (m.down <= 0) { sc.kickBy = undefined; sc.kickFrom = undefined; }
       const damp = Math.max(0, 1 - 8 * dt);
       sc.kbx *= damp; sc.kby *= damp;
       const p = moveCircle(g, m.x, m.y, vx * dt, vy * dt, def.radius);
@@ -4368,6 +4374,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     h.kickCd = KICK.cd * (colossus ? RELIC.colossusCd : 1);
     h.atkCd = Math.max(h.atkCd, 0.25);
     let n = 0;
+    const hit: { k: string; x: number; y: number }[] = [];   // qui a été touché (le client fait crier chacun à sa voix)
     for (const [mid, m] of [...s.monsters.entries()]) {
       if (m.kind === "lair") continue;
       const def = MONSTERS[m.kind as MonsterKind], sc = this.ms.get(mid);
@@ -4377,6 +4384,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d > HERO.radius + def.radius + 4 && angDiff(Math.atan2(m.y - p.y, m.x - p.x), aim) > KICK.halfArc) continue;
       const a = d > 1 ? Math.atan2(m.y - p.y, m.x - p.x) : aim, kx = Math.cos(a), ky = Math.sin(a);
       n++;
+      if (hit.length < 4) hit.push({ k: m.kind, x: Math.round(m.x), y: Math.round(m.y) });
       // les dégâts d'abord (un coup ordinaire n'étourdit que 0,2 s : le coup de pied prend le dessus ensuite)
       this.damageMonster(mid, m, KICK.dmg * (colossus ? RELIC.colossusDmg : 1), 0, 0, 0, id, false, false);
       if (!s.monsters.has(mid)) continue;
@@ -4396,6 +4404,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         m.down = Math.max(m.down, down);
         sc.stun = Math.max(sc.stun, down);
         sc.kickBy = id;
+        sc.kickFrom = this.grid!.terrainAt(m.x, m.y);
         sc.aggro = true;
         if (m.st === MST.WINDUP || m.st === MST.CHARGE || m.st === MST.LEAP) { m.st = MST.MOVE; m.stT = 0; }
       }
@@ -4406,7 +4415,15 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       const d = Math.hypot(o.x - p.x, o.y - p.y);
       if (d < KICK.reach + HERO.radius + 10 && angDiff(Math.atan2(o.y - p.y, o.x - p.x), aim) <= KICK.halfArc) this.hitProp(oid, o, id);
     }
-    this.broadcast("fx", { t: "kick", id, x: Math.round(p.x), y: Math.round(p.y), r: Math.round(aim * 100) / 100, n });
+    this.broadcast("fx", { t: "kick", id, x: Math.round(p.x), y: Math.round(p.y), r: Math.round(aim * 100) / 100, n, hit });
+  }
+
+  /** Monstre renversé par un coup de pied qui finit dans le décor : gouffre, lave ou eau. Il meurt, crédité au héros. */
+  kickedInto(mid: string, m: Monster, sc: MonScratch, h: "chasm" | "lava" | "water", x: number, y: number, ux: number, uy: number) {
+    this.broadcast("fx", { t: h === "chasm" ? "mchasm" : h === "lava" ? "mlava" : "mwater", x: Math.round(x), y: Math.round(y), k: m.kind,
+      d: Math.round(m.dir * 100) / 100, dx: Math.round(ux * 100) / 100, dy: Math.round(uy * 100) / 100, o: sc.kickBy });
+    sc.hazard = h;
+    this.damageMonster(mid, m, m.hp + 1, ux, uy, 0, sc.kickBy!, true);
   }
 
   // ── Main du Maître (08/12) ───────────────────────────────────

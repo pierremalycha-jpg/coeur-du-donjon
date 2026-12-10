@@ -183,6 +183,8 @@ interface MonView {
   dir?: number; hpSeen?: number; hurtAt?: number;
   /** Renversé par un coup de pied : 0 debout → 1 à terre (lissé). */
   downK?: number;
+  /** Instant où un coup de pied l'a soulevé (bond en arrière), et dernier « à terre » vu. */
+  kickAt?: number; downSeen?: number;
 }
 interface FeatView { img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; g: Phaser.GameObjects.Graphics; label?: Phaser.GameObjects.Text; deco: Phaser.GameObjects.Image[] }
 
@@ -190,6 +192,11 @@ interface FeatView { img: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Ima
 const WALK = [0, 1, 0, 2];
 
 const lerpK = (dt: number, k: number) => 1 - Math.exp(-k * dt);
+/** Cri poussé par chaque monstre renversé par un coup de pied (sons de sfx.ts). */
+const KICK_CRY: Record<string, string> = {
+  grunt: "cryBone", archer: "cryYelp", necro: "cryYelp", scout: "crySqueal", goblin: "crySqueal", mimic: "cryGrunt",
+  brute: "cryGrunt", spider: "cryScreech", spiderling: "cryScreech",
+};
 const FOG_K = 4;
 
 export class GameScene extends Phaser.Scene {
@@ -216,6 +223,8 @@ export class GameScene extends Phaser.Scene {
   /** Monstres en train de tomber (la vue FPS joue leur chute). */
   /** Monstres qui meurent (vue FPS) ; hx/hy : sens du dernier coup reçu (projette le corps), crit : coup fort. */
   recentHits: { x: number; y: number; dx: number; dy: number; crit: boolean; mine: boolean; at: number }[] = [];
+  /** Monstres tombés dans le décor (gouffre, lave, eau) après un coup de pied : leur corps y disparaît au lieu de s'effondrer. */
+  hazardFalls: { x: number; y: number; h: string; dx: number; dy: number; at: number }[] = [];
   dying: { id: string; kind: string; x: number; y: number; dir: number; t0: number; hx?: number; hy?: number; crit?: boolean; mine?: boolean }[] = [];
   traps = new Map<string, Phaser.GameObjects.Image>();
   projs = new Map<string, Phaser.GameObjects.Image>();
@@ -1903,6 +1912,14 @@ export class GameScene extends Phaser.Scene {
         if (!artDownK) dy += 5 * v.downK;
         if (m.down > 0 && Math.random() < dt * 6 && this.heroCanSee(v.rx, v.ry)) this.ember(v.rx + (Math.random() - 0.5) * 14, v.ry - 10, 0xfff0a0, 14);
       }
+      // soulevé par le pied : petit vol en arrière avant de retomber (dans la vue à la première personne, voir fpsmode)
+      if (m.down > (v.downSeen ?? 0) + 0.2) v.kickAt = this.time.now;
+      v.downSeen = m.down;
+      const kp = v.kickAt !== undefined ? (this.time.now - v.kickAt) / 360 : 2;
+      if (kp < 1 && !this.fps.active) {
+        dy -= Math.sin(kp * Math.PI) * (m.kind === "brute" ? 7 : 14);
+        if (kp > 0.75 && Math.random() < dt * 30 && this.heroCanSee(v.rx, v.ry)) this.burst(v.rx, v.ry + 8, 0x8a7a6a, 2, 50);
+      }
       v.img.setAngle(artDownK ? 0 : (v.face < 0 ? -1 : 1) * 84 * v.downK);
       v.img.setPosition(v.rx + dx, v.ry + dy).setDepth(air > 4 ? 40 : 15);
 
@@ -2039,6 +2056,15 @@ export class GameScene extends Phaser.Scene {
     });
     for (const [id, nl] of this.nemLabels) if (!seen.has(id)) { nl.destroy(); this.nemLabels.delete(id); }
     for (const [id, v] of this.monsters) if (!seen.has(id)) {
+      // Tombé dans le décor après un coup de pied : il y disparaît (pas de chute ordinaire ni de débris)
+      const hz = this.hazardFalls.find((f) => this.time.now - f.at < 900 && Math.hypot(f.x - v.rx, f.y - v.ry) < 64);
+      if (hz) {
+        this.hazardSink(v.img, hz);
+        this.dying.push({ id, kind: v.kind, x: v.rx, y: v.ry, dir: v.dir ?? 0, t0: this.time.now, hx: hz.dx, hy: hz.dy, haz: hz.h } as any);
+        v.bar.destroy(); v.tele.destroy(); this.monsters.delete(id);
+        this.champLabels.get(id)?.destroy(); this.champLabels.delete(id);
+        continue;
+      }
       // Mort : le corps bascule, s'aplatit et s'efface (les débris viennent de l'effet « die »)
       if (v.img.visible && v.kind === "lair") {
         // le tertre s'affaisse sur lui-même
@@ -2079,6 +2105,27 @@ export class GameScene extends Phaser.Scene {
       v.bar.destroy(); v.tele.destroy(); this.monsters.delete(id);
       this.champLabels.get(id)?.destroy(); this.champLabels.delete(id);
     }
+  }
+
+  /** Vue de dessus : le monstre tombé dans le décor rapetisse en tournoyant (gouffre) ou s'enfonce en changeant de teinte (lave, eau). */
+  hazardSink(img: Phaser.GameObjects.Image, hz: { x: number; y: number; h: string; dx: number; dy: number }) {
+    if (!img.visible) { img.destroy(); return; }
+    img.setDepth(6).setAngle(0);
+    if (hz.h === "chasm") {
+      img.setTint(0x8a7a80);
+      this.tweens.add({ targets: img, x: hz.x + hz.dx * 14, y: hz.y + hz.dy * 14, scaleX: 0, scaleY: 0, angle: 540, alpha: 0.2, duration: 950, ease: "Quad.easeIn", onComplete: () => img.destroy() });
+      return;
+    }
+    const lava = hz.h === "lava";
+    img.setTint(lava ? 0xff8040 : 0x90b8e0);
+    const h = img.displayHeight;
+    // il se débat un instant, puis coule (le bas du corps disparaît sous la surface)
+    this.tweens.add({ targets: img, x: img.x + 2, duration: 60, yoyo: true, repeat: 4 });
+    this.tweens.add({
+      targets: img, y: img.y + h * 0.6, scaleY: img.scaleY * 0.25, alpha: 0, delay: 250, duration: lava ? 1100 : 900, ease: "Quad.easeIn",
+      onUpdate: () => { if (lava && img.active) img.setTint(Phaser.Display.Color.GetColor(255, Math.max(40, Math.round(128 * img.alpha)), Math.round(64 * img.alpha))); },
+      onComplete: () => img.destroy(),
+    });
   }
 
   /** Petite particule qui monte et s'éteint (braises, âmes). */
@@ -3761,6 +3808,7 @@ export class GameScene extends Phaser.Scene {
           play("bossDie");
           break;
         }
+        if (m.h) break;   // tombé dans le gouffre, la lave ou l'eau : voir « mchasm », « mlava », « mwater »
         const col = m.k === "grunt" ? 0xe4dcc8 : m.k === "archer" ? 0x8fb070 : m.k === "necro" ? 0xb060ff : m.k === "spiderling" ? 0x6a4a78 : 0x6f8a3c;
         this.burst(m.x, m.y, col, m.k === "spiderling" ? 8 : 16, 180);
         if (this.heroCanSee(m.x, m.y)) this.time.delayedCall(m.k === "spiderling" ? 0 : 380, () => playFx(this, "smoke", m.x, m.y + 4, { size: m.k === "brute" ? 72 : 52, alpha: 0.85, depth: 7 }));
@@ -4324,16 +4372,61 @@ export class GameScene extends Phaser.Scene {
       case "kick": {
         if (m.id !== this.me) { this.kickArc(m.id, m.r); play("swing", m, 0.5); }
         if (m.n > 0) {
-          play("crit", m, m.id === this.me ? 0.9 : 0.5);
-          if (m.id === this.me) { this.shake(110, 0.004); this.fps.onKickHit(); }
+          const mine = m.id === this.me;
+          play("crit", m, mine ? 0.9 : 0.5);
+          play("kickImpact", m, mine ? 1 : 0.6);
+          if (mine) { this.shake(110, 0.004); this.fps.onKickHit(); }
+          // chaque monstre touché pousse son petit cri (léger décalage : ils ne crient pas d'une seule voix)
+          ((m.hit ?? []) as { k: string; x: number; y: number }[]).forEach((h, i) => {
+            const cry = KICK_CRY[h.k];
+            if (cry) this.time.delayedCall(40 + i * 70 + Math.random() * 40, () => play(cry, h, mine ? 1 : 0.7));
+            this.fps.onKickImpact(h.x, h.y);
+            if (this.heroCanSee(h.x, h.y)) {
+              this.sparks(h.x, h.y - 10, Math.cos(m.r), Math.sin(m.r), 0xfff0b0, 8, 220);
+              this.burst(h.x, h.y + 6, 0x8a7a6a, 6, 90);
+            }
+          });
         }
         break;
       }
-      case "mchasm":
-        this.burst(m.x, m.y, 0x3a2a1a, 14, 120);
-        this.floatText(m.x, m.y - 20, "Dans le gouffre !", "#ffd890", 16, 1100);
-        play("fall", m, 0.9);
+      case "mchasm": case "mlava": case "mwater": {
+        const h = m.t === "mchasm" ? "chasm" : m.t === "mlava" ? "lava" : "water";
+        this.hazardFalls.push({ x: m.x, y: m.y, h, dx: m.dx ?? 0, dy: m.dy ?? 0, at: this.time.now });
+        if (this.hazardFalls.length > 12) this.hazardFalls.shift();
+        // le corps a pu disparaître avant ce message : on le rattrape
+        for (const d of this.dying as any[]) if (!d.haz && this.time.now - d.t0 < 300 && Math.hypot(d.x - m.x, d.y - m.y) < 64) { d.haz = h; d.hx = m.dx ?? 0; d.hy = m.dy ?? 0; d.vx = undefined; }
+        this.fps.onHazard(h, m.x, m.y);
+        const mine = m.o === this.me, see = this.heroCanSee(m.x, m.y);
+        if (h === "chasm") {
+          if (see) this.burst(m.x, m.y, 0x3a2a1a, 14, 120);
+          this.floatText(m.x, m.y - 20, "Dans le gouffre !", "#ffd890", 16, 1100);
+          play("fallScream", m, 1);
+        } else if (h === "lava") {
+          if (see) {
+            this.burst(m.x, m.y, 0xff8030, 22, 160);
+            this.burst(m.x, m.y, 0xfff0a0, 10, 90);
+            this.ring(m.x, m.y, 34, 0xff6020, 420);
+            for (let i = 0; i < 10; i++) this.time.delayedCall(i * 90, () => this.ember(m.x + (Math.random() - 0.5) * 20, m.y - 4, Math.random() < 0.5 ? 0xff9030 : 0xffd060, 30));
+          }
+          this.floatText(m.x, m.y - 20, "Dans la lave !", "#ffa060", 16, 1100);
+          play("lavaBurn", m, 1);
+          play("flame", m, 0.5);
+        } else {
+          if (see) {
+            this.burst(m.x, m.y, 0xa8d8f0, 22, 170);
+            this.burst(m.x, m.y, 0xffffff, 10, 110);
+            this.ring(m.x, m.y, 30, 0x80c0e8, 500);
+            this.time.delayedCall(220, () => this.ring(m.x, m.y, 46, 0x80c0e8, 600));
+          }
+          this.floatText(m.x, m.y - 20, "À l'eau !", "#a8d8f0", 16, 1100);
+          play("splash", m, 1);
+        }
+        // le cri du monstre qui bascule (la chute dans le gouffre a déjà le sien)
+        const cry = KICK_CRY[m.k];
+        if (h !== "chasm" && cry) play(cry, m, 0.9);
+        if (mine) { this.fps.onKillConfirm(false); this.shake(140, 0.005); }
         break;
+      }
       case "handdrop": this.handDescend(m.x, m.y, m.d); break;
       case "handland":
         playFx(this, "shockwave", m.x, m.y, { size: m.r * 2 * 64 / 112, alpha: 0.6, depth: 5 });
