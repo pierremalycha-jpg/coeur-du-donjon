@@ -9,6 +9,8 @@ export const MAP_H = 96;
 
 /** Pas fixe de simulation des entrées héros (client et serveur). */
 export const INPUT_DT = 1 / 60;
+/** Mémoire des touches du héros : un appui pendant la recharge reste valable ce temps-là (s). */
+export const INPUT_BUFFER = 0.15;
 /** Fréquence de simulation serveur (ms). */
 export const SERVER_TICK_MS = 1000 / 60;
 /** Fréquence d'envoi des patchs d'état (ms). */
@@ -855,6 +857,12 @@ export const DM_RANKS: DmRank[] = [
   { xp: 800, title: "Tyran des profondeurs", slots: 2, unlock: ["fangs", "arcane"] },
   { xp: 1300, title: "Fléau des héros", slots: 2, unlock: ["elite", "dread"] },
   { xp: 2000, title: "Souverain de l'abîme", slots: 2, unlock: ["colossus"] },
+  // phase 2 de la roadmap : les rangs s'étalent sur une centaine de parties (≈ 110 de renommée par partie)
+  { xp: 3000, title: "Architecte des oubliettes", slots: 2, unlock: [] },
+  { xp: 4300, title: "Calamité couronnée", slots: 2, unlock: [] },
+  { xp: 6000, title: "Cauchemar des tavernes", slots: 2, unlock: [] },
+  { xp: 8200, title: "Empereur de sous la colline", slots: 2, unlock: [] },
+  { xp: 11000, title: "Le Cœur incarné", slots: 2, unlock: [] },
 ];
 /** Rang (indice dans DM_RANKS) atteint avec cette renommée. */
 export function dmRankOf(xp: number) {
@@ -878,9 +886,11 @@ export const RENOWN = { base: 20, perLevel: 12, perKo: 6, win: 40 };
  * des titres, et de nouveaux légendaires dans la réserve (2 de chaque au départ, tous au rang 2).
  */
 export const HERO_RENOWN = {
-  ranks: [0, 80, 220, 450, 800],
-  titles: ["Vagabond", "Aventurier", "Pilleur de tombes", "Briseur de cœurs", "Légende du donjon"],
-  colors: ["#c8c0b0", "#8fd0ff", "#ffd84a", "#ff8a2a", "#ff5a8a"],
+  // phase 2 de la roadmap : 10 titres sur une centaine de parties (≈ 60 de renommée par partie)
+  ranks: [0, 80, 220, 450, 800, 1300, 2000, 3000, 4300, 6000],
+  titles: ["Vagabond", "Aventurier", "Pilleur de tombes", "Briseur de cœurs", "Légende du donjon",
+    "Fléau des mimiques", "Héros de taverne", "Ami des leviers", "Terreur des Maîtres", "Celui dont on chante le nom"],
+  colors: ["#c8c0b0", "#8fd0ff", "#ffd84a", "#ff8a2a", "#ff5a8a", "#9be39b", "#7fd0f0", "#d0a0ff", "#ff7070", "#fff0a0"],
   base: 15, perLever: 10, perKill: 0.25, perHeart: 1 / 150, win: 35, maxKills: 120,
   legBase: 2,
 };

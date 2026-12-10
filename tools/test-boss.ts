@@ -18,6 +18,7 @@ async function run(kind: string) {
   hero.onMessage("fx", (m: any) => {
     const k = m.t === "die" || m.t === "slam" ? `${m.t}:${m.k}` : m.t;
     fx[k] = (fx[k] ?? 0) + 1;
+    if (m.t === "die" && m.o === hero.sessionId) fx.myKill = (fx.myKill ?? 0) + 1;   // coup final signé (marque de K.O. côté client)
   });
   dm.onMessage("fx", () => {}); dm.onMessage("mimics", () => {});
   dm.onMessage("err", (m: any) => console.log("refus MJ :", m.m));
@@ -110,6 +111,7 @@ async function run(kind: string) {
     await hit(bb.x, bb.y, 200, { x: bb.x - 40, y: bb.y });
   }
   check(`le boss meurt (effet « die:${kind} » : ${fx[`die:${kind}`] ?? 0})`, !boss() && (fx[`die:${kind}`] ?? 0) === 1);
+  check("le coup final est attribué au héros (marque de K.O.)", (fx.myKill ?? 0) >= 1);
 
   // 5. Le cœur est de nouveau vulnérable
   const hp1 = s.heart.hp;

@@ -93,6 +93,67 @@ partout : `docker build -t cdd . && docker run -p 80:2567 cdd`).
 seul et retrouve sa place (le serveur la garde 20 s). Ses coéquipiers le voient
 « déconnecté » en attendant.
 
+## Comptes et progression
+
+Depuis le menu principal (en bas, à côté du nom), **Compte** permet de créer un
+compte (nom de joueur + mot de passe) ou de s'y connecter. Avec un compte :
+
+- on joue sous son nom de compte ;
+- la **renommée** (Maître et héros) et la **maîtrise de chaque classe** sont
+  gardées **sur le serveur** : c'est lui qui calcule et crédite les gains de fin
+  de partie, le client ne peut plus les gonfler ;
+- à la création, la progression déjà gardée dans le navigateur peut être
+  reprise (plafonnée : l'équivalent d'une quarantaine de parties par camp).
+
+Sans compte, on joue en **invité** : la progression reste dans le navigateur
+(clé `cdd-profile`), comme avant.
+
+Les comptes sont gardés par **le serveur qui sert le jeu**, dans
+`~/CoeurDuDonjon/comptes.json` (ou `$CDD_DATA/comptes.json`). Les mots de
+passe sont hachés (scrypt) et les jetons de session aussi ; le fichier est
+réécrit de façon atomique. Conséquence : un compte créé sur un serveur n'existe
+pas sur le PC d'un ami qui héberge sa propre partie (on y joue en invité), et
+sur l'offre gratuite de Render le disque est effacé à chaque redémarrage
+(il faut un disque persistant ou une base de données pour y garder les comptes).
+
+Code : `shared/profile.ts` (profil versionné, gains), `server/src/accounts.ts`
+(comptes, routes `/api/account/*`), `client/src/profile.ts` et
+`client/src/accountui.ts`. Test : `npm run test:comptes -- http://localhost:2567 <dossier CDD_DATA>`
+(serveur lancé avec `CDD_TEST=1 CDD_DATA=<dossier jetable>`).
+
+### Le Refuge : progression d'une partie à l'autre
+
+Le bouton **Le Refuge** du menu principal rassemble la progression (règles
+dans `shared/progression.ts`, rythme calé sur une centaine de parties). On y
+progresse en **options**, jamais en puissance brute :
+
+- **Arbre des Ténèbres** (Maître) : la Liche, la Reine araignée, la doctrine
+  Seigneur de guerre et les pouvoirs Marquer une proie, Sabotage et Ténèbres
+  s'achètent avec des **Éclats du cœur**, une fois le rang de Maître requis
+  atteint. Au départ : le Gardien, le Nécromant, Gel, Bourrasque et le pouvoir
+  de la doctrine. Le serveur refuse au salon ce qui n'est pas débloqué.
+- **Rangs** : 12 rangs de Maître (jusqu'à 11 000 de renommée) et 10 titres de
+  héros (jusqu'à 6 000).
+- **Maîtrise de classe** : niveaux 1 à 20 par classe (environ 25 parties), un
+  titre de classe aux niveaux 5, 10, 15 et 20, affiché au salon.
+- **Éclats du cœur** : par partie, victoire, première partie du jour, niveau de
+  maîtrise, rang de Maître, contrat rempli, haut fait.
+- **Contrats du jour** : 3 par camp, les mêmes pour tout le monde ce jour-là,
+  renouvelés à minuit.
+- **Hauts faits** : 22, dont des cachés.
+
+L'écran de fin détaille la renommée, la maîtrise, les Éclats gagnés ligne à
+ligne, les contrats remplis et les hauts faits. Test :
+`npm run test:progression` (règles seules), ou
+`npm run test:progression -- http://localhost:2567` (serveur `CDD_TEST=1`).
+
+La suite est décrite dans [ROADMAP.md](ROADMAP.md).
+
+> **Note** : plusieurs sections ci-dessous datent d'avant la simplification du
+> 07/12 et la vue à la première personne (sorts Ténèbres / Malédiction /
+> Éboulement, bibliothèque, prison, touches du Maître). Leur réécriture est la
+> tâche 1.4 de la roadmap, en cours.
+
 ## Contrôles
 
 | Héros | |
@@ -101,7 +162,8 @@ seul et retrouve sa place (le serveur la garde 20 s). Ses coéquipiers le voient
 | Clic gauche (maintenu) | attaque de classe vers la souris |
 | Clic droit / E | compétence spéciale (Mac : clic à deux doigts ou E) |
 | F | sort de grimoire (après un passage à la bibliothèque) |
-| Espace / Maj | esquive (invulnérable pendant l'élan) |
+| Espace / Maj | esquive (invulnérable pendant l'élan) ; une touche pressée jusqu'à 0,15 s avant la fin d'une recharge part dès que possible |
+| G / clic molette | ping d'équipe : marque l'endroit visé (« Danger ! » sur un monstre, « Coffre » sur un coffre) ; le Maître ne le voit pas |
 | 1 à 9 | dépenser un point de compétence (au camp) |
 | M | couper / remettre le son (aussi : bouton en haut à droite) |
 | Bouton « Réglages » | volumes, secousses, éclairs, curseur (voir plus bas) |
@@ -118,6 +180,34 @@ seul et retrouve sa place (le serveur la garde 20 s). Ses coéquipiers le voient
 | Clic gauche, main vide | sur un **piège** : le saisir pour le reposer ailleurs · sur un **monstre** : le gifler |
 | Clic droit / Échap | annuler (Mac : clic à deux doigts ou Échap) |
 | ZQSD / flèches, molette | caméra, zoom (trackpad : glisser à deux doigts) |
+| Espace (Maj+Espace) | caméra sur le héros suivant (précédent) |
+| X | caméra au dernier événement signalé dans les fils |
+| Maj + clic | garder en main une mimique, une meute, un champion, un nid ou une herse pour en poser plusieurs (repaires et pièges restent déjà en main) |
+
+Outil en main, le Maître voit en rouge où il ne peut pas poser (autour des
+héros, à la bonne distance pour cet outil ; autour du cœur ; salle d'entrée),
+et la raison du refus s'écrit sous la main avant même de cliquer. Un **fil
+d'événements** (en haut à droite) raconte ce que font ses pièges, sa main et
+ses caisses (« Pointes → Brann −24 ×2 », « Trappe : Brann retourne à
+l'entrée ») ; tout le monde y voit qui tombe K.O., et à cause de quoi. Un
+clic sur une ligne de ce fil, ou du journal sous la minicarte, y mène la
+caméra.
+
+Côté héros, un coup qui achève un monstre laisse une **croix rouge** sur le
+réticule, avec un son à lui. Un tireur (archer, roi des os, liche) qui vous
+met en joue hors du champ s'annonce par un chevron et une **mire rouge** au
+bord de l'écran, et par un son placé du bon côté.
+
+**Conseils de première fois.** Une bulle explique chaque nouveauté la
+première fois qu'on la rencontre (premier levier, premier point de
+compétence, mana pleine du Maître…), une seule fois par navigateur.
+Réglages → Aide : les couper ou les revoir.
+
+**Journal des parties.** Le serveur ajoute une ligne par partie à
+`~/CoeurDuDonjon/parties.jsonl` (ou au fichier `CDD_LOG`) : lieux et causes
+des K.O., temps de recherche de chaque levier, temps passé par le Maître à
+mana pleine, etc. `npm run journal` en fait le bilan, pour équilibrer sur
+des chiffres plutôt qu'au jugé.
 
 ## Classes de héros
 
@@ -632,7 +722,9 @@ shared/     code commun client + serveur
   constants.ts   TOUT l'équilibrage (PV, dégâts, coûts, durées…)
   dungeon.ts     génération procédurale, collisions, ligne de vue, BFS
   movement.ts    déplacement du héros (même code des deux côtés)
+  profile.ts     profil du joueur (versionné), gains d'une partie, reprise plafonnée
 server/     Colyseus 0.18 — serveur qui fait autorité
+  src/accounts.ts            comptes : mots de passe, sessions, profils, routes /api/account
   src/rooms/DungeonRoom.ts   phases, combat, IA des monstres, pièges, MJ
   src/rooms/schema.ts        état synchronisé
 client/     Phaser 3 + Vite
@@ -646,7 +738,8 @@ client/     Phaser 3 + Vite
   src/hand.ts        main du Maître (gantelet qui remplace le curseur)
   src/menufx.ts      fond animé du menu (torches, braises)
   src/settings.ts    réglages (volumes, secousses, éclairs, curseur), gardés dans le navigateur
-  src/profile.ts     renommée du Maître (titre, talents de départ), gardée dans le navigateur
+  src/profile.ts     profil du joueur : compte (serveur) ou invité (navigateur)
+  src/accountui.ts   panneau « Compte » du menu principal
   src/ui-skin.css    habillage de l'interface (images de public/ui/)
 tools/bots.ts       test de bout en bout : 4 héros-bots (une classe chacun) contre un MJ-bot
 tools/test-boss.ts  test ciblé des trois boss
@@ -722,6 +815,8 @@ npx tsx tools/bots.ts http://localhost:2567 4 spider incarne
 (`npm run test:boss -- lich` teste un seul boss : `boss`, `lich` ou `spider`.)
 
 ## Pistes pour la suite
+
+La feuille de route complète est dans [ROADMAP.md](ROADMAP.md). Pistes plus anciennes :
 
 - Donjon à étages : enchaîner deux lieux, avec un escalier gardé entre les deux
 - Interactions de terrain : le givre du mage gèle l'eau, les flèches enflammées au-dessus de la lave, monstres propres à chaque lieu (rats d'égout, salamandres)

@@ -43,6 +43,7 @@
         <button id="btn-create" class="mbtn">Héberger une partie</button>
         <button id="btn-show-join" class="mbtn">Rejoindre une partie</button>
         <button id="btn-solo" class="mbtn" title="Tu es le Maître du Donjon, face à trois héros-bots">Jouer seul (Maître)</button>
+        <button id="btn-refuge" class="mbtn">Le Refuge</button>
         <button id="btn-menu-howto" class="mbtn">Comment jouer</button>
         <button id="btn-menu-settings" class="mbtn">Options</button>
         <button id="btn-quit" class="mbtn desktop-only">Quitter</button>
@@ -56,7 +57,10 @@
       <p id="menu-msg" class="msg"></p>
     </div>
     <div class="menu-foot">
-      <label class="who"><span>Joueur</span><input id="name" maxlength="16" autocomplete="off" aria-label="Ton nom" /></label>
+      <div class="who-row">
+        <label class="who"><span>Joueur</span><input id="name" maxlength="16" autocomplete="off" aria-label="Ton nom" /></label>
+        <button id="btn-account" class="acc-btn" type="button">Invité · Se connecter</button>
+      </div>
       <p class="credit">La Brochette production</p>
     </div>
   </section>
@@ -215,6 +219,49 @@
   </div>
 
   <!-- ── Options ─────────────────────────────────────── -->
+  <div id="refuge" class="overlay deep">
+    <div class="card">
+      <header class="deep-head"><h2>Le Refuge</h2><span id="rf-shards" class="rf-shards"></span><button id="rf-close" class="small back">Retour</button></header>
+      <p id="rf-quip" class="rf-quip"></p>
+      <div class="rf-tabs" role="tablist">
+        <button id="rf-tab-tree" class="tab" type="button" role="tab">Arbre des Ténèbres</button>
+        <button id="rf-tab-mastery" class="tab" type="button" role="tab">Maîtrises</button>
+        <button id="rf-tab-contracts" class="tab" type="button" role="tab">Contrats</button>
+        <button id="rf-tab-achievements" class="tab" type="button" role="tab">Hauts faits</button>
+      </div>
+      <p id="rf-msg" class="rf-msg" role="status"></p>
+      <div id="rf-body" class="rf-body"></div>
+      <p id="rf-where" class="set-note"></p>
+    </div>
+  </div>
+
+  <div id="account" class="overlay deep">
+    <div class="card">
+      <header class="deep-head"><h2>Compte</h2><button id="acc-close" class="small back">Retour</button></header>
+      <div id="acc-out">
+        <div class="acc-tabs" role="tablist">
+          <button id="acc-tab-login" class="tab on" type="button" role="tab" aria-selected="true">Se connecter</button>
+          <button id="acc-tab-new" class="tab" type="button" role="tab" aria-selected="false">Créer un compte</button>
+        </div>
+        <form id="acc-form" novalidate>
+          <label class="set"><span>Nom de joueur</span><input id="acc-name" maxlength="16" autocomplete="username" /></label>
+          <label class="set"><span>Mot de passe</span><input id="acc-pass" type="password" maxlength="128" autocomplete="current-password" /></label>
+          <label class="set acc-new"><span>Confirme le mot de passe</span><input id="acc-pass2" type="password" maxlength="128" autocomplete="new-password" /></label>
+          <label class="set check acc-new" id="acc-import-row"><input type="checkbox" id="acc-import" checked /> <span id="acc-import-txt">Reprendre la progression de ce navigateur</span></label>
+          <p id="acc-msg" class="set-note acc-msg" role="alert"></p>
+          <button id="acc-submit" class="primary" type="submit">Se connecter</button>
+        </form>
+        <p class="set-note">Sans compte, ta progression reste dans ce navigateur. Un compte la garde sur le serveur :
+          tu la retrouves partout où tu joues sur ce serveur, et personne ne peut la gonfler.</p>
+      </div>
+      <div id="acc-in" hidden>
+        <p class="acc-who">Connecté : <b id="acc-who"></b></p>
+        <div id="acc-summary" class="acc-summary"></div>
+        <button id="acc-logout" class="mbtn" type="button">Se déconnecter</button>
+      </div>
+    </div>
+  </div>
+
   <div id="settings" class="overlay deep">
     <div class="card">
       <header class="deep-head"><h2>Options</h2><button id="set-close" class="small back">Retour</button></header>
@@ -238,6 +285,9 @@
       <label class="set check"><input type="checkbox" id="set-toon" /> Style BD (contours encrés)</label>
       <label class="set check"><input type="checkbox" id="set-fxauto" /> Alléger les effets si le jeu rame</label>
       <label class="set check"><input type="checkbox" id="set-hand" /> Gantelet du Maître comme curseur</label>
+      <h3 class="set-h">Aide</h3>
+      <label class="set check"><input type="checkbox" id="set-tips" /> Conseils de première fois (une bulle la première fois qu'on rencontre quelque chose)</label>
+      <div class="row"><button id="set-tips-reset" class="small">Revoir tous les conseils</button></div>
       <div class="row"><button id="set-reset" class="small">Valeurs par défaut</button></div>
     </div>
   </div>
@@ -264,6 +314,7 @@
           <dt><kbd>Clic gauche</kbd></dt><dd>Attaquer (maintenir)</dd>
           <dt><kbd>E</kbd> · <kbd>Espace</kbd></dt><dd>Compétence · esquive</dd>
           <dt><kbd>Clic droit</kbd> <kbd>R</kbd></dt><dd>Coup de pied (recharge 20 s) : repousse et renverse les monstres (pour souffler face à une vague, ou les jeter dans un gouffre). Saisi par la Main du Maître : martelez le clic pour vous libérer.</dd>
+          <dt><kbd>G</kbd> · <kbd>Clic molette</kbd></dt><dd>Ping : marque l'endroit visé pour ton équipe (« Danger ! » sur un monstre, « Coffre » sur un coffre). Le Maître ne le voit pas.</dd>
           <dt><kbd>F</kbd></dt><dd>Équiper l'objet au sol</dd>
           <dt><kbd>Tab</kbd></dt><dd>Fiche : carte, points de compétence (à dépenser au camp : entrée, levier actionné, ou en réapparition), effets, équipement. La souris est libre.</dd>
           <dt><kbd>C</kbd></dt><dd>Vue de dessus ou à la première personne</dd>
@@ -289,6 +340,8 @@
           <dt><kbd>U</kbd></dt><dd>Main du Maître : elle descend dans le donjon et tu la pilotes (clic gauche : gifle ; clic droit : saisir un héros, le lancer d'un clic gauche ou le reposer ailleurs). <kbd>E</kbd> la rappelle.</dd>
           <dt><kbd>Clic</kbd> <kbd>Clic droit</kbd></dt><dd>Poser (main vide : saisir une caisse, déplacer un piège) · annuler</dd>
           <dt><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> <kbd>Tab</kbd></dt><dd>Caméra · grande carte</dd>
+          <dt><kbd>Espace</kbd> <kbd>X</kbd></dt><dd>Caméra sur le héros suivant (<kbd>Maj</kbd>+<kbd>Espace</kbd> : précédent) · au dernier événement</dd>
+          <dt><kbd>Maj</kbd> + <kbd>Clic</kbd></dt><dd>Garder en main mimique, meute, nid ou herse pour en poser plusieurs</dd>
         </dl>
       </div>
       <p class="howto-foot"><kbd>Échap</kbd> menu · <kbd>M</kbd> couper le son</p>

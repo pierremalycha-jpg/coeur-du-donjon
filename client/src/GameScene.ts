@@ -6,7 +6,7 @@ import { GEAR_ICONS, LEG, RARITY_COLORS, RARITY_CSS, SLOT_NAMES, decodeGear, gea
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import {
-  ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
+  ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, INPUT_BUFFER, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
   holyRadius, meleeReach, novaRadius, whirlRadius, SPELLS, spawnMinDistNow, FLAMES, type MonsterKind, type SpellKind, type TrapKind,
   ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, KICK, GIANT_HAND, isBiome, type Biome, type TomeKind,
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, WELL, UNIT_ROMAN,
@@ -15,6 +15,8 @@ import {
   CHAINS, CAMP, CHARGE, defaultBuild, powerCostMult, HEART_ROOM,
 } from "../../shared/constants";
 import { doorShut, keyRoom, leverDoorRuns, type DoorRun } from "./landmarks";
+import { lastFeedAt } from "./feed";
+import { PING_COLOR, PING_LABEL, PING_LIFE, pingAt, hex, type Ping } from "./ping";
 import { CHASM, FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, flameDir, nearChasm, ringField, tileInRect, type Rect } from "../../shared/dungeon";
 import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
 import { HERO_FRAMES, MON_FRAMES, heroTexKey, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
@@ -277,6 +279,8 @@ export class GameScene extends Phaser.Scene {
   smoothX = 0; smoothY = 0;
   localAtkCd = 0; localCombo = 0; localComboT = 0;
   wantDash = false; wantAtk = false; wantSkill = false; wantTome = false; wantKick = false;
+  /** Mémoire des touches : un appui un peu trop tôt (pendant la recharge) part dès que c'est possible. */
+  bufDash = 0; bufAtk = 0; bufSkill = 0;
   /** Recharge du coup de pied, prédite côté client (R ou clic molette). */
   localKickCd = 0;
   /** Archère : temps de maintien du clic (tir chargé), clic du pas précédent, charge relâchée à envoyer. */
@@ -302,6 +306,12 @@ export class GameScene extends Phaser.Scene {
   champLabels = new Map<string, Phaser.GameObjects.Text>();
   onHand: (ev: "place" | "grab" | "slap" | "cancel") => void = () => {};
   ghost?: Phaser.GameObjects.Image;
+  /** Sous le curseur du Maître : pourquoi la pose est refusée, avant même de cliquer (élément HTML, hors des effets d'image). */
+  whyEl?: HTMLElement;
+  /** Pings d'équipe en cours (voir ping.ts) ; lus aussi par la vue à la première personne. */
+  pings: Ping[] = [];
+  pingG?: Phaser.GameObjects.Graphics;
+  pingTxt = new Map<Ping, Phaser.GameObjects.Text>();
   // Caméra : secousses (la plus forte l'emporte) et zooms animés
   shakeEnd = 0; shakeAmp = 0;
   zoomTween?: Phaser.Tweens.Tween | Phaser.Tweens.TweenChain;
@@ -346,6 +356,7 @@ export class GameScene extends Phaser.Scene {
       if (this.role === "hero" && (e.key === "e" || e.key === "E")) this.wantSkill = true;
       if (this.role === "hero" && (e.key === "f" || e.key === "F") && !e.repeat) this.wantTome = true;
       if (this.role === "hero" && (e.key === "r" || e.key === "R") && !e.repeat) this.wantKick = true;
+      if (this.role === "hero" && (e.key === "g" || e.key === "G") && !e.repeat) this.sendPing();
       if (this.role === "hero" && (e.key === "x" || e.key === "X")) this.fps.turnAround();
       if (this.role === "hero" && (e.key === "v" || e.key === "V")) this.fps.recenter();
       // C : passer de la vue à la première personne à la vue de dessus (regard à 360°) et inversement
@@ -364,6 +375,9 @@ export class GameScene extends Phaser.Scene {
           if (e.key === "Escape") this.togglePossess();
           return;
         }
+        // Espace : caméra sur le héros suivant (Maj+Espace : le précédent) ; X : au dernier événement du fil
+        if (e.code === "Space") { e.preventDefault(); if (!e.repeat) this.jumpToHero(e.shiftKey ? -1 : 1); return; }
+        if (key === "x" && !e.repeat) { const at = lastFeedAt(); if (at) this.dmGoTo(at.x, at.y); return; }
         const t = TOOLS.find((t) => t.key === key && toolAllowed(t, this.state));
         if (t) this.pickTool(t);
         if (e.key === "Escape") { if (this.tool) this.onHand("cancel"); this.setTool(null); }
@@ -373,6 +387,7 @@ export class GameScene extends Phaser.Scene {
     this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
       if (this.role === "hero" && p.leftButtonDown()) this.wantAtk = true;
       if (this.role === "hero" && p.rightButtonDown()) this.wantKick = true;
+      if (this.role === "hero" && p.middleButtonDown()) this.sendPing();
       if (this.role === "dm" && this.possessed) return;   // clic = attaque du boss (voir updatePossess)
       if (this.role === "dm" || this.role === "none") {
         if (p.rightButtonDown()) { if (this.tool) this.onHand("cancel"); this.setTool(null); }
@@ -437,6 +452,7 @@ export class GameScene extends Phaser.Scene {
 
   detach() {
     this.room = null;
+    this.clearPings();
     this.clearWorld();
   }
 
@@ -1220,6 +1236,7 @@ export class GameScene extends Phaser.Scene {
     this.updateLighting(dt);
     this.updateFog();
     this.drawOverlay();
+    this.drawPings();
     if (this.possessed) this.updatePossess(dt);
     this.fpsExtras = this.fpsExtras.filter((e) => e.img.active);
     this.fps.frame(dt);
@@ -1310,9 +1327,15 @@ export class GameScene extends Phaser.Scene {
       this.acc -= INPUT_DT;
       this.localAtkCd -= INPUT_DT;
       this.localComboT -= INPUT_DT;
-      const attack = (ranger ? (press || this.wantAtk) : (held || this.wantAtk)) ? 1 : 0;
+      // mémoire des touches (INPUT_BUFFER s) : la demande est répétée à chaque pas jusqu'à ce qu'elle passe ;
+      // le serveur ignore les répétitions grâce aux temps de recharge
+      if (this.wantDash) this.bufDash = INPUT_BUFFER;
+      if (this.wantSkill) this.bufSkill = INPUT_BUFFER;
+      if (ranger ? (press || this.wantAtk) : this.wantAtk) this.bufAtk = INPUT_BUFFER;
+      const attack = ((!ranger && held) || this.bufAtk > 0) ? 1 : 0;
       press = false;
-      const inp: HeroInput = { s: ++this.seq, mx, my, d: this.wantDash ? 1 : 0, a: attack, k: this.wantSkill ? 1 : 0, q: this.wantTome ? 1 : 0, r: aim };
+      const inp: HeroInput = { s: ++this.seq, mx, my, d: this.bufDash > 0 ? 1 : 0, a: attack, k: this.bufSkill > 0 ? 1 : 0, q: this.wantTome ? 1 : 0, r: aim };
+      this.bufDash -= INPUT_DT; this.bufAtk -= INPUT_DT; this.bufSkill -= INPUT_DT;
       this.localKickCd = Math.max(0, this.localKickCd - INPUT_DT);
       if (this.wantKick && this.localKickCd <= 0 && this.canMove(meP) && this.pred.frozen <= 0 && !(meP.held > 0)) {
         // coup de pied : le geste part tout de suite, le serveur juge ce qu'il touche
@@ -1336,9 +1359,10 @@ export class GameScene extends Phaser.Scene {
       this.wantSkill = false;
       this.predPrevX = this.pred.x; this.predPrevY = this.pred.y;
       if (this.canMove(meP)) {
-        const ice = this.pred.frozen > 0;
+        const ice = this.pred.frozen > 0, dashing = this.pred.dashT > 0;
         stepHero(this.pred, inp, this.grid!);
-        if (attack && this.localAtkCd <= 0 && !ice) this.localSwing(aim, meP);
+        if (!dashing && this.pred.dashT > 0) this.bufDash = 0;   // l'esquive est partie
+        if (attack && this.localAtkCd <= 0 && !ice) { this.localSwing(aim, meP); this.bufAtk = 0; }
       }
       this.pending.push(inp);
       this.room!.send("in", inp);
@@ -2734,6 +2758,7 @@ export class GameScene extends Phaser.Scene {
     const g = this.overlay;
     g.clear();
     this.ghost?.setVisible(false);
+    this.whyEl?.classList.remove("on");
     this.hover = null;
     if (this.role !== "dm") return;
     const s = this.state;
@@ -2744,9 +2769,10 @@ export class GameScene extends Phaser.Scene {
       const v = this.heroes.get(id);
       const x = v ? v.rx : p.x, y = v ? v.ry : p.y;
       if (run) {
-        const R = spawnMinDistNow(s.dark, !!p.relics?.includes?.("lantern")) * DM_T.spawnDist(s.dmTalents);
-        g.fillStyle(0xff3030, 0.07).fillCircle(x, y, R);
-        g.lineStyle(1.5, 0xff5050, 0.5).strokeCircle(x, y, R);
+        // la zone interdite suit l'outil tenu (piège : 4 cases ; monstre : leur vue) et ressort quand on tient quelque chose
+        const R = this.heroMinDist(p), held = !!this.tool && this.tool.a !== "order" && this.tool.a !== "spell";
+        g.fillStyle(0xff3030, held ? 0.13 : 0.07).fillCircle(x, y, R);
+        g.lineStyle(held ? 2 : 1.5, 0xff5050, held ? 0.75 : 0.5).strokeCircle(x, y, R);
       }
     });
     if (this.entrance) {
@@ -2770,6 +2796,7 @@ export class GameScene extends Phaser.Scene {
       if (!pr) { this.setTool(null); return; }
       const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
       const why = this.placementError(wp.x, wp.y), col = why ? 0xff4040 : 0x50ff80;
+      this.showWhy(wp.x, wp.y, why);
       const B = pr.kind === "barrel" ? CRATE.barrel : CRATE.crate;
       g.lineStyle(1.5, 0xc9a0ff, 0.4).strokeCircle(pr.x, pr.y, CRATE.range);
       const d = Math.hypot(wp.x - pr.x, wp.y - pr.y), n = Math.max(4, Math.floor(d / 16));
@@ -2786,6 +2813,13 @@ export class GameScene extends Phaser.Scene {
     const why = this.placementError(wp.x, wp.y);
     const col = why ? 0xff4040 : 0x50ff80;
     const trapTool = this.tool.a === "trap" || this.tool.a === "move";
+    this.showWhy(wp.x, wp.y, why);
+    if (!["order", "spell", "herse", "annex"].includes(this.tool.a)) {
+      // le cœur : rien ne se pose tout contre lui
+      const hr = GAME.heartRadius + 24;
+      g.fillStyle(0xff3030, 0.1).fillCircle(s.heart.x, s.heart.y, hr);
+      g.lineStyle(1.5, 0xff5050, 0.6).strokeCircle(s.heart.x, s.heart.y, hr);
+    }
     if (this.tool.a === "move") {
       // fil entre l'ancien emplacement et la main
       const o = s.traps.get(this.tool.id);
@@ -3151,17 +3185,120 @@ export class GameScene extends Phaser.Scene {
     if (!prep) {
       let close = false;
       s.players.forEach((p: any) => {
-        const assault = s.phase === "run" && !!s.assault;
-        const min = this.tool!.a === "trap" || this.tool!.a === "move" || this.tool!.a === "mimic" ? GAME.trapMinDist
-          : assault && (this.tool!.a === "lair" || this.tool!.a === "wave") ? ASSAULT.placeDist
-          : spawnMinDistNow(s.dark, !!p.relics?.includes?.("lantern")) * DM_T.spawnDist(s.dmTalents);
-        if (isTeam(p) && p.alive && Math.hypot(p.x - x, p.y - y) < min) close = true;
+        if (isTeam(p) && p.alive && Math.hypot(p.x - x, p.y - y) < this.heroMinDist(p)) close = true;
       });
       if (close) return "Trop près des héros : ils te verraient !";
     }
     const cost = toolCost(this.tool, prep, s.bossKind, s.dmTalents, heroCount(s));
     if ((prep ? s.gold : s.mana) < cost) return prep ? "Pas assez d'or." : "Pas assez de mana.";
     return null;
+  }
+
+  // ── Pings d'équipe ───────────────────────────────────────────
+  /** G / clic molette : marque l'endroit visé (vue de dessus : la souris ; première personne : le centre de l'écran). */
+  sendPing() {
+    const s = this.state;
+    if (!this.room || !s || (s.phase !== "prep" && s.phase !== "run")) return;
+    let x: number, y: number;
+    if (this.fps.active) ({ x, y } = this.fps.aimPoint());
+    else { const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2; x = wp.x; y = wp.y; }
+    const t = pingAt(s, x, y, this.fps.active ? TILE * 0.9 : TILE * 0.8);
+    this.room.send("ping", t);
+  }
+
+  /** Ping reçu du serveur (le sien compris) : un seul ping par joueur à la fois. */
+  addPing(m: { id: string; x: number; y: number; k: keyof typeof PING_LABEL }) {
+    const p = this.state?.players?.get(m.id);
+    for (const old of this.pings.filter((q) => q.id === m.id)) this.dropPing(old);
+    const color = m.k === "here" ? (p?.role === "ally" ? 0x80f0a0 : HERO_COLORS[(p?.color ?? 0) % 4]) : PING_COLOR[m.k];
+    this.pings.push({ id: m.id, x: m.x, y: m.y, k: m.k, name: m.id === this.me ? "" : p?.name ?? "", color, t0: this.time.now / 1000 });
+    play(m.k === "danger" ? "spikes" : "tick", { x: m.x, y: m.y }, m.k === "danger" ? 0.5 : 0.9);
+  }
+
+  dropPing(q: Ping) {
+    this.pings.splice(this.pings.indexOf(q), 1);
+    this.pingTxt.get(q)?.destroy(); this.pingTxt.delete(q);
+  }
+  clearPings() { for (const q of [...this.pings]) this.dropPing(q); this.pingG?.clear(); }
+
+  /** Vue de dessus : anneau qui pulse au sol, nom et genre ; flèche au bord de l'écran s'il est hors champ. */
+  drawPings() {
+    const now = this.time.now / 1000;
+    for (const q of [...this.pings]) if (now - q.t0 > PING_LIFE) this.dropPing(q);
+    if (!this.pingG) this.pingG = this.add.graphics().setDepth(61);
+    const g = this.pingG;
+    g.clear();
+    const top = !this.fps.active;
+    for (const q of this.pings) {
+      const txt = this.pingTxt.get(q) ?? this.add.text(0, 0, "", { fontFamily: "Alegreya Sans, sans-serif", fontSize: "13px", fontStyle: "bold",
+        color: hex(q.color), stroke: "#000", strokeThickness: 4 }).setOrigin(0.5, 1).setDepth(62).setResolution(2);
+      this.pingTxt.set(q, txt);
+      txt.setVisible(top);
+      if (!top) continue;
+      const age = now - q.t0, fade = Math.min(1, (PING_LIFE - age) / 0.8);
+      const z = this.cameras.main.zoom || 1, v = this.cameras.main.worldView, m = 24 / z;
+      const inside = q.x > v.x + m && q.x < v.right - m && q.y > v.y + m && q.y < v.bottom - m;
+      if (inside) {
+        // deux ondes qui s'élargissent, puis le repère fixe
+        for (const k of [0, 0.5]) {
+          const t = ((age + k) % 1);
+          g.lineStyle(2.5 / z + 1, q.color, (1 - t) * 0.9 * fade).strokeCircle(q.x, q.y, 10 + t * 34);
+        }
+        g.fillStyle(q.color, 0.35 * fade).fillCircle(q.x, q.y, 9);
+        g.lineStyle(2, q.color, fade).strokeCircle(q.x, q.y, 9);
+        txt.setText(`${PING_LABEL[q.k]}${q.name ? ` · ${q.name}` : ""}`).setPosition(q.x, q.y - 14).setScale(1 / z).setAlpha(fade);
+      } else {
+        // hors champ : flèche plantée au bord de l'écran, vers le ping
+        const cx = v.centerX, cy = v.centerY, a = Math.atan2(q.y - cy, q.x - cx);
+        const hw = v.width / 2 - m, hh = v.height / 2 - m;
+        const k = Math.min(hw / Math.max(1e-3, Math.abs(Math.cos(a))), hh / Math.max(1e-3, Math.abs(Math.sin(a))));
+        const ax = cx + Math.cos(a) * k, ay = cy + Math.sin(a) * k, L = 14 / z;
+        g.fillStyle(q.color, 0.95 * fade).fillTriangle(
+          ax + Math.cos(a) * L, ay + Math.sin(a) * L,
+          ax + Math.cos(a + 2.5) * L, ay + Math.sin(a + 2.5) * L,
+          ax + Math.cos(a - 2.5) * L, ay + Math.sin(a - 2.5) * L);
+        txt.setText(PING_LABEL[q.k]).setPosition(ax - Math.cos(a) * 16 / z, ay - Math.sin(a) * 16 / z + 6 / z).setScale(1 / z).setAlpha(fade);
+      }
+    }
+  }
+
+  /** Distance minimale à ce héros pour l'outil tenu (mêmes règles que le serveur). */
+  heroMinDist(p: any) {
+    const s = this.state, a = this.tool?.a;
+    if (a === "trap" || a === "move" || a === "mimic") return GAME.trapMinDist;
+    if (s.phase === "run" && !!s.assault && (a === "lair" || a === "wave")) return ASSAULT.placeDist;
+    return spawnMinDistNow(s.dark, !!p.relics?.includes?.("lantern")) * DM_T.spawnDist(s.dmTalents);
+  }
+
+  /** La raison d'un refus, écrite sous la main. */
+  showWhy(_x: number, _y: number, why: string | null) {
+    if (!this.whyEl) { this.whyEl = document.createElement("div"); this.whyEl.id = "dm-why"; document.body.append(this.whyEl); }
+    const el = this.whyEl;
+    if (!why || this.dragging) { el.classList.remove("on"); return; }
+    const p = this.input.activePointer, r = this.game.canvas.getBoundingClientRect();
+    if (el.textContent !== why) el.textContent = why;
+    el.style.transform = `translate(${Math.round(r.left + p.x)}px, ${Math.round(r.top + p.y + 46)}px) translateX(-50%)`;
+    el.classList.add("on");
+  }
+
+  /** Maître : la caméra glisse jusqu'au point (x, y). */
+  dmGoTo(x: number, y: number, ring = true) {
+    if (this.role !== "dm" || this.possessed) return;
+    const cam = this.cameras.main;
+    cam.pan(x, y, 320, "Sine.easeInOut", true);
+    if (ring) this.time.delayedCall(300, () => this.ring(x, y, 46, 0xd8a0ff, 450));
+  }
+  private heroJump = -1;
+  /** Maître : caméra sur le héros suivant (dir = 1) ou précédent (dir = -1), dans l'ordre d'arrivée. */
+  jumpToHero(dir: 1 | -1) {
+    const list: { id: string; x: number; y: number; name: string }[] = [];
+    this.state.players.forEach((p: any, id: string) => { if (p.role === "hero") list.push({ id, x: p.x, y: p.y, name: p.name }); });
+    if (!list.length) return;
+    this.heroJump = ((this.heroJump + dir) % list.length + list.length) % list.length;
+    const h = list[this.heroJump], v = this.heroes.get(h.id);
+    this.dmGoTo(v?.rx ?? h.x, v?.ry ?? h.y, false);
+    this.time.delayedCall(300, () => { const w = this.heroes.get(h.id); this.ring(w?.rx ?? h.x, w?.ry ?? h.y, 34, 0xffe080, 450); });
+    play("tick");
   }
 
   placeTool(p: Phaser.Input.Pointer) {
@@ -3178,7 +3315,9 @@ export class GameScene extends Phaser.Scene {
       : { a: t.a, k: t.k, x: wp.x, y: wp.y, id: t.id });
     this.onHand("place");
     if (t.a === "throw") { this.tool = null; this.onToolChange(null); return; }   // la caisse est partie (pas de « drop »)
-    if (t.a === "spell" || t.a === "hand" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || (t.a === "herse" && s.phase === "run")) this.setTool(null);   // un sort = un clic ; un piège déplacé est reposé
+    // un sort = un clic ; un piège déplacé est reposé. Maj tenue : on garde en main ce qui se pose en série (mimique, meute, nid, herse…)
+    const keep = (p.event as MouseEvent | undefined)?.shiftKey && (t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || t.a === "herse");
+    if (!keep && (t.a === "spell" || t.a === "hand" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || (t.a === "herse" && s.phase === "run"))) this.setTool(null);
   }
 
   // ── Effets (messages "fx" du serveur) ────────────────────────
@@ -3597,6 +3736,13 @@ export class GameScene extends Phaser.Scene {
       }
       case "die": {
         if (m.k === "lair") break;   // effondrement : voir « lairdown »
+        // notre coup a achevé le monstre : marque de K.O. sur le réticule et son propre au coup final
+        if (m.o && m.o === this.me && this.role === "hero") {
+          const big = isBoss(m.k) || isChamp(m.k) || m.k === "brute";
+          this.fps.onKillConfirm(big);
+          playPan("killMe", big ? 1 : 0.8);
+          if (settings.heroView !== "fps") this.ring(m.x, m.y, big ? 46 : 30, 0xff5040, 260);
+        }
         if (isBoss(m.k)) {
           const c1 = m.k === "lich" ? 0x7ff0e0 : m.k === "spider" ? 0xc03050 : 0xff8040;
           const c2 = m.k === "lich" ? 0xe0fffa : m.k === "spider" ? 0x45304f : 0xfff0c0;

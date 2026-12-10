@@ -9,6 +9,7 @@
 //  - premier plan : arme de la classe, réticule, repères de coups,
 //    chiffres de dégâts, noms des alliés.
 // ─────────────────────────────────────────────────────────────
+import { tip } from "./tips";
 import Phaser from "phaser";
 import { KEYS, KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, WELL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, lineOfSight, tileInRect } from "../../shared/dungeon";
@@ -21,6 +22,7 @@ import { LEG, RARITY_COLORS } from "../../shared/loot";
 import { FpsGuide, type GuideInfo } from "./fpsguide";
 import type { ModelKind } from "./fpsmodels";
 import { PIXEL_FONT } from "./fonts";
+import { PING_LABEL, PING_LIFE, hex } from "./ping";
 import { settings } from "./settings";
 import { play } from "./sfx";
 import { heroTexKey } from "./textures";
@@ -31,6 +33,7 @@ const wrap = (a: number) => Phaser.Math.Angle.Wrap(a);
 const LOW_H = 225;                 // hauteur de la vue basse résolution (pixels)
 const SENS = 0.0026;               // radians par pixel de souris (× réglage)
 const TURN = 3.4;                  // radians/s aux flèches
+const KILL_MARK = 0.32;          // durée de la marque de coup final sur le réticule (s)
 /** Décors debout (images PixelLab) rendus en volumes dans la vue 3D. */
 const EXTRA_MODELS: Record<string, ModelKind> = {
   pedestal: "pedestal", "deco-sarcophage": "sarcophagus", "deco-candelabre": "candle", "deco-cristaux": "crystals", "deco-stalagmite": "stalagmite",
@@ -154,7 +157,7 @@ export class FpsMode {
   private turnHeld = 0;
   private quickTurn = 0;
   private btnDown = false;
-  private hitT = 0; private hitCrit = false;
+  private hitT = 0; private hitCrit = false; private killT = 0; private killBig = false;
   private resizeTimer = 0;
   /** Cap vers l'objectif (leviers, puis cœur) et coffres visibles (reflets). */
   private guide = new FpsGuide();
@@ -168,7 +171,8 @@ export class FpsMode {
   /** Ouverture animée des portes des leviers (0 fermée → 1 grande ouverte), par seuil. */
   private doorAnim = new Map<string, number>();
   /** Menaces hors du champ (chevrons au bord de l'écran) : angle relatif, gravité, préparation d'attaque. */
-  private threats: { a: number; k: number; wind: boolean }[] = [];
+  private threats: { a: number; k: number; wind: boolean; aim?: boolean }[] = [];
+  private aimSeen = new Set<string>();
   /** La capture de la souris a échoué : on tourne en approchant la souris des bords de l'écran. */
   lockFailed = false;
   /** Appelé quand le joueur libère la souris (Échap) en pleine partie : la scène ouvre la pause. */
@@ -366,6 +370,12 @@ export class FpsMode {
       this.shard(x, y, 0.45 + Math.random() * 0.25, Math.cos(a) * sp, Math.sin(a) * sp, 1 + Math.random() * 2.5,
         0.22 + Math.random() * 0.2, i % 3 === 0 ? 0xffffff : crit ? 0xffb040 : 0xfff0b0, crit ? 0.06 : 0.045, true);
     }
+  }
+  /** Notre coup a achevé la cible : croix rouge plus grande et anneau qui s'ouvre sur le réticule. */
+  onKillConfirm(big = false) {
+    if (!this.active) return;
+    this.killT = KILL_MARK; this.killBig = big;
+    this.trauma = Math.min(1, this.trauma + (big ? 0.5 : 0.25));
   }
   /** Mort d'un monstre : vitesse de départ du corps, selon le dernier coup reçu, le poids et la force du coup. */
   private launchBody(d: any, cx: number, cy: number) {
@@ -654,6 +664,7 @@ export class FpsMode {
     const sc = this.sc, s = sc.state;
     this.widgets = []; this.warn = ""; this.warnAway = NaN; this.crossGauge = null;
     if (this.windSeen.size > 64) this.windSeen.clear();
+    if (this.aimSeen.size > 64) this.aimSeen.clear();
     this.bangs = []; this.threats = []; this.target = null; this.inReach = false; this.chestPts = []; this.beams = []; this.legendPts = [];
     // objectif du moment et chemin lumineux au sol (les petites lueurs filent vers l'objectif)
     this.gi = s.phase === "run" ? this.guide.update(sc.grid!, s, cx, cy) : null;
@@ -807,8 +818,16 @@ export class FpsMode {
         if (wind && dist < 4 * TILE) { sp.aura = 0xff3030; this.bangs.push(sp); }
         if (wind && !isBoss(m.kind) && dist < 6 * TILE && !this.windSeen.has(id)) { this.windSeen.add(id); play("windup", m, 0.9); }
         if (!wind) this.windSeen.delete(id);
-        // menaces hors du champ : chevrons au bord de l'écran
-        if (alive && dist < 5 * TILE && Math.abs(rel) > 0.6 && lineOfSight(sc.grid!, cx, cy, m.x, m.y)) this.threats.push({ a: rel, k: 1 - dist / (5 * TILE), wind });
+        // tireur qui nous met en joue (archer, roi des os, liche…) : il vise dans notre direction, à sa portée
+        const def = MONSTERS[m.kind as MonsterKind];
+        const aimed = wind && def && def.range > 2 * TILE && dist < def.range + TILE
+          && Math.abs(wrap(m.dir - Math.atan2(cy - m.y, cx - m.x))) < 0.3 && lineOfSight(sc.grid!, cx, cy, m.x, m.y);
+        // hors du champ : son d'alerte placé (gauche, droite, dos), une fois par visée
+        if (aimed && Math.abs(rel) > 0.6 && !this.aimSeen.has(id)) { this.aimSeen.add(id); play("aimWarn", m, 1.4); tip("h_aim"); }
+        if (!aimed) this.aimSeen.delete(id);
+        // menaces hors du champ : chevrons au bord de l'écran (un tireur qui vise compte de plus loin)
+        if (aimed && Math.abs(rel) > 0.6) this.threats.push({ a: rel, k: Math.max(0.65, 1 - dist / def.range), wind: true, aim: true });
+        else if (alive && dist < 5 * TILE && Math.abs(rel) > 0.6 && lineOfSight(sc.grid!, cx, cy, m.x, m.y)) this.threats.push({ a: rel, k: 1 - dist / (5 * TILE), wind });
         // cible sous le réticule
         if (alive && dist < 9 * TILE && Math.abs(rel) < bestAim && lineOfSight(sc.grid!, cx, cy, m.x, m.y)) {
           bestAim = Math.abs(rel);
@@ -816,7 +835,6 @@ export class FpsMode {
           this.target = { name: m.kind === "goblin" ? (m.load ? `${base} · chargé de mana` : base) : (m.lv ?? 0) >= 2 ? `${base} · niveau ${m.lv}` : base, hp: m.hp / Math.max(1, m.maxHp) };
         }
         // à portée de mêlée
-        const def = MONSTERS[m.kind as MonsterKind];
         if (melee && alive && dist < reach.range + (def?.radius ?? 12) && (Math.abs(rel) < reach.halfArc || dist < (def?.radius ?? 12) + HERO.radius + 4)) this.inReach = true;
         if (m.nem) sp.aura = 0xff8030;
         if (m.cry > 0) sp.aura = 0xff4020;
@@ -1648,6 +1666,61 @@ export class FpsMode {
   }
 
   // ── Cap vers l'objectif : boussole en haut, repère dans le monde, reflets des coffres ──
+  /** Point visé au centre de l'écran : le premier monstre dans l'axe, sinon le sol juste avant le mur (12 cases au plus). */
+  aimPoint(): { x: number; y: number } {
+    const sc = this.sc, g = sc.grid!, a = this.yaw, cx = Math.cos(a), cy = Math.sin(a);
+    let d = 0;
+    while (d < 12 && g.isFloorAt(sc.pred.x + cx * (d + 0.25) * TILE, sc.pred.y + cy * (d + 0.25) * TILE)) d += 0.25;
+    let best: { x: number; y: number } | null = null, bd = d;
+    sc.state.monsters?.forEach((m: any) => {
+      if (m.kind === "lair") return;
+      const ox = (m.x - sc.pred.x) / TILE, oy = (m.y - sc.pred.y) / TILE;
+      const along = ox * cx + oy * cy, side = Math.abs(-cy * ox + cx * oy);
+      if (along > 0.3 && along < bd && side < 0.45 + along * 0.06) { bd = along; best = { x: m.x, y: m.y }; }
+    });
+    if (best) return best;
+    const k = Math.max(0.5, d - 0.4) * TILE;
+    return { x: sc.pred.x + cx * k, y: sc.pred.y + cy * k };
+  }
+
+  /** Pings d'équipe : losange et distance sur le monde (même à travers les murs) ; flèche au bord quand ils sont hors champ. */
+  private drawPings(g: CanvasRenderingContext2D, W: number, H: number, kx: number, ky: number) {
+    const view = this.view!, sc = this.sc, now = sc.time.now / 1000;
+    for (const q of sc.pings) {
+      const age = now - q.t0, fade = Math.max(0, Math.min(1, (PING_LIFE - age) / 0.8));
+      const col = hex(q.color), dist = Math.round(Math.hypot(q.x - sc.pred.x, q.y - sc.pred.y) / TILE);
+      const p = view.project(q.x, q.y, 0.55);
+      const label = `${PING_LABEL[q.k]}${q.name ? ` · ${q.name}` : ""}`;
+      g.globalAlpha = fade;
+      g.textAlign = "center";
+      if (p && p.sx > 0 && p.sx < view.W) {
+        const x = p.sx * kx, y = Math.max(150, Math.min(H - 170, p.sy * ky));
+        const r = 9 + 3 * Math.sin(age * 8), r2 = 12 + (age % 1) * 26;
+        g.lineWidth = 3; g.strokeStyle = col;
+        g.globalAlpha = fade * (1 - (age % 1)); g.beginPath(); g.arc(x, y, r2, 0, Math.PI * 2); g.stroke();
+        g.globalAlpha = fade;
+        g.fillStyle = "rgba(0,0,0,.55)"; g.strokeStyle = col;
+        g.beginPath(); g.moveTo(x, y - r - 4); g.lineTo(x + r, y); g.lineTo(x, y + r + 4); g.lineTo(x - r, y); g.closePath(); g.fill(); g.stroke();
+        g.font = `bold 15px ${PIXEL_FONT}`;
+        g.lineWidth = 4; g.strokeStyle = "#000"; g.strokeText(label, x, y - r - 12); g.fillStyle = col; g.fillText(label, x, y - r - 12);
+        g.font = `bold 12px ${PIXEL_FONT}`;
+        g.strokeText(`${dist} m`, x, y + r + 20); g.fillStyle = "#f0e8f0"; g.fillText(`${dist} m`, x, y + r + 20);
+      } else {
+        // hors champ : flèche sur le bord gauche ou droit, à mi-hauteur
+        const rel = wrap(Math.atan2(q.y - sc.pred.y, q.x - sc.pred.x) - this.yaw), right = rel > 0;
+        const x = right ? W - 34 : 34, y = H / 2, L = 16;
+        g.fillStyle = col; g.strokeStyle = "#000"; g.lineWidth = 3;
+        g.beginPath();
+        if (right) { g.moveTo(x + L, y); g.lineTo(x - L * 0.6, y - L); g.lineTo(x - L * 0.6, y + L); }
+        else { g.moveTo(x - L, y); g.lineTo(x + L * 0.6, y - L); g.lineTo(x + L * 0.6, y + L); }
+        g.closePath(); g.stroke(); g.fill();
+        g.font = `bold 13px ${PIXEL_FONT}`; g.lineWidth = 4;
+        g.strokeText(`${PING_LABEL[q.k]} ${dist} m`, x, y + L + 16); g.fillText(`${PING_LABEL[q.k]} ${dist} m`, x, y + L + 16);
+      }
+    }
+    g.globalAlpha = 1;
+  }
+
   private drawGuide(g: CanvasRenderingContext2D, W: number, H: number, kx: number, ky: number, dead: boolean) {
     const view = this.view!, sc = this.sc;
     const now = performance.now() / 1000;
@@ -1895,6 +1968,7 @@ export class FpsMode {
       g.fillStyle = w.done ? "#a0e8a0" : "#f0e2c0"; g.fillText(w.name, x, y - R - 8);
     }
     this.drawGuide(g, W, H, kx, ky, dead);
+    this.drawPings(g, W, H, kx, ky);
     g.restore();
     // alerte : onde du cœur, chute de rochers
     if (this.warn && !dead) {
@@ -1982,6 +2056,21 @@ export class FpsMode {
         for (const [ax, ay] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { g.moveTo(cx + ax * r0, cy + ay * r0); g.lineTo(cx + ax * r1, cy + ay * r1); }
         g.stroke();
       }
+      // coup final : croix rouge qui grossit puis s'efface, anneau qui s'ouvre
+      if (this.killT > 0) {
+        this.killT -= dt;
+        const k = 1 - Math.max(0, this.killT) / KILL_MARK, fade = Math.min(1, this.killT / 0.15 + 0.05);
+        const r0 = 7 + k * 3, r1 = (this.killBig ? 20 : 16) + k * 4;
+        g.lineCap = "round";
+        g.lineWidth = 6; g.strokeStyle = `rgba(0,0,0,${0.55 * fade})`;
+        g.beginPath();
+        for (const [ax, ay] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { g.moveTo(cx + ax * r0, cy + ay * r0); g.lineTo(cx + ax * r1, cy + ay * r1); }
+        g.stroke();
+        g.lineWidth = 3.5; g.strokeStyle = `rgba(255,${this.killBig ? 70 : 60},50,${fade})`; g.stroke();
+        g.lineWidth = 2; g.strokeStyle = `rgba(255,120,90,${0.8 * (1 - k)})`;
+        g.beginPath(); g.arc(cx, cy, 12 + k * (this.killBig ? 34 : 24), 0, Math.PI * 2); g.stroke();
+        g.lineCap = "butt";
+      }
       // jauge de la salle où l'on se tient (levier qui se remplit…)
       if (this.crossGauge) {
         const G = this.crossGauge, col = "#" + G.color.toString(16).padStart(6, "0");
@@ -2018,6 +2107,15 @@ export class FpsMode {
         g.lineWidth = 3; g.strokeStyle = "rgba(0,0,0,.7)"; g.stroke();
         g.fillStyle = `rgba(255,${th.wind ? 40 : 90},40,${(0.45 + 0.5 * th.k) * (th.wind ? blink : 1)})`; g.fill();
         g.restore();
+        // tireur qui nous vise : petite mire sous le chevron
+        if (th.aim) {
+          const ax = cx + Math.cos(a) * RC * 1.25 * 0.86, ay = Math.min(H - 150, cy + Math.sin(a) * RC * 0.62 * 0.86 + 4);
+          g.lineWidth = 2; g.strokeStyle = `rgba(255,70,50,${0.6 + 0.4 * blink})`;
+          g.beginPath(); g.arc(ax, ay, 7, 0, Math.PI * 2);
+          g.moveTo(ax - 11, ay); g.lineTo(ax - 3, ay); g.moveTo(ax + 3, ay); g.lineTo(ax + 11, ay);
+          g.moveTo(ax, ay - 11); g.lineTo(ax, ay - 3); g.moveTo(ax, ay + 3); g.lineTo(ax, ay + 11);
+          g.stroke();
+        }
       }
     }
     // héros à terre : compte à rebours avant de se relever

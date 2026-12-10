@@ -57,6 +57,7 @@ export const Player = schema({
   usedRooms: t.uint8().default(0),         // 1 = bibliothèque lue, 2 = arme forgée
   // renommée du Maître (profil envoyé par le client, revalidé par le serveur)
   dmRank: t.uint8().default(0),            // rang (indice dans DM_RANKS)
+  mastery: t.uint8().default(1),           // maîtrise de la classe choisie (1 à 20, phase 2)
   dmStart: t.array("string"),              // talents de départ choisis
 }, "Player");
 export type Player = SchemaType<typeof Player>;

@@ -28,12 +28,18 @@ import { startMenuFx } from "./menufx";
 import { closeAll, initNav, openOverlay, overlayOpen } from "./nav";
 import { preloadArt, artPortrait } from "./art";
 import { DEFAULTS, onSettings, resetSettings, setSetting, settings, type Settings } from "./settings";
-import { addRenown, profile, toggleStart, heroProfile, addHeroRenown } from "./profile";
+import { applyLocalResult, prof, toggleStart, currentAccount, isLoggedIn, setAccountEndpoint, setRemoteProfile, onProfileChange } from "./profile";
+import { renderEndReport } from "./endreport";
+import { initRefuge } from "./refuge";
+import { clearFeed, onFeedGo, pushFeed } from "./feed";
+import { owns, nodeOf, classTitle } from "../../shared/progression";
+import { initAccountUi } from "./accountui";
 import { renderEndStats, type EndStats } from "./endstats";
 import { loadFonts } from "./fonts";
 import { boot, goToHost, inviteLink, onHosting, parseInvite, renderInvite, setToast } from "./frontend";
 import { installMinimap } from "./minimap";
 import { installDmWatch } from "./dmwatch";
+import { clearTips, installTips, resetTips } from "./tips";
 import { setSoloHandler } from "./solo";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -42,6 +48,7 @@ const body = document.body;
 // En dev (Vite sur :5173) le serveur est sur :2567 ; en prod, même origine.
 const endpoint = import.meta.env.DEV ? `${location.protocol}//${location.hostname}:2567` : location.origin;
 const client = new Client(endpoint);
+setAccountEndpoint(endpoint);
 
 const scene = new GameScene();
 new Phaser.Game({
@@ -61,6 +68,8 @@ initTips();
 let leaving = false;
 installMinimap(scene);
 installDmWatch(scene);
+installTips(scene);
+$("set-tips-reset").onclick = () => { resetTips(); errorToast("Les conseils s'afficheront de nouveau."); };
 
 // ── Toast ────────────────────────────────────────────────────
 let toastTimer = 0;
@@ -161,7 +170,7 @@ window.addEventListener("keydown", (e) => {
 
 // ── Réglages : volumes, secousses, éclairs, curseur ──────────
 const RANGES: [keyof Settings, string][] = [["volume", "set-volume"], ["music", "set-music"], ["sfx", "set-sfx"], ["shake", "set-shake"], ["mouseSens", "set-sens"]];
-const CHECKS: [keyof Settings, string][] = [["flash", "set-flash"], ["hand", "set-hand"], ["glow", "set-glow"], ["toon", "set-toon"], ["fxAuto", "set-fxauto"], ["invertY", "set-inverty"], ["heroTrail", "set-trail"], ["fps3d", "set-fps3d"], ["aa", "set-aa"]];
+const CHECKS: [keyof Settings, string][] = [["flash", "set-flash"], ["hand", "set-hand"], ["glow", "set-glow"], ["toon", "set-toon"], ["fxAuto", "set-fxauto"], ["invertY", "set-inverty"], ["heroTrail", "set-trail"], ["fps3d", "set-fps3d"], ["aa", "set-aa"], ["tips", "set-tips"]];
 function renderSettings() {
   for (const [k, id] of RANGES) {
     const v = Math.round((settings[k] as number) * 100);
@@ -203,18 +212,20 @@ if (params.get("name")) nameInput.value = params.get("name")!;
 
 async function connect(mode: "create" | "join" | "solo", bots = 3) {
   if (!nameInput.value.trim()) nameInput.value = randomName();
-  const name = nameInput.value.trim();
-  localStorage.setItem("cdd-name", name);
+  const name = currentAccount()?.name ?? nameInput.value.trim();
+  if (!isLoggedIn()) localStorage.setItem("cdd-name", name);
+  // avec un compte, le jeton accompagne la demande : le serveur reprend le nom et la renommée du compte
+  const token = currentAccount()?.token;
   $("menu-msg").textContent = "Connexion…";
   try {
-    if (mode === "create") room = await client.create("dungeon", { name });
-    else if (mode === "solo") room = await client.create("dungeon", { name, solo: bots });
+    if (mode === "create") room = await client.create("dungeon", { name, token });
+    else if (mode === "solo") room = await client.create("dungeon", { name, token, solo: bots });
     else {
       const inv = parseInvite(codeInput.value);
       if (!inv || !inv.code) { $("menu-msg").textContent = "Colle le lien d'invitation (ou le code) de la partie."; return; }
       // lien vers le PC d'un autre joueur : on va chercher le jeu chez lui
       if (inv.origin !== location.origin) { $("menu-msg").textContent = "Connexion à l'hôte…"; goToHost(inv.origin, inv.code, name); return; }
-      room = await client.joinById(inv.code, { name });
+      room = await client.joinById(inv.code, { name, token });
     }
   } catch (e: any) {
     $("menu-msg").textContent = mode === "join"
@@ -240,22 +251,21 @@ function onJoined(r: Room<any, any>) {
   scene.attach(r);
   r.onMessage("err", (m: any) => errorToast(m.m));
   r.onMessage("fx", (m: any) => onFx(m));
-  r.onMessage("renown", (m: any) => {
-    // fin de partie : la renommée gagnée rejoint le profil du Maître (gardé dans ce navigateur)
-    const before = profile.xp;
-    addRenown(m.v, !!m.won);
-    lastRenown = { before, ...m };
-    renderRenown();
+  r.onMessage("feed", (m: any) => pushFeed(m, body.dataset.role === "dm"));
+  r.onMessage("ping", (m: any) => scene.addPing(m));
+  onFeedGo((x, y) => scene.dmGoTo(x, y));
+  r.onMessage("renown", () => { /* renommée du Maître : désormais dans « result » / « profile » */ });
+  r.onMessage("stats", (m: EndStats) => { lastStats = m; renderBoard(); });
+  // Fin de partie, invité : le serveur envoie le résultat, ce navigateur l'applique à son profil
+  r.onMessage("result", (m: any) => {
+    const out = applyLocalResult(m.result, m.day);
+    if (out) { lastEnd = { r: m.result, ...out }; renderRenown(); }
   });
-  r.onMessage("stats", (m: EndStats) => {
-    lastStats = m; renderBoard();
-    // Renommée du héros : gardée dans ce navigateur, de partie en partie
-    const mine = m.heroes.find((h) => h.id === r.sessionId);
-    if (mine && !mine.bot) {
-      const before = heroProfile.xp, won = m.winner === "heroes", v = heroRenownFor(mine, won);
-      addHeroRenown(v, won);
-      renderHeroRenown(before, v, mine, won);
-    }
+  // Fin de partie, compte : le serveur a crédité la partie et renvoie le profil d'avant et d'après
+  r.onMessage("profile", (m: any) => {
+    setRemoteProfile(m.after);
+    lastEnd = { r: m.result, before: m.before, after: m.after, report: m.report };
+    renderRenown();
   });
   sendProfile(r);
   // Coupure réseau : le SDK se reconnecte tout seul (le serveur garde la place 20 s).
@@ -265,6 +275,7 @@ function onJoined(r: Room<any, any>) {
   r.onReconnect(() => { $("banner").classList.remove("show"); toast("Reconnecté !"); });
   r.onLeave(() => {
     room = null;
+    clearFeed(); clearTips();
     closeAll();
     scene.detach();
     body.dataset.screen = "menu";
@@ -283,30 +294,15 @@ function renderBoard() {
   // la fiche détaillée remplace la liste sommaire des joueurs
   $("end-stats").hidden = !!lastStats;
 }
-let lastRenown: { before: number; v: number; lvl: number; kos: number; won: boolean } | null = null;
+let lastEnd: { r: any; before: any; after: any; report: any } | null = null;
+let endShown: unknown = null;
 let profileSentAt = 0;
 function sendProfile(r: Room<any, any> | null = room) {
   profileSentAt = performance.now();
-  r?.send("dmprofile", { xp: profile.xp, start: profile.start });
-  r?.send("hprofile", { rank: heroRankOf(heroProfile.xp) });
-}
-/** Écran de fin, côté héros : Renommée gagnée, titre, légendaires débloqués. */
-function renderHeroRenown(before: number, v: number, h: { levers: number; kills: number; heart: number }, won: boolean) {
-  const box = $("end-renown");
-  const H = HERO_RENOWN, r0 = heroRankOf(before), r1 = heroRankOf(heroProfile.xp), next = H.ranks[r1 + 1];
-  const parts = [`partie +${H.base}`];
-  if (h.levers) parts.push(`${h.levers} levier${h.levers > 1 ? "s" : ""} +${H.perLever * h.levers}`);
-  if (h.kills) parts.push(`${h.kills} monstres +${Math.round(H.perKill * Math.min(h.kills, H.maxKills))}`);
-  if (h.heart) parts.push(`cœur +${Math.round(H.perHeart * h.heart)}`);
-  if (won) parts.push(`victoire +${H.win}`);
-  const pct = (xp: number) => next ? Math.max(0, (100 * (xp - H.ranks[r1])) / (next - H.ranks[r1])) : 100;
-  box.innerHTML = `<b>Renommée +${v}</b><small>${parts.join(" · ")}</small>`
-    + `<div class="bar xp"><div style="width:${r1 > r0 ? 0 : pct(before)}%"></div></div>`
-    + `<span style="color:${H.colors[r1]}">${H.titles[r1]} — ${heroProfile.xp}${next ? ` / ${next}` : ""}</span>`
-    + (r1 > r0 ? `<span class="rankup">Nouveau titre : ${H.titles[r1]} !${legendaryCount(r1) > legendaryCount(r0) ? " Un nouveau légendaire de chaque sorte rejoint la réserve." : ""}</span>` : "");
-  const fill = box.querySelector<HTMLElement>(".bar > div")!;
-  requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = `${pct(heroProfile.xp)}%`; }));
-  if (r1 > r0) window.setTimeout(() => play("lvl"), 1400);
+  r?.send("dmprofile", { xp: prof().dm.xp, start: prof().dm.start });
+  r?.send("hprofile", { rank: heroRankOf(prof().hero.xp) });
+  // invité : le profil complet (déblocages, maîtrise) ; un compte est lu sur le serveur, qui ignore ce message
+  if (!isLoggedIn()) r?.send("prof", prof());
 }
 const talIcon = (id: string, cls = "") => `<img class="${cls}" src="/ui/talents/${id}.png" alt="" title="${TALENTS[id]?.name} — ${TALENTS[id]?.desc}">`;
 let metaKey = "";
@@ -316,22 +312,22 @@ function renderMeta(me: any) {
   box.classList.toggle("show", show);
   if (!show) return;
   // le serveur a-t-il bien notre profil ? (retour au salon après une partie, reconnexion…)
-  const rank = dmRankOf(profile.xp), R = DM_RANKS[rank], next = DM_RANKS[rank + 1];
-  if ((me.dmRank !== rank || [...me.dmStart].join() !== profile.start.join()) && performance.now() - profileSentAt > 600) sendProfile();
-  const key = `${profile.xp}|${profile.start.join()}`;
+  const rank = dmRankOf(prof().dm.xp), R = DM_RANKS[rank], next = DM_RANKS[rank + 1];
+  if ((me.dmRank !== rank || [...me.dmStart].join() !== prof().dm.start.join()) && performance.now() - profileSentAt > 600) sendProfile();
+  const key = `${prof().dm.xp}|${prof().dm.start.join()}`;
   if (key === metaKey) return;
   metaKey = key;
   $("meta-title").textContent = `${R.title} · rang ${rank + 1}/${DM_RANKS.length}`;
-  $("meta-fill").style.width = `${next ? (100 * (profile.xp - R.xp)) / (next.xp - R.xp) : 100}%`;
+  $("meta-fill").style.width = `${next ? (100 * (prof().dm.xp - R.xp)) / (next.xp - R.xp) : 100}%`;
   $("meta-txt").textContent = next
-    ? `${profile.xp} / ${next.xp} de renommée — prochain titre : ${next.title}. ${profile.games} partie${profile.games > 1 ? "s" : ""}, ${profile.wins} victoire${profile.wins > 1 ? "s" : ""}.`
-    : `${profile.xp} de renommée — rang maximal. ${profile.games} parties, ${profile.wins} victoires.`;
+    ? `${prof().dm.xp} / ${next.xp} de renommée — prochain titre : ${next.title}. ${prof().dm.games} partie${prof().dm.games > 1 ? "s" : ""}, ${prof().dm.wins} victoire${prof().dm.wins > 1 ? "s" : ""}.`
+    : `${prof().dm.xp} de renommée — rang maximal. ${prof().dm.games} parties, ${prof().dm.wins} victoires.`;
   const pool = dmStartPool(rank), grid = $("meta-start");
   grid.replaceChildren();
   DM_RANKS.forEach((rk, i) => rk.unlock.forEach((id) => {
     const el = document.createElement("button");
     const open = pool.includes(id);
-    el.className = "mstart bcard" + (open ? "" : " locked") + (profile.start.includes(id) ? " sel" : "");
+    el.className = "mstart bcard" + (open ? "" : " locked") + (prof().dm.start.includes(id) ? " sel" : "");
     el.innerHTML = `<img src="/ui/talents/${id}.png" alt="">`;
     el.title = `${TALENTS[id].name} — ${TALENTS[id].desc}` + (open ? "" : ` (rang ${i + 1} : ${rk.title})`);
     if (!open) el.dataset.rank = String(i + 1);
@@ -343,23 +339,15 @@ function renderMeta(me: any) {
   }));
   $("meta-help").textContent = R.slots === 0
     ? "Joue une partie en Maître pour gagner de la renommée et débloquer tes premiers talents de départ."
-    : `Talents de départ : ${profile.start.length}/${R.slots} choisi${R.slots > 1 ? "s" : ""} (acquis dès le début de la partie).`;
+    : `Talents de départ : ${prof().dm.start.length}/${R.slots} choisi${R.slots > 1 ? "s" : ""} (acquis dès le début de la partie).`;
 }
+/** Écran de fin : ce que la partie a rapporté (une seule fois par partie : les barres et les sons ne rejouent pas). */
 function renderRenown() {
   const box = $("end-renown");
-  if (!lastRenown) { box.replaceChildren(); return; }
-  const m = lastRenown, r0 = dmRankOf(m.before), r1 = dmRankOf(profile.xp), R = DM_RANKS[r1], next = DM_RANKS[r1 + 1];
-  const parts = [`partie +${RENOWN.base}`, `niveau ${m.lvl} +${RENOWN.perLevel * (m.lvl - 1)}`, `${m.kos} K.O. +${RENOWN.perKo * Math.min(m.kos, 20)}`];
-  if (m.won) parts.push(`victoire +${RENOWN.win}`);
-  const pct = (xp: number) => next ? Math.max(0, (100 * (xp - R.xp)) / (next.xp - R.xp)) : 100;
-  box.innerHTML = `<b>Renommée +${m.v}</b><small>${parts.join(" · ")}</small>`
-    + `<div class="bar xp"><div style="width:${r1 > r0 ? 0 : pct(m.before)}%"></div></div>`
-    + `<span>${R.title} — ${profile.xp}${next ? ` / ${next.xp}` : ""}</span>`
-    + (r1 > r0 ? `<span class="rankup">Nouveau titre : ${R.title} !${R.unlock.length ? " Talents de départ débloqués : " + DM_RANKS.slice(r0 + 1, r1 + 1).flatMap((x) => x.unlock).map((id) => TALENTS[id].name).join(", ") + "." : ""}</span>` : "");
-  // la barre se remplit une fois l'écran de fin posé
-  const fill = box.querySelector<HTMLElement>(".bar > div")!;
-  requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = `${pct(profile.xp)}%`; }));
-  if (r1 > r0) window.setTimeout(() => play("dmlvl"), 1400);
+  if (!lastEnd) { box.replaceChildren(); endShown = null; return; }
+  if (endShown === lastEnd) return;
+  endShown = lastEnd;
+  renderEndReport(box, lastEnd.r, lastEnd.before, lastEnd.after, lastEnd.report, !isLoggedIn());
 }
 
 // ── Salon ────────────────────────────────────────────────────
@@ -419,7 +407,7 @@ function renderLobby(s: any) {
   const heroes = $("list-heroes"), dm = $("list-dm"), none = $("list-none");
   let nh = 0, nd = 0, key = "";
   s.players.forEach((p: any, id: string) => {
-    key += `${id}:${p.role}:${p.cls}:${p.color}:${p.name}:${p.dmRank}:${p.hRank}:${[...p.dmStart].join()}:${p.ready}|`;
+    key += `${id}:${p.role}:${p.cls}:${p.color}:${p.name}:${p.dmRank}:${p.hRank}:${p.mastery}:${[...p.dmStart].join()}:${p.ready}|`;
     if (p.role === "hero") nh++; else if (p.role === "dm") nd++;
   });
   if (key !== lobbyKey) {
@@ -430,6 +418,13 @@ function renderLobby(s: any) {
       if (p.ready || p.bot) { li.classList.add("ready"); li.title = "Prêt"; }
       if (p.role === "hero") {
         li.append(` — ${classOf(p.cls).name}`);
+        // maîtrise de la classe (phase 2) et son titre
+        if (!p.bot && p.mastery > 1) {
+          const m = document.createElement("small"); m.className = "lmastery";
+          const t = classTitle(p.cls, p.mastery);
+          m.textContent = ` · maîtrise ${p.mastery}${t ? ` (${t})` : ""}`;
+          li.append(m);
+        }
         // titre de Renommée (vision C11-B)
         const tt = document.createElement("small"); tt.textContent = ` · ${HERO_RENOWN.titles[p.hRank] ?? HERO_RENOWN.titles[0]}`;
         tt.style.color = HERO_RENOWN.colors[p.hRank] ?? HERO_RENOWN.colors[0];
@@ -516,7 +511,12 @@ const docPick = DOCTRINE_IDS.map((k) => {
 });
 function renderDocPick(s: any, me: any) {
   const k = (isDoctrine(s.doctrine) ? s.doctrine : "necro") as DoctrineKind;
-  for (const c of docPick) { c.el.classList.toggle("sel", c.k === k); c.el.disabled = me?.role !== "dm"; }
+  for (const c of docPick) {
+    c.el.classList.toggle("sel", c.k === k); c.el.disabled = me?.role !== "dm";
+    const lock = lockOf("doctrine", c.k);
+    markLock(c.el, lock, me?.role === "dm");
+    c.el.title = me?.role === "dm" && lock ? lock : "";
+  }
   const D = DOCTRINES[k];
   const html = `<b>${D.name}</b> — ${D.passive} Pouvoir (J) : ${D.spells.map((x) => SPELLS[x as SpellKind].name).join(", ")}. <i>Faiblesse : ${D.weak}</i>`;
   if ($("doc-desc").innerHTML !== html) $("doc-desc").innerHTML = html;
@@ -528,7 +528,7 @@ function renderBuildPick(s: any, me: any) {
   const dm = me?.role === "dm";
   const pool = powerPool(s.doctrine), build = buildOf(s);
   const cur = buildDraft ?? build;
-  const key = pool.join() + "|" + cur.join() + "|" + dm;
+  const key = pool.join() + "|" + cur.join() + "|" + dm + "|" + prof().unlocks.join();
   if (key === buildKey) return;
   buildKey = key;
   const box = $("build-pick");
@@ -540,6 +540,9 @@ function renderBuildPick(s: any, me: any) {
     el.innerHTML = `<img src="/ui/powers/${k}.png" alt=""><span>${SPELLS[k].name} <kbd>${POWER_KEYS[k].toUpperCase()}</kbd></span>`;
     setTip(el, powerAbility(k, POWER_KEYS[k]));
     el.disabled = !dm;
+    const lock = lockOf("power", k);
+    markLock(el, lock, dm);
+    if (dm && lock) { el.title = lock; el.onclick = () => { errorToast(lock); play("error"); }; box.append(el); continue; }
     el.onclick = () => {
       let next = [...cur];
       if (next.includes(k)) next = next.filter((x) => x !== k);
@@ -576,10 +579,25 @@ function renderTimePick(s: any, me: any) {
 const WAVE_TITLE = `Invasion : une meute de pillards sort d'un terrier et court vers la sortie du donjon (${packSize(1)} pillards, +${INVASION.packPerHero} par héros en plus). Lâche-la loin de la porte. Si assez de pillards s'échappent, le monde extérieur est envahi et tu gagnes. Une meute toutes les ${invasionCd(DURATIONS[0] * 60)} à ${invasionCd(DURATIONS[DURATIONS.length - 1] * 60)} s selon la durée de la partie. Quand la chambre du cœur s'ouvre, elle devient une horde de squelettes qui charge les héros.`;
 const RUSH_TITLE = `Assaut final : une horde de ${packSize(1)} squelettes (+${INVASION.packPerHero} par héros en plus) surgit et charge les héros. Elle peut sortir plus près d'eux que d'habitude.`;
 
+/** Ce choix est-il verrouillé pour moi (Arbre des Ténèbres) ? Rend l'explication, ou "" s'il est libre. */
+function lockOf(kind: "boss" | "doctrine" | "power", ref: string): string {
+  if (owns(prof().unlocks, kind, ref)) return "";
+  const n = nodeOf(`${kind}:${ref}`);
+  return n ? `À débloquer au Refuge (Arbre des Ténèbres) : rang ${n.rank + 1} et ${n.cost} Éclats du cœur.` : "";
+}
+function markLock(el: HTMLElement, lock: string, mine: boolean) {
+  el.classList.toggle("lockd", mine && !!lock);
+  if (mine && lock) el.dataset.lock = lock; else delete el.dataset.lock;
+}
 function renderBossPick(s: any, me: any) {
   const k = (isBoss(s.bossKind) ? s.bossKind : "boss") as BossKind;
   const canPick = me?.role === "dm";
-  for (const c of [...bossPick, ...dmBoss]) { c.el.classList.toggle("sel", c.k === k); c.el.disabled = !canPick; }
+  for (const c of [...bossPick, ...dmBoss]) {
+    c.el.classList.toggle("sel", c.k === k); c.el.disabled = !canPick;
+    const lock = lockOf("boss", c.k);
+    markLock(c.el, lock, canPick);
+    c.el.title = canPick && lock ? `${MONSTERS[c.k].name} — ${lock}` : `${MONSTERS[c.k].name} — ${BOSS_INFO[c.k].desc}`;
+  }
   $("boss-desc").innerHTML = `<b>${MONSTERS[k].name}</b> — ${BOSS_INFO[k].desc}`;
 }
 
@@ -1150,7 +1168,7 @@ function updateHud() {
         s.players.forEach((p: any) => { if (p.role === "dm") who = `${p.name}, ${DM_RANKS[p.dmRank]?.title ?? "Maître"}`; });
         banner(`Le Maître prépare ses pièges…<small>${who || lieu}</small>`, 0);
       }
-      lastRenown = null; renderRenown();
+      lastEnd = null; renderRenown();
       lastStats = null; renderBoard();
     }
     if (s.phase === "end") showEnd(s);
@@ -1586,8 +1604,8 @@ function handFrame() {
 }
 requestAnimationFrame(handFrame);
 // La gemme du gantelet change de couleur avec le rang du Maître
-const HAND_HUES = [0, 0, -60, -60, 55, 55, 130];
-const applyHandHue = () => body.style.setProperty("--hand-hue", `${HAND_HUES[dmRankOf(profile.xp)] ?? 0}deg`);
+const HAND_HUES = [0, 0, -60, -60, 55, 55, 130, 130, 170, 170, 210, 250];
+const applyHandHue = () => body.style.setProperty("--hand-hue", `${HAND_HUES[dmRankOf(prof().dm.xp)] ?? 0}deg`);
 applyHandHue();
 setInterval(applyHandHue, 2000);
 
@@ -1605,6 +1623,10 @@ initNav({
   leave: () => { if (room) { leaving = true; void room.leave(true); } },
   role: () => body.dataset.role ?? "none",
 });
+initAccountUi();
+initRefuge(() => openOverlay("refuge"));
+// un achat au Refuge, un compte qui change : le serveur du salon reçoit le profil à jour
+onProfileChange(() => { if (room) sendProfile(); });
 void loadFonts();
 boot();
 if (params.get("auto") && params.get("code")) void connect("join");

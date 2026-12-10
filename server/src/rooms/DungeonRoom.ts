@@ -25,6 +25,10 @@ import { ringField, WATER } from "../../../shared/dungeon";
 import { CHASM, FLOOR, GATE, WALL, Grid, LAVA, bfs, nearChasm, biomeOfSeed, flameDir, generateDungeon, lineOfSight, lineOfWalk, moveCircle, roomCenter, tileInRect, type Dungeon } from "../../../shared/dungeon";
 import { stepHero, type HeroInput } from "../../../shared/movement";
 import { HeroBots, botClasses, botName } from "./herobots";
+import { accounts } from "../accounts";
+import { heroRankOf, heroRenownFor, HERO_RENOWN } from "../../../shared/constants";
+import { sanitizeProfile, type Profile } from "../../../shared/profile";
+import { owns, masteryOf, dayOf, type GameResult } from "../../../shared/progression";
 
 interface HeroScratch { queue: HeroInput[]; atkCd: number; combo: number; comboT: number; hitN: number; lavaT?: number; kickCd?: number; strug?: number; lastIn?: number }
 interface AllyScratch { atkCd: number; burnless?: boolean }
@@ -69,12 +73,20 @@ const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFin
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const pick = <T,>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
 
+const mName = (m: Monster) => MONSTERS[m.kind as MonsterKind]?.name ?? "";
+/** Sources de dégâts qui viennent des outils du Maître : elles remplissent son fil d'événements. */
+/** Pings d'équipe : genres admis et délai minimal entre deux pings d'un même joueur (ms). */
+const PING_KINDS = new Set(["here", "danger", "chest"]);
+const PING_GAP = 700;
+const DM_FEED_SRC = new Set(["Pointes", "Mur de flammes", "Mimique", "Main du Maître", "Caisse", "Explosion"]);
+
 export class DungeonRoom extends Room<{ state: GameState }> {
+  pingAt = new Map<string, number>();
   maxClients = GAME.maxHeroes + 1;
 
   grid: Grid | null = null;
   dungeon: Dungeon | null = null;
-  journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0 };
+  journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0, downsAt: [] as [number, number, number, string][], manaFull: 0 };
   deathAt = new Map<Player, { x: number; y: number }>();   // lieu de la dernière mort (temps de marche pour y revenir)
   walkBack = new Map<Player, { x: number; y: number; t: number }>();   // journal de partie (vision : mesurer les 45 %)
   story: { t: number; k: string; text: string }[] = [];   // récit de la partie (vision I17)
@@ -116,6 +128,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   uid = 1;
 
   hs = new Map<string, HeroScratch>();
+  acct = new Map<string, string>();               // sessionId → compte (roadmap 1.2) ; absent = invité
+  guestProf = new Map<string, Profile>();         // profil annoncé par un invité (son navigateur le garde)
+  /** Arbre des Ténèbres : le Maître ne peut choisir que ce qu'il a débloqué (coupé par défaut dans les tests). */
+  locks = process.env.CDD_TEST !== "1";
   ms = new Map<string, MonScratch>();
   ts = new Map<string, TrapScratch>();
   ps = new Map<string, ProjScratch>();
@@ -180,6 +196,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (p?.role !== "dm" || this.state.phase !== "lobby") return;
       const b = buildValid(this.state.doctrine, m?.list);
       if (b.length !== GRIMOIRE.slots) return;
+      const locked = b.find((k) => !this.dmOwns(c.sessionId, "power", k));
+      if (locked) return c.send("err", { m: `${SPELLS[locked].name} se débloque dans l'Arbre des Ténèbres (Refuge).` });
       this.state.rg.build.clear(); this.state.rg.build.push(...b);
       this.unreadyAll();
     });
@@ -187,13 +205,31 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.onMessage("pick", (c, m: any) => this.pickPerk(c.sessionId, m?.id));
     this.onMessage("cls", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
-      if (p && this.state.phase === "lobby" && typeof m?.cls === "string" && m.cls in CLASSES && p.cls !== m.cls) { p.cls = m.cls; p.ready = false; this.checkReady(); }
+      if (p && this.state.phase === "lobby" && typeof m?.cls === "string" && m.cls in CLASSES && p.cls !== m.cls) { p.cls = m.cls; p.ready = false; this.refreshMeta(c.sessionId); this.checkReady(); }
     });
     this.onMessage("in", (c, m: any) => this.onInput(c, m));
+    // Ping d'équipe : un héros marque un endroit, ses coéquipiers le voient (jamais le Maître)
+    this.onMessage("ping", (c, m: any) => {
+      const p = this.state.players.get(c.sessionId), now = Date.now();
+      if (!p || (p.role !== "hero" && p.role !== "ally") || !this.grid || this.state.phase === "lobby") return;
+      if (!isNum(m?.x) || !isNum(m?.y) || !PING_KINDS.has(m?.k)) return;
+      if (now - (this.pingAt.get(c.sessionId) ?? 0) < PING_GAP) return;
+      if (!this.grid.isFloor(Math.floor(m.x / TILE), Math.floor(m.y / TILE))) return;
+      this.pingAt.set(c.sessionId, now);
+      const msg = { id: c.sessionId, x: Math.round(m.x), y: Math.round(m.y), k: m.k };
+      for (const cl of this.clients) {
+        const r = this.state.players.get(cl.sessionId)?.role;
+        if (r === "hero" || r === "ally") cl.send("ping", msg);
+      }
+    });
     this.onMessage("equip", (c, m: any) => this.onEquip(c, m));
     this.onMessage("siege", (c, m: any) => this.pickSiege(c, m?.k));
     this.onMessage("doctrine", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
+      if (p?.role === "dm" && this.state.phase === "lobby" && isDoctrine(m?.k) && !this.dmOwns(c.sessionId, "doctrine", m.k)) {
+        c.send("err", { m: `La doctrine ${DOCTRINES[m.k as keyof typeof DOCTRINES].name} se débloque dans l'Arbre des Ténèbres (Refuge).` });
+        return;
+      }
       if (p?.role === "dm" && this.state.phase === "lobby" && isDoctrine(m?.k) && this.state.doctrine !== m.k) {
         this.state.doctrine = m.k;
         // le pouvoir de l'ancienne doctrine laisse sa place à celui de la nouvelle
@@ -207,7 +243,17 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     // Renommée du héros (vision C11-B) : annoncée au salon ; elle ne donne que des titres et des légendaires de plus
     this.onMessage("hprofile", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
-      if (p && this.state.phase === "lobby") p.hRank = Math.max(0, Math.min(4, Math.floor(Number(m?.rank) || 0)));
+      if (!p || this.state.phase !== "lobby") return;
+      // un compte : le serveur connaît la renommée, on ignore ce que le client annonce
+      const u = this.accountOf(c.sessionId);
+      p.hRank = u ? heroRankOf(u.profile.hero.xp) : Math.max(0, Math.min(HERO_RENOWN.ranks.length - 1, Math.floor(Number(m?.rank) || 0)));
+    });
+    // Profil complet d'un invité (phase 2) : déblocages, maîtrise. Comme le reste du profil invité, on le croit
+    // sur parole (il vit dans son navigateur) ; un compte, lui, est lu sur le serveur.
+    this.onMessage("prof", (c, m: any) => {
+      if (!this.state.players.get(c.sessionId) || this.state.phase !== "lobby" || this.acct.has(c.sessionId)) return;
+      this.guestProf.set(c.sessionId, sanitizeProfile(m));
+      this.refreshMeta(c.sessionId);
     });
     this.onMessage("ready", (c) => {
       const p = this.state.players.get(c.sessionId);
@@ -228,6 +274,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.onMessage("boss", (c, m: any) => {
       const p = this.state.players.get(c.sessionId);
       if (p?.role !== "dm" || !isBoss(m?.k) || (this.state.phase !== "lobby" && this.state.phase !== "prep")) return;
+      if (!this.dmOwns(c.sessionId, "boss", m.k)) return c.send("err", { m: `${MONSTERS[m.k as keyof typeof MONSTERS].name} se débloque dans l'Arbre des Ténèbres (Refuge).` });
       if (this.state.phase === "lobby" && this.state.bossKind !== m.k) this.unreadyAll();
       this.state.bossKind = m.k;
     });
@@ -251,6 +298,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (m?.gates) this.openGates();
       // tests des anciens systèmes : donjon sans habitants ni portes scellées
       if (m?.calm) this.testCalm = true;
+      if (typeof m?.locks === "boolean") { this.locks = m.locks; this.enforceDmChoices(); }
       if (m?.unseal) for (const fid of [...this.leverDoors.keys()]) this.unseal(fid);
       if (typeof m?.keys === "number") this.state.rg.keys = m.keys;
       if (this.state.phase === "run" && typeof m?.heart === "number") this.openGates(), this.damageHeart(Math.max(0, this.state.heart.hp - m.heart), false);
@@ -313,6 +361,17 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.color = color;
     const raw = typeof options?.name === "string" ? options.name : "";
     p.name = raw.replace(/[<>]/g, "").trim().slice(0, 16) || `Joueur ${color + 1}`;
+    // Compte (roadmap 1.2) : on joue sous son nom de compte, et la renommée vient du serveur
+    const u = accounts.byToken(options?.token);
+    if (u && [...this.acct.values()].includes(u.id)) throw new Error("Ce compte est déjà dans la partie.");
+    if (u) {
+      this.acct.set(client.sessionId, u.id);
+      p.name = u.name;
+      p.hRank = heroRankOf(u.profile.hero.xp);
+      p.dmRank = dmRankOf(u.profile.dm.xp);
+      p.dmStart.push(...dmStartValid(u.profile.dm.xp, u.profile.dm.start));
+      p.mastery = masteryOf(u.profile.classes[p.cls as keyof typeof u.profile.classes]?.xp ?? 0);
+    }
     p.role = "none";
     this.state.players.set(client.sessionId, p);
     this.hs.set(client.sessionId, { queue: [], atkCd: 0, combo: 0, comboT: 0, hitN: 0 });
@@ -366,6 +425,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (this.state.players.get(client.sessionId)?.role === "dm") this.release();
     this.state.players.delete(client.sessionId);
     this.hs.delete(client.sessionId);
+    this.acct.delete(client.sessionId);
+    this.guestProf.delete(client.sessionId);
     // il ne reste que des bots : plus personne pour jouer
     if (!this.clients.some((c) => c.sessionId !== client.sessionId)) { for (const id of this.bots.ids) this.state.players.delete(id); this.bots.clear(); }
     if (this.state.phase !== "lobby" && this.countRole("hero") === 0) this.toLobby();
@@ -407,6 +468,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (role === "hero" && this.countRole("hero") >= GAME.maxHeroes) return c.send("err", { m: "L'équipe de héros est complète." });
     p.role = role;
     p.ready = false;
+    if (role === "dm") this.enforceDmChoices();
     this.checkReady();
   }
 
@@ -414,15 +476,59 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   setDmProfile(c: Client, m: any) {
     const p = this.state.players.get(c.sessionId);
     if (!p || this.state.phase !== "lobby") return;
-    const xp = Math.max(0, Math.min(1e6, Math.floor(Number(m?.xp) || 0)));
+    const u = this.accountOf(c.sessionId);
+    const xp = u ? u.profile.dm.xp : Math.max(0, Math.min(1e6, Math.floor(Number(m?.xp) || 0)));
+    const start = dmStartValid(xp, m?.start);
     p.dmRank = dmRankOf(xp);
     p.dmStart.clear();
-    p.dmStart.push(...dmStartValid(xp, m?.start));
+    p.dmStart.push(...start);
+    if (u) accounts.setStart(u.id, start);
+  }
+
+  /** Profil du joueur : celui de son compte, sinon celui que son navigateur a annoncé (invité). */
+  profileOf(sessionId: string): Profile | null {
+    return this.accountOf(sessionId)?.profile ?? this.guestProf.get(sessionId) ?? null;
+  }
+  /** Le Maître possède-t-il ce boss, cette doctrine, ce pouvoir ? (Arbre des Ténèbres) */
+  dmOwns(sessionId: string, kind: "boss" | "doctrine" | "power", ref: string) {
+    return !this.locks || owns(this.profileOf(sessionId)?.unlocks ?? [], kind, ref);
+  }
+  /** Ce qui se lit du profil dans la liste des joueurs : rangs, talents de départ, maîtrise de la classe choisie. */
+  refreshMeta(sessionId: string) {
+    const p = this.state.players.get(sessionId), prof = this.profileOf(sessionId);
+    if (!p || !prof) return;
+    if (this.acct.has(sessionId)) {
+      p.hRank = heroRankOf(prof.hero.xp);
+      p.dmRank = dmRankOf(prof.dm.xp);
+    }
+    p.mastery = masteryOf(prof.classes[p.cls as keyof typeof prof.classes]?.xp ?? 0);
+    if (p.role === "dm") this.enforceDmChoices();
+  }
+  /** Boss, doctrine et grimoire du Maître ramenés à ce qu'il a débloqué (nouveau Maître, profil arrivé…). */
+  enforceDmChoices() {
+    const s = this.state;
+    let dmId = "";
+    s.players.forEach((p, id) => { if (p.role === "dm" && !p.bot) dmId = id; });
+    if (!dmId || !this.locks || (s.phase !== "lobby" && s.phase !== "prep")) return;
+    if (!this.dmOwns(dmId, "boss", s.bossKind)) s.bossKind = "boss";
+    if (!this.dmOwns(dmId, "doctrine", s.doctrine)) {
+      s.doctrine = "necro";
+      s.rg.build.clear(); s.rg.build.push(...defaultBuild("necro"));
+    }
+    const b = [...s.rg.build];
+    if (b.some((k) => !this.dmOwns(dmId, "power", k))) { s.rg.build.clear(); s.rg.build.push(...defaultBuild(s.doctrine)); }
+  }
+
+  /** Compte du joueur, s'il s'est connecté avec un compte valide. */
+  accountOf(sessionId: string) {
+    const id = this.acct.get(sessionId);
+    return id ? accounts.byId(id) : null;
   }
 
   // ── Cycle de partie ──────────────────────────────────────────
   tryStart() {
     if (this.state.phase !== "lobby") return;
+    this.enforceDmChoices();
     // Les indécis deviennent héros s'il reste de la place
     this.state.players.forEach((p) => {
       if (p.role === "none" && this.countRole("hero") < GAME.maxHeroes) p.role = "hero";
@@ -535,7 +641,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.dmTalents.clear(); s.dmChoices.clear(); s.dmPicks = 0; s.possessed = false; s.possessId = "";
     s.dmKos = 0; s.dmRenown = 0;
     this.stats = newStats();
-    this.journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0 }; this.deathAt.clear(); this.walkBack.clear();
+    this.journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0, downsAt: [] as [number, number, number, string][], manaFull: 0 }; this.deathAt.clear(); this.walkBack.clear();
     this.story = []; this.risers = []; this.herseTiles.clear(); this.herseOrig.clear();
     this.siegeUsed.clear();
     s.annexes.clear(); s.herses.clear(); s.rg.siege.clear(); s.rg.siegeT = 0; s.rg.siegeStep = 0; s.rg.heartShield = 0; s.rg.collapse = 0;
@@ -829,7 +935,36 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.tell(winner === "heroes" ? "Le cœur du donjon vole en éclats." : why === "invasion" ? "Les pillards du Maître envahissent le monde extérieur." : "Le temps est écoulé : le cœur bat encore.", "end");
     const st = this.endStats();
     this.broadcast("stats", st);
+    this.creditAccounts(st, winner);
     this.writeJournal(st);
+  }
+
+  /**
+   * Comptes (roadmap 1.2) : le serveur calcule lui-même ce que la partie rapporte et le crédite.
+   * Chaque joueur connecté reçoit son profil d'avant et d'après pour l'écran de fin.
+   */
+  creditAccounts(st: ReturnType<DungeonRoom["endStats"]>, winner: "heroes" | "dm") {
+    const s = this.state, day = dayOf();
+    s.players.forEach((p, sid) => {
+      if (p.bot) return;
+      let r: GameResult | null = null;
+      if (p.role === "dm" && st.dm) {
+        const d = st.dm;
+        r = { role: "dm", won: winner === "dm", renown: s.dmRenown,
+          stats: { lvl: d.lvl, kos: d.kos, traps: d.traps, born: d.born, frozen: d.frozen ?? 0, thrown: d.thrown ?? 0, champs: d.champs ?? 0, lairs: d.lairs } };
+      } else if (p.role === "hero") {
+        const h = st.heroes.find((x: any) => x.id === sid);
+        if (h) r = { role: "hero", won: winner === "heroes", renown: heroRenownFor(h, winner === "heroes"), cls: p.cls,
+          stats: { kills: h.kills, levers: h.levers, chests: h.chests, heart: h.heart, downs: h.downs, lairs: h.lairs, champs: h.champs ?? 0 } };
+      }
+      if (!r) return;
+      const client = this.clients.find((c) => c.sessionId === sid);
+      const uid = this.acct.get(sid);
+      // compte : le serveur applique lui-même ; invité : son navigateur applique le même calcul (shared/profile.ts)
+      const out = uid ? accounts.credit(uid, r, day) : null;
+      if (out) client?.send("profile", { ...out, result: r });
+      else client?.send("result", { result: r, day });
+    });
   }
 
   /** Journal des vraies parties : une ligne JSON par partie (dossier CoeurDuDonjon de l'utilisateur, ou CDD_LOG). */
@@ -848,6 +983,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         // touches du Maître utilisées, décisions du Maître pendant l'assaut
         deathsBy: this.journal.deathsBy, at5: this.journal.at5, equipsPerMin: Math.round((10 * this.journal.equips) / Math.max(1, this.elapsed / 60)) / 10,
         walkBack: this.journal.walkBack, dmUsed: [...this.journal.dmUsed].sort(), dmAssault: this.journal.dmAssault,
+        // confort (10/12) : lieux des K.O., temps de recherche de chaque levier, mana pleine inutilisée
+        downsAt: this.journal.downsAt, leverGaps: this.journal.levers.map((t, i, a) => t - (i ? a[i - 1] : 0)),
+        manaFull: Math.round(this.journal.manaFull), manaFullPct: Math.round((100 * this.journal.manaFull) / Math.max(1, this.elapsed)),
         heroLevels: st.heroes.map((h: any) => h.lvl), gear: [...s.players.values()].filter((p) => p.role === "hero").map((p) => [...p.gear].map((g) => decodeGear(g)?.r ?? -1)),
       };
       fs.appendFileSync(file, JSON.stringify(line) + "\n");
@@ -1620,7 +1758,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           // plus fort au centre ; le recul passe même pendant l'esquive (on ne traverse pas le vent)
           const k = G.knock * (1 - 0.45 * Math.min(1, d / G.radius));
           if (h.dashT > 0 || h.invuln > 0) { h.kbx += Math.cos(a) * k; h.kby += Math.sin(a) * k; return; }
-          this.damageHero(id, h, G.dmg, Math.cos(a), Math.sin(a), k);
+          this.damageHero(id, h, G.dmg, Math.cos(a), Math.sin(a), k, "Explosion");
         });
         // les caisses au sol s'envolent un peu aussi : non, elles restent (lourdes) ; les monstres légers sont bousculés
         s.monsters.forEach((m, mid) => {
@@ -1686,7 +1824,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         sc.hits!.add(hid);
         const side = Math.sign(Math.cos(sc.lock) * (h.y - m.y) - Math.sin(sc.lock) * (h.x - m.x)) || 1;
         const a = sc.lock + side * Math.PI / 2.5;
-        this.damageHero(hid, h, this.monDmg(m, C.charge.dmg), Math.cos(a), Math.sin(a), C.charge.knock);
+        this.damageHero(hid, h, this.monDmg(m, C.charge.dmg), Math.cos(a), Math.sin(a), C.charge.knock, mName(m));
       }
       return [Math.cos(sc.lock) * C.charge.speed, Math.sin(sc.lock) * C.charge.speed];
     }
@@ -1741,7 +1879,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const d = Math.hypot(h.x - m.x, h.y - m.y);
         if (d > C.quake.radius + HERO.radius) continue;
         const a = Math.atan2(h.y - m.y, h.x - m.x);
-        this.damageHero(hid, h, this.monDmg(m, C.quake.dmg), Math.cos(a), Math.sin(a), C.quake.knock);
+        this.damageHero(hid, h, this.monDmg(m, C.quake.dmg), Math.cos(a), Math.sin(a), C.quake.knock, mName(m));
       }
       return;
     }
@@ -1776,7 +1914,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d > reach) continue;
       const a = Math.atan2(h.y - m.y, h.x - m.x);
       if (d > def.radius + HERO.radius + 4 && angDiff(a, sc.lock) > Math.PI * 0.42) continue;
-      this.damageHero(hid, h, this.monDmg(m, def.dmg), Math.cos(a), Math.sin(a), def.knock);
+      this.damageHero(hid, h, this.monDmg(m, def.dmg), Math.cos(a), Math.sin(a), def.knock, mName(m));
     }
   }
 
@@ -1906,7 +2044,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const d = Math.hypot(h.x - pr.x, h.y - pr.y);
         if (d > B.radius + HERO.radius) return;
         const a = Math.atan2(h.y - pr.y, h.x - pr.x);
-        if (this.damageHero(hid, h, B.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), B.knock) && h.role === "hero") n++;
+        if (this.damageHero(hid, h, B.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), B.knock, "Caisse") && h.role === "hero") n++;
       });
       this.stats.dm.crateHits += n;
       if (n) this.dmXp(6 * n);
@@ -1986,6 +2124,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         // Le Maître panique (et se renforce) quand le cœur passe sous la moitié
         const panic = s.heart.hp < s.heart.maxHp * 0.5 ? GAME.panicRegen : 1;
         s.mana = Math.min(s.manaMax, s.mana + manaRegenAt(this.elapsed / s.runTime) * this.manaMult * panic * DM_T.regen(s.dmTalents) * dt);
+        // journal : temps passé par le Maître à mana pleine (de la mana perdue faute de la dépenser)
+        if (s.mana >= s.manaMax - 0.5) this.journal.manaFull += dt;
         this.dmXp(DM_PROG.xpPassive * dt);
         // courbe du cœur : un point toutes les 10 s (écran de fin et journal)
         this.journal.sample -= dt;
@@ -2104,7 +2244,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.broadcast("fx", { t: "chasm", id, x: Math.round(fx), y: Math.round(fy) });
     // la chute frappe même pendant le court répit d'après-coup ; une invulnérabilité plus longue (Phénix) tient bon
     if (inv <= HERO.hurtInvuln) p.invuln = 0;
-    this.damageHero(id, p, p.maxHp * FALL.dmg, 0, 0, 0);
+    this.damageHero(id, p, p.maxHp * FALL.dmg, 0, 0, 0, "Chute");
     p.invuln = Math.max(p.invuln, inv);
     if (p.alive) {
       p.x = (best.tx + 0.5) * TILE; p.y = (best.ty + 0.5) * TILE;
@@ -2298,7 +2438,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         // projeté sur le côté de la trajectoire
         const side = Math.sign(Math.cos(sc.lock) * (h.y - m.y) - Math.sin(sc.lock) * (h.x - m.x)) || 1;
         const a = sc.lock + side * Math.PI / 2.5;
-        this.damageHero(hid, h, BOSS.charge.dmg, Math.cos(a), Math.sin(a), BOSS.charge.knock);
+        this.damageHero(hid, h, BOSS.charge.dmg, Math.cos(a), Math.sin(a), BOSS.charge.knock, mName(m));
       }
       return [Math.cos(sc.lock) * BOSS.charge.speed, Math.sin(sc.lock) * BOSS.charge.speed];
     }
@@ -2421,7 +2561,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
           const d = Math.hypot(h.x - m.x, h.y - m.y);
           if (d > L.radius + HERO.radius) continue;
           const a = Math.atan2(h.y - m.y, h.x - m.x);
-          this.damageHero(hid, h, L.dmg, Math.cos(a), Math.sin(a), L.knock);
+          this.damageHero(hid, h, L.dmg, Math.cos(a), Math.sin(a), L.knock, mName(m));
         }
         m.st = MST.RECOVER; m.stT = def.recover;
         return [0, 0];
@@ -2482,7 +2622,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d > reach) continue;
       if (d > def.radius + HERO.radius && angDiff(Math.atan2(h.y - m.y, h.x - m.x), sc.lock) > SPIDER.biteHalfArc) continue;
       const a = Math.atan2(h.y - m.y, h.x - m.x);
-      this.damageHero(hid, h, def.dmg, Math.cos(a), Math.sin(a), def.knock);
+      this.damageHero(hid, h, def.dmg, Math.cos(a), Math.sin(a), def.knock, mName(m));
     }
   }
 
@@ -2501,7 +2641,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const d = Math.hypot(h.x - m.x, h.y - m.y);
         if (d > BOSS.nova.radius + HERO.radius) continue;
         const a = Math.atan2(h.y - m.y, h.x - m.x);
-        this.damageHero(hid, h, BOSS.nova.dmg, Math.cos(a), Math.sin(a), BOSS.nova.knock);
+        this.damageHero(hid, h, BOSS.nova.dmg, Math.cos(a), Math.sin(a), BOSS.nova.knock, mName(m));
       }
       return;
     }
@@ -2513,7 +2653,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d > reach) continue;
       if (d > def.radius + HERO.radius && angDiff(Math.atan2(h.y - m.y, h.x - m.x), sc.lock) > BOSS.slamHalfArc) continue;
       const a = Math.atan2(h.y - m.y, h.x - m.x);
-      this.damageHero(hid, h, def.dmg, Math.cos(a), Math.sin(a), def.knock);
+      this.damageHero(hid, h, def.dmg, Math.cos(a), Math.sin(a), def.knock, mName(m));
     }
   }
 
@@ -2659,7 +2799,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.state.monsters.delete(mid);
     this.ms.delete(mid);
     if (mid === this.state.possessId) this.release();
-    this.broadcast("fx", { t: "die", x: m.x, y: m.y, k: m.kind });
+    this.broadcast("fx", { t: "die", x: m.x, y: m.y, k: m.kind, o: killer });
     if (m.kind === "grunt") this.corpses.push({ x: m.x, y: m.y, t: NECRO.corpseLife });
     // Passif du Nécromant : le squelette se relève une fois, 3 s plus tard
     if (m.kind === "grunt" && !sc.risen && this.state.phase === "run"
@@ -2841,7 +2981,13 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   }
 
   /** Inflige des dégâts à un héros. L'esquive (dash) et l'invulnérabilité les annulent. */
-  damageHero(id: string, p: Player, dmg: number, kx: number, ky: number, knock: number) {
+  /** Messages du fil d'événements réservés au Maître (ce que ses pièges et sa main ont fait). */
+  dmSend(type: string, msg: unknown) {
+    for (const c of this.clients) if (this.state.players.get(c.sessionId)?.role === "dm") c.send(type, msg);
+  }
+
+  /** src : ce qui frappe (nom du monstre, du piège…), pour le fil d'événements. */
+  damageHero(id: string, p: Player, dmg: number, kx: number, ky: number, knock: number, src = "") {
     if (!p.alive || p.invuln > 0 || p.dashT > 0) return false;
     // Égide : le coup est entièrement bloqué, puis le bouclier se recharge
     if (dmg > 0 && p.ward <= 0 && p.relics.includes("aegis")) {
@@ -2859,6 +3005,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.kbx += kx * knock;
     p.kby += ky * knock;
     this.broadcast("fx", { t: "hurt", id, x: p.x, y: p.y - 16, v: Math.round(dmg), kx: Math.round(kx * 100) / 100, ky: Math.round(ky * 100) / 100 });
+    if (p.role === "hero" && dmg >= 1 && DM_FEED_SRC.has(src)) this.dmSend("feed", { k: "hit", s: src, n: p.name, v: Math.round(dmg), x: Math.round(p.x), y: Math.round(p.y) });
     if (p.hp <= 0) {
       // Plume de phénix : se relève sur place, une seule fois
       const ph = p.relics.indexOf("phoenix");
@@ -2873,6 +3020,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       p.hp = 0; p.alive = false; p.respawn = p.role === "ally" ? 2.5 : HERO.respawn;
       p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0; p.dashT = 0; p.cursed = 0; p.frozen = 0; p.held = 0;
       this.broadcast("fx", { t: "down", id, x: p.x, y: p.y });
+      if (p.role === "hero") this.broadcast("feed", { k: "ko", n: p.name, s: src, x: Math.round(p.x), y: Math.round(p.y) });
       // Chaque héros abattu nourrit le Maître
       if (p.role === "hero") {
         const s = this.state, v = DM_T.soul(s.dmTalents);
@@ -2882,6 +3030,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         s.dmKos++;
         heroStat(this.stats, id).downs++; this.journal.downs.push(Math.round(this.elapsed));
         { const src = (this.curMid && s.monsters.get(this.curMid)?.kind) || "piège/sort"; this.journal.deathsBy[src] = (this.journal.deathsBy[src] ?? 0) + 1; }
+        // où et de quoi : [s, tuile x, tuile y, source nommée] (carte des morts pour l'équilibrage)
+        this.journal.downsAt.push([Math.round(this.elapsed), Math.floor(p.x / TILE), Math.floor(p.y / TILE), src || "?"]);
         this.deathAt.set(p, { x: p.x, y: p.y }); this.walkBack.delete(p);
         if (this.curMid) this.makeNemesis(id, p, this.curMid);
         this.broadcast("fx", { t: "soul", x: p.x, y: p.y, v });
@@ -3145,7 +3295,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d > def.range + def.radius + HERO.radius) continue;
       const a = Math.atan2(h.y - m.y, h.x - m.x);
       if (angDiff(a, sc.lock) > Math.PI * 0.42 && d > def.radius + HERO.radius + 4) continue;
-      this.damageHero(hid, h, this.monDmg(m, def.dmg), Math.cos(a), Math.sin(a), def.knock);
+      this.damageHero(hid, h, this.monDmg(m, def.dmg), Math.cos(a), Math.sin(a), def.knock, mName(m));
     }
   }
 
@@ -3166,7 +3316,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         if (!dead) s.players.forEach((h, hid) => {
           if (dead || (h.role !== "hero" && h.role !== "ally") || !h.alive || h.dashT > 0) return;
           if (Math.hypot(h.x - pr.x, h.y - pr.y) < HERO.radius + ARROW.radius) {
-            this.damageHero(hid, h, sc.dmg, ux, uy, sc.knock);
+            this.damageHero(hid, h, sc.dmg, ux, uy, sc.knock, "Tir ennemi");
             dead = true;
           }
         });
@@ -3375,7 +3525,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         s.players.forEach((h, hid) => {
           if (h.role !== "hero" || sc.hit.has(hid)) return;
           if (Math.hypot(h.x - t.x, h.y - t.y) < def.radius + HERO.radius) {
-            if (this.damageHero(hid, h, def.dmg * DM_T.trapDmg(s.dmTalents), 0, 0, 0)) sc.hit.add(hid);
+            if (this.damageHero(hid, h, def.dmg * DM_T.trapDmg(s.dmTalents), 0, 0, 0, "Pointes")) sc.hit.add(hid);
           }
         });
         for (const [mid, m] of [...s.monsters.entries()]) {
@@ -3409,7 +3559,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.state.players.forEach((h, hid) => {
           if (h.role !== "hero" || !h.alive) return;
           if (Math.abs(h.x - t.x) < hx + HERO.radius * 0.6 && Math.abs(h.y - t.y) < hy + HERO.radius * 0.6)
-            this.damageHero(hid, h, def.dmg * DM_T.trapDmg(this.state.dmTalents), 0, 0, 0);
+            this.damageHero(hid, h, def.dmg * DM_T.trapDmg(this.state.dmTalents), 0, 0, 0, "Mur de flammes");
         });
       }
       if (sc.t <= 0) { t.st = TST.COOLDOWN; sc.t = def.cooldown; }
@@ -3432,6 +3582,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       s.players.forEach((h, hid) => {
         if (!over(h, def.radius + HERO.radius * 0.5)) return;
         this.broadcast("fx", { t: "fall", id: hid, x: h.x, y: h.y });
+        this.dmSend("feed", { k: "pit", n: h.name, x: Math.round(h.x), y: Math.round(h.y) });
         const fallDmg = Math.min(def.dmg * DM_T.trapDmg(s.dmTalents), h.hp - 1);
         h.hp -= fallDmg;
         this.dmXp(Math.max(0, fallDmg) * DM_PROG.xpDmg);
@@ -3513,7 +3664,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       // la brûlure passe même pendant l'invulnérabilité d'un coup reçu, et n'en accorde pas
       const inv = h.invuln;
       h.invuln = 0;
-      this.damageHero(id, h, TERRAIN.lavaDmg, 0, 0, 0);
+      this.damageHero(id, h, TERRAIN.lavaDmg, 0, 0, 0, "Lave");
       if (h.alive) h.invuln = inv;
       this.broadcast("fx", { t: "burn", id, x: h.x, y: h.y });
     });
@@ -3542,7 +3693,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (sc) sc.stun = 0.35;
     this.mimicLoot.set(mid, { item, gold });
     const d = Math.hypot(h.x - x, h.y - y) || 1, hp0 = h.hp;
-    this.damageHero(hid, h, MIMIC.bite, (h.x - x) / d, (h.y - y) / d, MIMIC.biteKnock);
+    this.damageHero(hid, h, MIMIC.bite, (h.x - x) / d, (h.y - y) / d, MIMIC.biteKnock, "Mimique");
     this.broadcast("fx", { t: "mimic", x, y, id: hid, b: h.hp < hp0 ? 1 : 0 });
     this.sendMimics();
   }
@@ -4301,7 +4452,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         const d = Math.hypot(h.x - hd.x, h.y - hd.y);
         if (d > L.radius + HERO.radius) return;
         const a = d > 1 ? Math.atan2(h.y - hd.y, h.x - hd.x) : Math.random() * Math.PI * 2;
-        if (this.damageHero(hid, h, L.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), L.knock)) hit++;
+        if (this.damageHero(hid, h, L.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), L.knock, "Main du Maître")) hit++;
       });
       if (hit) this.dmXp(GIANT_HAND.xp * hit);
       this.broadcast("fx", { t: "handland", x: Math.round(hd.x), y: Math.round(hd.y), r: L.radius });
@@ -4338,10 +4489,10 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     p.invuln = 0;
     if (how === "toss") {
       const T = GIANT_HAND.toss;
-      const ok = this.damageHero(hid, p, T.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(aim), Math.sin(aim), T.knock);
+      const ok = this.damageHero(hid, p, T.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(aim), Math.sin(aim), T.knock, "Main du Maître");
       if (ok) this.dmXp(GIANT_HAND.xp);
     } else if (how === "drop") {
-      this.damageHero(hid, p, GIANT_HAND.drop.dmg * DM_T.trapDmg(s.dmTalents), 0, 0, 0);
+      this.damageHero(hid, p, GIANT_HAND.drop.dmg * DM_T.trapDmg(s.dmTalents), 0, 0, 0, "Main du Maître");
     } else p.invuln = Math.max(p.invuln, 0.6);
     // lâché au-dessus du vide : il tombe et se relève sur la rive la plus proche
     if (p.alive && this.grid!.tileAt(Math.floor(p.x / TILE), Math.floor(p.y / TILE)) === CHASM) this.dropInChasm(hid, p);
@@ -4360,7 +4511,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
     this.broadcast("fx", { t: "chasm", id, x: Math.round(p.x), y: Math.round(p.y) });
     p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0; p.invuln = 0;
-    this.damageHero(id, p, p.maxHp * FALL.dmg, 0, 0, 0);
+    this.damageHero(id, p, p.maxHp * FALL.dmg, 0, 0, 0, "Chute");
     if (p.alive && best) { p.x = (best.tx + 0.5) * TILE; p.y = (best.ty + 0.5) * TILE; p.slow = Math.max(p.slow, FALL.stun); }
   }
 
@@ -4444,7 +4595,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d > S.reach + HERO.radius) continue;
       if (d > GIANT_HAND.radius + HERO.radius && angDiff(Math.atan2(h.y - m.y, h.x - m.x), sc.lock) > S.halfArc) continue;
       const a = d > 1 ? Math.atan2(h.y - m.y, h.x - m.x) : sc.lock;
-      if (this.damageHero(hid, h, S.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), S.knock) && h.role === "hero") n++;
+      if (this.damageHero(hid, h, S.dmg * DM_T.trapDmg(s.dmTalents), Math.cos(a), Math.sin(a), S.knock, "Main du Maître") && h.role === "hero") n++;
     }
     if (n) this.dmXp(GIANT_HAND.xp * n);
     this.broadcast("fx", { t: "handslap", x: Math.round(m.x), y: Math.round(m.y), r: Math.round(sc.lock * 100) / 100, n });
@@ -4536,7 +4687,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.broadcast("fx", { t: "pulse", x: heart.x, y: heart.y });
     for (const [id, p] of near) {
       const a = Math.atan2(p.y - heart.y, p.x - heart.x);
-      this.damageHero(id, p, GAME.heartPulseDmg, Math.cos(a), Math.sin(a), GAME.heartPulseKnock);
+      this.damageHero(id, p, GAME.heartPulseDmg, Math.cos(a), Math.sin(a), GAME.heartPulseKnock, "Onde du cœur");
     }
   }
 }
