@@ -134,9 +134,10 @@ export class ArenaRoom extends DungeonRoom {
 
   useSkill(id: string, p: Player, aim: number) {
     this.revealAndUnprotect(p);
+    const hp0 = p.hp;
     super.useSkill(id, p, aim);
-    // la Lumière sacrée du prêtre ne soigne que lui (et un peu moins) en deathmatch
-    if (p.cls === "priest") p.hp = Math.min(p.maxHp, p.hp);
+    // la Lumière sacrée du prêtre ne soigne que lui, à DMATCH.selfHealMult, en deathmatch
+    if (p.cls === "priest") p.hp = Math.min(Math.max(p.maxHp, hp0), hp0 + Math.max(0, p.hp - hp0) * DMATCH.selfHealMult);
   }
 
   heroKick(id: string, p: Player, h: any, aim: number) {
@@ -155,7 +156,7 @@ export class ArenaRoom extends DungeonRoom {
   /** Pas d'aura de soin pour les autres en deathmatch : le prêtre se régénère seul, lentement. */
   priestAura(dt: number) {
     this.state.players.forEach((p) => {
-      if (p.role === "hero" && p.alive && p.cls === "priest" && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + 1.5 * dt);
+      if (p.role === "hero" && p.alive && p.cls === "priest" && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + DMATCH.priestRegen * dt);
     });
   }
 
@@ -170,6 +171,7 @@ export class ArenaRoom extends DungeonRoom {
     if ((a.buffs.get("dm_rage") ?? 0) > 0) v *= DM_ITEMS.dm_rage.v;
     // coup plongeant : la mêlée frappe plus fort en retombant
     if (melee && (a.z ?? 0) > 8 && (a.vz ?? 0) < 0) v *= DMATCH.plungeMult;
+    knock *= src === "Coup de pied" ? DMATCH.knock.kick : melee ? DMATCH.knock.melee : DMATCH.knock.ranged;
     const dealt = this.hurt(oid, o, v, kx, ky, knock, by, src || weaponOf(a.cls));
     const fs = this.fstat.get(by);
     if (fs) fs.dmg += dealt;
@@ -307,7 +309,7 @@ export class ArenaRoom extends DungeonRoom {
     p.level = DMATCH.level; p.xp = 0; p.xpNext = 0;
     p.dmgBonus = 0; p.hpBonus = 0; p.kills = 0; p.frags = 0; p.deaths = 0;
     p.maxHp = DMATCH.hp[p.cls as HeroClass] ?? cls.hp; p.hp = p.maxHp;
-    p.speed = cls.speed;
+    p.speed = DMATCH.speed[p.cls as HeroClass] ?? cls.speed;
     p.skillCd = 0; p.dmgMult = 1;
     p.perks.clear(); p.choices.clear(); p.picks = 0; p.cursed = 0;
     p.weapon = ""; p.wl = 0; p.relics.clear(); p.gear.clear(); p.gLeech = 0; p.gCdr = 0; p.gArmor = 0; p.ward = 0; p.usedRooms = 0;

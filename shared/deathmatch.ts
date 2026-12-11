@@ -19,14 +19,21 @@ export const DMATCH = {
   endTime: 12,             // s d'écran de fin avant le retour au salon
   suicide: 1,              // frag perdu en tombant ou en brûlant tout seul
   /** Multiplicateurs de dégâts héros → héros (les dégâts de base sont faits pour des monstres). */
-  pvp: { warrior: 1.0, ranger: 1.0, mage: 1.0, priest: 1.0 } as Record<HeroClass, number>,
+  pvp: { warrior: 0.7, ranger: 0.9, mage: 1.15, priest: 1.2 } as Record<HeroClass, number>,
   /** PV max en deathmatch (remplacent ceux de la classe). */
-  hp: { warrior: 150, ranger: 110, mage: 105, priest: 130 } as Record<HeroClass, number>,
+  hp: { warrior: 165, ranger: 110, mage: 105, priest: 145 } as Record<HeroClass, number>,
+  /** Vitesse de course en deathmatch (px/s, remplace celle de la classe) : écarts resserrés pour que la mêlée puisse rattraper un tireur qui recule. */
+  speed: { warrior: 172, ranger: 166, mage: 164, priest: 172 } as Record<HeroClass, number>,
   /** Soin du prêtre en deathmatch : sa Lumière ne soigne que lui. */
-  selfHealMult: 0.8,
+  selfHealMult: 1.5,
+  /** Régénération propre du prêtre (PV/s, il n'a pas d'aura pour les autres en deathmatch). */
+  priestRegen: 3,
   lavaDps: 30,
   /** Séries d'éliminations annoncées à tous. */
   streaks: [[3, "Série de 3"], [5, "Carnage"], [8, "Inarrêtable"], [12, "Divin"]] as const,
+  /** Recul entre héros (× celui de l'arme) : les flèches et boules de feu ne doivent pas tenir la mêlée à distance ;
+   *  le coup de pied garde tout son recul (c'est son rôle : pousser dans le vide). */
+  knock: { melee: 0.7, ranged: 0.4, kick: 1 },
   /** Coup plongeant : frapper en retombant d'un saut ajoute des dégâts. */
   plungeMult: 1.3,
 };
@@ -61,9 +68,9 @@ export const DM_ITEMS: Record<DmItem, { name: string; desc: string; respawn: num
   dm_armor: { name: "Armure", desc: "+50 d'armure : elle encaisse 60 % des coups", respawn: 25, v: 50 },
   dm_shard: { name: "Éclat d'armure", desc: "+10 d'armure", respawn: 12, v: 10 },
   dm_shield: { name: "Bouclier", desc: "Bulle qui encaisse 60 dégâts (12 s)", respawn: 40, v: 60, t: 12, big: true },
-  dm_rage: { name: "Rage", desc: "Dégâts × 2 pendant 15 s", respawn: 60, v: 2, t: 15, big: true },
+  dm_rage: { name: "Rage", desc: "Dégâts × 1,75 pendant 12 s", respawn: 60, v: 1.75, t: 12, big: true },
   dm_haste: { name: "Célérité", desc: "+35 % de vitesse, attaques +30 % (12 s)", respawn: 45, v: 0.35, t: 12 },
-  dm_regen: { name: "Régénération", desc: "+8 PV par seconde (15 s)", respawn: 45, v: 8, t: 15 },
+  dm_regen: { name: "Régénération", desc: "+6 PV par seconde (15 s)", respawn: 45, v: 6, t: 15 },
   dm_ghost: { name: "Ombre", desc: "Presque invisible pendant 15 s (une attaque te dévoile 1 s)", respawn: 50, v: 0, t: 15 },
   dm_arcane: { name: "Fiole d'arcane", desc: "Compétence, esquive et coup de pied rechargés", respawn: 30, v: 0 },
 };

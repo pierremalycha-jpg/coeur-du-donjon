@@ -18,13 +18,21 @@ const client = new Client(url);
 const tot: Record<string, { frags: number; deaths: number; dmg: number; games: number; wins: number; items: number }> = {};
 const itemsTaken: Record<string, number> = {};
 const killsBy: Record<string, number> = {};
+const selfDeaths: Record<string, number> = {};   // morts sans agresseur (chute, lave) par victime
+const duel: Record<string, number> = {};          // « tueur>victime » par classe
 let durations: number[] = [];
 for (let gi = 0; gi < games; gi++) {
   const room: any = await client.create("arena", { name: "Spectateur", bots: nBots, spectate: true });
   const fx: Record<string, number> = {};
   let stats: any = null;
   room.onMessage("fx", (m: any) => { fx[m.t] = (fx[m.t] ?? 0) + 1; if (m.t === "dmItem") itemsTaken[m.k] = (itemsTaken[m.k] ?? 0) + 1; });
-  room.onMessage("feed", (m: any) => { if (m.k === "frag") killsBy[m.s || "?"] = (killsBy[m.s || "?"] ?? 0) + 1; });
+  room.onMessage("feed", (m: any) => {
+    if (m.k !== "frag") return;
+    killsBy[m.s || "?"] = (killsBy[m.s || "?"] ?? 0) + 1;
+    const vc = [...room.state.players.values()].find((p: any) => p.name === m.n)?.cls ?? "?";
+    if (m.a) duel[`${m.ac}>${vc}`] = (duel[`${m.ac}>${vc}`] ?? 0) + 1;
+    if (!m.a) { const k = `${String(m.n).split(" ")[0]}:${m.s}`; selfDeaths[k] = (selfDeaths[k] ?? 0) + 1; }
+  });
   room.onMessage("dmstats", (m: any) => { stats = m; });
   room.onMessage("err", (m: any) => console.log("err", m));
   await sleep(300);
@@ -68,4 +76,6 @@ for (const [cls, t] of Object.entries(tot))
 console.log("Durée moyenne :", Math.round(durations.reduce((a, b) => a + b, 0) / Math.max(1, durations.length)), "s");
 console.log("Éliminations par source :", JSON.stringify(killsBy));
 console.log("Objets ramassés :", JSON.stringify(itemsTaken));
+console.log("Morts seules (sans agresseur) :", JSON.stringify(selfDeaths));
+console.log("Duels (tueur>victime) :", JSON.stringify(duel));
 process.exit(ok ? 0 : 1);
