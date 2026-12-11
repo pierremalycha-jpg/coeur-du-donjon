@@ -14,7 +14,7 @@ import Phaser from "phaser";
 import { KEYS, KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, WELL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, lineOfSight, tileInRect } from "../../shared/dungeon";
 import { doorShut, keyRoom } from "./landmarks";
-import { FpsView, SPRITE_K, EYE_H, type Decal, type Sprite3D, type Tex } from "./fps";
+import { FpsView, SPRITE_K, EYE_H, setWallHeight, wallHeight, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
 import { objArt, FP_ART, artAttack, artDir, seedOf, artFp, artFpFrame, artDeath, artHurt, artHurtSide, artKick, artDown, KICK_ANIM_T } from "./art";
 import { fxZ } from "./vfx";
@@ -527,6 +527,7 @@ export class FpsMode {
       // chaque feu du lieu éclaire de sa couleur : torches et braseros (soufflés par les Ténèbres), cristaux et champignons (lueurs)
       view.noBars = new Set(sc.leverDoors.flatMap((d) => d.tiles));
       this.doorAnim.clear();
+      setWallHeight(sc.arena ? 2.6 : 1.5);
       view.setLevel(sc.grid!, sc.biome, s.seed ?? 1, [], sc.fpsSpecial, sc.lighting());
       view.setExit(this.exitTile());
       this.gridRef = sc.grid;
@@ -609,13 +610,23 @@ export class FpsMode {
     // Ténèbres du Maître : les torches s'éteignent en un instant et se rallument à la fin du sort
     view.setQuality(settings.aa && (!settings.fxAuto || sc.fxLimit >= 1), settings.glow && (!settings.fxAuto || sc.fxLimit >= 2));
     view.render(
-      { x: cx, y: cy, a: this.yaw + shx * 0.004 + this.kickY + tqY, bob: -shy, pitch: pitchPx, eye: dead ? Math.max(0.12, EYE_H - this.deadT * 1.6) : EYE_H + eyeBob },
+      { x: cx, y: cy, a: this.yaw + shx * 0.004 + this.kickY + tqY, bob: -shy, pitch: pitchPx, eye: dead ? Math.max(0.12, EYE_H - this.deadT * 1.6) : this.arenaEye(EYE_H + eyeBob, dt) },
       sprites,
       { vision: (sc.heroCanSeeR / 0.92) / TILE, t, lights, decals, dark: sc.darkK, exitPlanks: Math.ceil((s.barricade ?? 1) * 4 - 0.01), exitAlarm: this.scoutCount() > 0 },
     );
     this.drawWeapon(dt, meP, bob);
     view.present();
     this.drawHud(dt, sprites, dead);
+  }
+
+  /** Deathmatch : l'œil suit le saut (hauteur prédite) et descend quand on s'accroupit ou glisse. */
+  private crouchK = 0;
+  private arenaEye(eye: number, dt: number) {
+    const sc = this.sc;
+    if (!sc.arena) return eye;
+    const pose = sc.pred.pose ?? 0;
+    this.crouchK += ((pose ? 1 : 0) - this.crouchK) * Math.min(1, dt * 14);
+    return Math.min(wallHeight() - 0.18, eye + (sc.pred.z ?? 0) / TILE - this.crouchK * 0.3);
   }
 
   private compassY = 0;
@@ -724,12 +735,19 @@ export class FpsMode {
       if (!tex) return;
       // un allié collé à la caméra devient translucide (il ne bouche pas la vue)
       const close = Math.hypot(v.rx - cx, v.ry - cy) / TILE;
+      // deathmatch : un adversaire n'est pas un allié (jamais translucide de près), il saute, s'accroupit, peut être une Ombre
+      const foe = sc.arena;
+      const ghost = foe && (p.buffs?.get?.("dm_ghost") ?? 0) > 0 && !((p.buffs?.get?.("dm_reveal") ?? 0) > 0);
+      const sz0 = hd ? (hdd ? hdd.k : ha ? ha.k : 1.0) : tex.h * SPRITE_K;
       const sp: Sprite3D = {
-        tex, x: v.rx, y: v.ry, flip: hdd ? hdd.flip : hd ? false : flip, alpha: v.c.alpha * (close < 0.9 ? 0 : close < 1.8 ? 0.2 + 0.8 * (close - 0.9) / 0.9 : 1),
-        size: hd ? (hdd ? hdd.k : ha ? ha.k : 1.0) : tex.h * SPRITE_K,
+        tex, x: v.rx, y: v.ry, flip: hdd ? hdd.flip : hd ? false : flip,
+        alpha: ghost ? 0.1 : foe ? v.c.alpha : v.c.alpha * (close < 0.9 ? 0 : close < 1.8 ? 0.2 + 0.8 * (close - 0.9) / 0.9 : 1),
+        size: foe && p.pose ? sz0 * 0.72 : sz0,
+        ...(foe && (p.z ?? 0) > 0 ? { z: (p.z ?? 0) / TILE } : {}),
+        ...(foe && (p.buffs?.get?.("dm_rage") ?? 0) > 0 ? { edge: 0xff3030 } : foe && (p.buffs?.get?.("dm_shield") ?? 0) > 0 ? { edge: 0x60e0ff } : {}),
         ...(p.alive ? {} : { tint: 0x707070 }),
         ...(v.hurtT > 0.6 ? { flash: (v.hurtT - 0.6) * 2 } : {}),
-        label: { name: p.alive ? p.name : `${p.name} — K.O.`, hp: p.alive ? p.hp / Math.max(1, p.maxHp) : -1, color: HERO_COLORS[p.color % 4] },
+        label: ghost ? undefined : { name: p.alive ? p.name : `${p.name} — K.O.`, hp: p.alive ? Math.min(1, p.hp / Math.max(1, p.maxHp)) : -1, color: foe ? 0xff6a5a : HERO_COLORS[p.color % 4] },
       };
       out.push(sp);
       const l = sc.heroLights.get(id);
