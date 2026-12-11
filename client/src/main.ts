@@ -12,7 +12,7 @@ import {
   CHAMP, CHAMP_INFO, champMax, type ChampKind,
   HERO_RENOWN, heroRankOf, heroRenownFor, legendaryCount, TRIAL, SHAPE,
   ANNEX, ANNEX_IDS, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, TIDE, NEMESIS, type DoctrineKind, type SiegeKind,
-  GRIMOIRE, MERCHANT, POWER_KEYS, powerPool, powerCdMult, CAMP, type PowerKind, UNIT_KINDS, UNIT_LV, UNIT_NAMES, UNIT_ROMAN, WELL,
+  GRIMOIRE, MERCHANT, POWER_KEYS, powerPool, powerCdMult, CAMP, type PowerKind, UNIT_KINDS, UNIT_LV, UNIT_NAMES, UNIT_ROMAN, WELL, FIST, type FistKind,
 } from "../../shared/constants";
 /** Ce qu'apporte chaque rang de repaires (bannière du Maître). */
 const LAIR_PERKS = ["",
@@ -57,6 +57,8 @@ new Phaser.Game({
   type: Phaser.AUTO,
   parent: "game",
   backgroundColor: "#08070a",
+  // toile transparente : la vue 3D du Maître est dessinée dessous (la caméra garde son fond sombre sinon)
+  transparent: true,
   scale: { mode: Phaser.Scale.RESIZE, width: window.innerWidth, height: window.innerHeight },
   scene: [scene],
   input: { mouse: { preventDefaultWheel: true } },
@@ -173,7 +175,7 @@ window.addEventListener("keydown", (e) => {
 
 // ── Réglages : volumes, secousses, éclairs, curseur ──────────
 const RANGES: [keyof Settings, string][] = [["volume", "set-volume"], ["music", "set-music"], ["sfx", "set-sfx"], ["shake", "set-shake"], ["mouseSens", "set-sens"]];
-const CHECKS: [keyof Settings, string][] = [["flash", "set-flash"], ["hand", "set-hand"], ["glow", "set-glow"], ["toon", "set-toon"], ["fxAuto", "set-fxauto"], ["invertY", "set-inverty"], ["heroTrail", "set-trail"], ["fps3d", "set-fps3d"], ["aa", "set-aa"], ["tips", "set-tips"]];
+const CHECKS: [keyof Settings, string][] = [["flash", "set-flash"], ["hand", "set-hand"], ["glow", "set-glow"], ["toon", "set-toon"], ["fxAuto", "set-fxauto"], ["invertY", "set-inverty"], ["heroTrail", "set-trail"], ["fps3d", "set-fps3d"], ["dm3d", "set-dm3d"], ["aa", "set-aa"], ["tips", "set-tips"]];
 function renderSettings() {
   for (const [k, id] of RANGES) {
     const v = Math.round((settings[k] as number) * 100);
@@ -618,7 +620,7 @@ const palette = $("palette");
 const folds = new Map<string, HTMLElement>();
 const slots = TOOLS.map((t) => {
   const el = document.createElement("div");
-  el.className = "slot" + (t.a === "spell" || t.a === "hand" ? " spell" : t.a === "wave" ? " spell wave" : "");
+  el.className = "slot" + (t.a === "spell" || t.a === "hand" || t.a === "fist" ? " spell" : t.a === "wave" ? " spell wave" : "");
   if (t.a === "spell") el.title = SPELLS[t.k as SpellKind].desc;
   if (t.a === "wave") el.title = WAVE_TITLE;
   if (t.a === "mimic") el.title = `Piège un coffre fermé : il mord le héros qui l'ouvre (${MIMIC.bite} dégâts, l'esquive passe au travers) puis se bat. Vaincue, la mimique rend le butin. ${MIMIC.max} à la fois ; elles tressaillent de temps en temps.`;
@@ -638,6 +640,11 @@ const slots = TOOLS.map((t) => {
   } else if (t.a === "hand") {
     const ico = document.createElement("img"); ico.src = "/ui/hand/slap.png"; ico.alt = ""; ico.className = "pw-ico";
     el.append(ico);
+  } else if (t.a === "fist") {
+    const F = FIST[t.k as FistKind];
+    const ico = document.createElement("img"); ico.src = t.k === "punch" ? "/ui/hand/fist.png" : "/ui/hand/open.png"; ico.alt = ""; ico.className = "pw-ico";
+    el.append(ico);
+    el.title = `${F.desc} ${F.cost} mana, recharge ${F.cd} s.`;
   } else el.append(paletteIcon(t.a === "lair" ? `lair_${t.k}` : t.a === "annex" ? "annex" : t.k));
   const name = document.createElement("span"); name.textContent = t.a === "champ" ? CHAMP_INFO[t.k as ChampKind].short : t.label;
   if (t.a !== "spell") { if (!el.title) el.title = t.label; else el.title = `${t.label} — ${el.title}`; }
@@ -647,7 +654,7 @@ const slots = TOOLS.map((t) => {
   el.onclick = () => scene.setTool(scene.tool === t ? null : t);
   // un petit espace entre monstres, pièges et sorts
   const prev = TOOLS[TOOLS.indexOf(t) - 1];
-  const grp = (x: typeof t) => x.a === "spell" || x.a === "hand" ? "spell" : x.a === "lair" ? "lair" : x.a === "wave" ? "wave" : x.a === "champ" ? "champ" : x.a === "annex" || x.a === "herse" ? "build" : "trap";
+  const grp = (x: typeof t) => x.a === "spell" || x.a === "hand" || x.a === "fist" ? "spell" : x.a === "lair" ? "lair" : x.a === "wave" ? "wave" : x.a === "champ" ? "champ" : x.a === "annex" || x.a === "herse" ? "build" : "trap";
   // Barre allégée (08/12) : repaires et pièges sont rangés dans un tiroir qui ne montre que le dernier choisi ;
   // il s'ouvre au survol, et les touches 1-4 / 5-8 restent directes
   const f = foldOf(t);
@@ -1295,7 +1302,7 @@ function updateHud() {
     if (lairBadge.textContent !== lb) lairBadge.textContent = lb;
     for (const sl of slots) {
       // Barre allégée : en préparation, ni pouvoirs ni pillards (inutilisables) ; en jeu, plus de herse à poser
-      const okPhase = prep ? sl.t.a !== "spell" && sl.t.a !== "wave" && sl.t.a !== "hand" : sl.t.a !== "herse";
+      const okPhase = prep ? sl.t.a !== "spell" && sl.t.a !== "wave" && sl.t.a !== "hand" && sl.t.a !== "fist" : sl.t.a !== "herse";
       const okDoc = okPhase && toolAllowed(sl.t, s);
       if ((sl.el.style.display === "none") === okDoc) sl.el.style.display = okDoc ? "" : "none";
       if (!okDoc) continue;
@@ -1324,6 +1331,13 @@ function updateHud() {
         sl.cost.textContent = prep ? "" : s.cdWave > 0 ? `${Math.ceil(s.cdWave)} s` : `${c}`;
         sl.el.classList.toggle("poor", prep || s.cdWave > 0 || s.mana < c);
         sl.el.style.setProperty("--cd", prep ? "1" : String(Math.min(1, s.cdWave / invasionCd(s.runTime))));
+        continue;
+      }
+      if (sl.t.a === "fist") {
+        const F = FIST[sl.t.k as FistKind], cd = (sl.t.k === "punch" ? s.rg?.cdPunch : s.rg?.cdSmack) ?? 0;
+        sl.cost.textContent = cd > 0 ? `${Math.ceil(cd)} s` : `${F.cost}`;
+        sl.el.classList.toggle("poor", cd > 0 || s.mana < F.cost);
+        sl.el.style.setProperty("--cd", String(Math.min(1, cd / F.cd)));
         continue;
       }
       if (sl.t.a === "hand") {
@@ -1634,7 +1648,9 @@ function handFrame() {
   requestAnimationFrame(handFrame);
   const s = room?.state;
   const on = settings.hand && !!s && body.dataset.screen === "game" && body.dataset.role === "dm" && (s.phase === "prep" || s.phase === "run") && !scene.possessed
-    && !overlayOpen();
+    && !overlayOpen()
+    // vue 3D : la main géante en 3D suit le curseur ; le gantelet 2D ne revient que sur l'interface
+    && (!scene.dm3dOn() || hand.overUi);
   let pose: HandPose = "open", held = "", ready = false;
   if (on) {
     const t = scene.tool;

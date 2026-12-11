@@ -26,7 +26,7 @@ import { CHASM, FLOOR, GATE, WALL, Grid, LAVA, bfs, nearChasm, biomeOfSeed, flam
 import { stepHero, type HeroInput, type MoveOpts } from "../../../shared/movement";
 import { HeroBots, botClasses, botName } from "./herobots";
 import { accounts } from "../accounts";
-import { heroRankOf, heroRenownFor, HERO_RENOWN } from "../../../shared/constants";
+import { heroRankOf, heroRenownFor, HERO_RENOWN, FIST, isFist, type FistKind } from "../../../shared/constants";
 import { sanitizeProfile, type Profile } from "../../../shared/profile";
 import { owns, masteryOf, dayOf, type GameResult } from "../../../shared/progression";
 
@@ -79,7 +79,7 @@ const mName = (m: Monster) => MONSTERS[m.kind as MonsterKind]?.name ?? "";
 /** Pings d'équipe : genres admis et délai minimal entre deux pings d'un même joueur (ms). */
 const PING_KINDS = new Set(["here", "danger", "chest"]);
 const PING_GAP = 700;
-const DM_FEED_SRC = new Set(["Pointes", "Mur de flammes", "Mimique", "Main du Maître", "Caisse", "Explosion"]);
+const DM_FEED_SRC = new Set(["Pointes", "Mur de flammes", "Mimique", "Main du Maître", "Caisse", "Explosion", "Poing du ciel", "Claque"]);
 
 export class DungeonRoom extends Room<{ state: GameState }> {
   // ── Deathmatch (11/12) : crochets surchargés par ArenaRoom (rien ne change en Maître contre Héros) ──
@@ -117,6 +117,8 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   testRunTime = 0;
   manaMult = 1;
   blasts: { k: "freeze" | "gust"; x: number; y: number; t: number }[] = [];   // Gel et Bourrasque en attente
+  /** Gestes de la main en attente (Poing du ciel, Claque) : point visé, sens du revers, temps restant. */
+  fists: { k: FistKind; x: number; y: number; dx: number; dy: number; t: number }[] = [];
   frostImm = new Map<string, number>();                 // héros dégelé → instant (elapsed) jusqu'auquel il est immunisé
   propHold = new Map<string, number>();                 // caisse tenue par la main → s avant qu'elle retombe
   flights = new Map<string, { sx: number; sy: number; t: number; dur: number }>();   // caisses en vol
@@ -1167,6 +1169,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const err = (msg: string) => c.send("err", { m: msg });
     if (m.a === "spell") return this.castSpell(m.k, m.x, m.y, err);
     if (m.a === "slap") return this.slap(m.id, err);
+    if (m.a === "fist") return this.castFist(m.k, m.x, m.y, Number(m.dx) || 0, Number(m.dy) || 0, err);
     if (m.a === "hand") return this.summonHand(c, m.x, m.y, err);
     if (m.a === "hlower") return this.lowerHerse(m.id, err);
     if (m.a === "sluice") return this.openSluice(m.id, err);
@@ -1737,6 +1740,88 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.journal.dmUsed.add("shop");
   }
 
+  /** Gestes de la main (11/12) : Poing du ciel et Claque, annoncés puis appliqués par updateFists. */
+  castFist(k: unknown, x: number, y: number, dx: number, dy: number, err: (m: string) => void) {
+    const s = this.state;
+    if (!isFist(k)) return;
+    const F = FIST[k];
+    if (s.phase !== "run") return err(`${F.name} : seulement une fois la partie lancée.`);
+    const key = k === "punch" ? "cdPunch" : "cdSmack";
+    if (s.rg[key] > 0) return err(`${F.name} : pas encore prêt${k === "punch" ? "" : "e"}.`);
+    const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+    if (!this.grid?.isFloor(tx, ty)) return err("Il faut viser le sol du donjon.");
+    if (this.dungeon && tileInRect(tx, ty, this.dungeon.rooms[this.dungeon.entrance], 1)) return err("Interdit dans la salle d'entrée.");
+    if (!this.pay(this.dmCost(F.cost), false)) return err("Pas assez de mana.");
+    s.rg[key] = F.cd;
+    let l = Math.hypot(dx, dy);
+    if (l < 0.01) { dx = 1; dy = 0; l = 1; }
+    dx /= l; dy /= l;
+    this.fists.push({ k, x, y, dx, dy, t: F.delay });
+    this.journal.dmUsed.add(k);
+    const r = (v: number) => Math.round(v);
+    this.broadcast("fx", { t: k === "punch" ? "punchwarn" : "smackwarn", x: r(x), y: r(y), r: F.radius, d: F.delay, dx: Math.round(dx * 100) / 100, dy: Math.round(dy * 100) / 100 });
+  }
+
+  updateFists(dt: number) {
+    const s = this.state;
+    for (const f of this.fists) {
+      f.t -= dt;
+      if (f.t > 0) continue;
+      const r = (v: number) => Math.round(v);
+      if (f.k === "punch") {
+        const P = FIST.punch, hit: string[] = [];
+        s.players.forEach((h, id) => {
+          if ((h.role !== "hero" && h.role !== "ally") || !h.alive) return;
+          const d = Math.hypot(h.x - f.x, h.y - f.y);
+          if (d > P.radius + HERO.radius * 0.5) return;
+          const a = d < 4 ? Math.random() * Math.PI * 2 : Math.atan2(h.y - f.y, h.x - f.x);
+          if (this.damageHero(id, h, P.dmg, Math.cos(a), Math.sin(a), P.knock, "Poing du ciel")) {
+            h.frozen = Math.max(h.frozen, P.stun);
+            if (h.role === "hero") hit.push(id);
+          }
+        });
+        // les objets du décor sous le poing volent en éclats
+        for (const [pid, pr] of [...s.props.entries()]) {
+          if (pr.st !== 0 || Math.hypot(pr.x - f.x, pr.y - f.y) > P.radius) continue;
+          pr.hp = 1; this.hitProp(pid, pr, "");
+        }
+        // les petits monstres sont bousculés
+        s.monsters.forEach((m, mid) => {
+          if (m.kind === "lair" || isBoss(m.kind) || isChamp(m.kind) || m.kind === "hand") return;
+          const d = Math.hypot(m.x - f.x, m.y - f.y);
+          if (d > P.radius * 1.4) return;
+          const sc = this.ms.get(mid); if (!sc) return;
+          const a = d < 2 ? Math.random() * 6.28 : Math.atan2(m.y - f.y, m.x - f.x);
+          sc.kbx += Math.cos(a) * P.knock; sc.kby += Math.sin(a) * P.knock;
+        });
+        if (hit.length) this.dmXp(P.xp * hit.length);
+        this.broadcast("fx", { t: "punch", x: r(f.x), y: r(f.y), r: P.radius, ids: hit });
+      } else {
+        const S = FIST.smack, hit: string[] = [];
+        // le revers balaie un couloir qui part un peu en amont du point visé, dans le sens du geste
+        const sx = f.x - f.dx * S.radius * 0.6, sy = f.y - f.dy * S.radius * 0.6;
+        s.players.forEach((h, id) => {
+          if ((h.role !== "hero" && h.role !== "ally") || !h.alive) return;
+          const ox = h.x - sx, oy = h.y - sy;
+          const along = ox * f.dx + oy * f.dy, across = Math.abs(-ox * f.dy + oy * f.dx);
+          if (along < -HERO.radius || along > S.len + HERO.radius || across > S.radius * 0.7 + HERO.radius) return;
+          if (this.damageHero(id, h, S.dmg, f.dx, f.dy, S.knock, "Claque") && h.role === "hero") hit.push(id);
+        });
+        s.monsters.forEach((m, mid) => {
+          if (m.kind === "lair" || isBoss(m.kind) || isChamp(m.kind) || m.kind === "hand") return;
+          const ox = m.x - sx, oy = m.y - sy;
+          const along = ox * f.dx + oy * f.dy, across = Math.abs(-ox * f.dy + oy * f.dx);
+          if (along < 0 || along > S.len || across > S.radius * 0.7) return;
+          const sc = this.ms.get(mid); if (!sc) return;
+          sc.kbx += f.dx * S.knock * 0.5; sc.kby += f.dy * S.knock * 0.5;
+        });
+        if (hit.length) this.dmXp(S.xp * hit.length);
+        this.broadcast("fx", { t: "smack", x: r(f.x), y: r(f.y), r: S.radius, dx: Math.round(f.dx * 100) / 100, dy: Math.round(f.dy * 100) / 100, ids: hit });
+      }
+    }
+    this.fists = this.fists.filter((f) => f.t > 0);
+  }
+
   /** Gel et Bourrasque : l'effet tombe à la fin de l'avertissement, sur les héros restés dans le cercle. */
   updateBlasts(dt: number) {
     const s = this.state;
@@ -2073,6 +2158,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.rg.cdSab = Math.max(0, s.rg.cdSab - dt);
     s.rg.cdWarcry = Math.max(0, s.rg.cdWarcry - dt);
     s.rg.cdHand = Math.max(0, s.rg.cdHand - dt);
+    s.rg.cdPunch = Math.max(0, s.rg.cdPunch - dt);
+    s.rg.cdSmack = Math.max(0, s.rg.cdSmack - dt);
+    this.updateFists(dt);
     this.updateHandDrops(dt);
     s.monsters.forEach((m) => { if (m.cry > 0) m.cry = Math.max(0, m.cry - dt); });
     this.updateBlasts(dt);

@@ -576,3 +576,5 @@ body.desktop .desktop-only { display: inline-block; }
 #hh-perks { color: #c9a0ff; font-size: 12px; }
 #end-renown .step { display: block; font-size: 12.5px; color: var(--muted); }
 #end-renown .step.guest { color: #c9a86a; }
+/* Vue 3D du Maître (11/12) : sous la toile de Phaser, devenue transparente */
+#game canvas.dm3d-view { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; image-rendering: auto; }

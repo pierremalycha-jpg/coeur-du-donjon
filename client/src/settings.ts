@@ -19,9 +19,10 @@ export interface Settings {
   heroTrail: boolean;        // héros en FPS : chemin lumineux au sol vers l'objectif (la boussole reste toujours)
   aa: boolean;               // anti-crénelage : image plus fine, arêtes et bords des sprites adoucis (les deux vues)
   fps3d: boolean;            // héros en FPS : décor en vraie 3D façon PS1 (WebGL) ; sinon raycaster logiciel
+  dm3d: boolean;             // Maître : donjon vu du ciel en 3D (murs, objets, main) ; sinon l'ancienne vue de dessus 2D
   tips: boolean;             // conseils de première fois (tips.ts)
 }
-export const DEFAULTS: Settings = { volume: 0.8, music: 0.5, sfx: 0.9, shake: 1, flash: true, hand: true, glow: true, toon: true, fxAuto: true, heroView: "fps", mouseSens: 1, fov: 77, invertY: false, heroTrail: true, fps3d: true, aa: true, tips: true };
+export const DEFAULTS: Settings = { volume: 0.8, music: 0.5, sfx: 0.9, shake: 1, flash: true, hand: true, glow: true, toon: true, fxAuto: true, heroView: "fps", mouseSens: 1, fov: 77, invertY: false, heroTrail: true, fps3d: true, dm3d: true, aa: true, tips: true };
 const KEY = "cdd-settings";
 
 function load(): Settings {

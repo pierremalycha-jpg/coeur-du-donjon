@@ -97,6 +97,11 @@ export interface GLFrame {
   sprites: GLSprite[];
   models: GLModel[];
   decals: GLDecal[];
+  /**
+   * Vue de dessus du Maître (11/12) : projection oblique (le sol garde exactement les coordonnées de la vue 2D,
+   * ce qui est haut monte à l'écran). vp : matrice (colonnes) ; x0..y1 : rectangle vu, en tuiles ; pxw : tuiles par pixel.
+   */
+  top?: { vp: Float32Array; vpObj: Float32Array; vpSpr: Float32Array; x0: number; y0: number; x1: number; y1: number; pxw: number };
 }
 
 const VS_WORLD = `#version 300 es
@@ -107,7 +112,9 @@ layout(location=3) in float aE;
 uniform vec3 uCam; uniform vec2 uDir; uniform vec4 uProj;   // pl, ytMin, ytR, (rien)
 uniform vec2 uSnap;   // grille d'accrochage des sommets (demi-taille du tampon en pixels)
 out vec3 vPos; out vec3 vUvW; flat out float vLayer; flat out int vKind; flat out vec2 vN; out float vE;
+uniform bool uTop; uniform mat4 uVP;   // vue du Maître : projection oblique de dessus (11/12)
 vec4 project(vec3 p) {
+  if (uTop) return uVP * vec4(p, 1.0);
   vec2 o = p.xy - uCam.xy;
   float lat = -uDir.y * o.x + uDir.x * o.y, d = uDir.x * o.x + uDir.y * o.y;
   float n = 0.04, f = 400.0;
@@ -164,15 +171,18 @@ in vec3 vPos; in vec3 vUvW; flat in float vLayer; flat in int vKind; flat in vec
 uniform sampler2DArray uTex; uniform vec3 uCam; uniform vec2 uDir; uniform float uT;
 uniform vec4 uAnim;   // eau : base, nombre ; lave : base, nombre
 uniform float uDoor; uniform vec3 uAbyss; uniform vec3 uRim; uniform vec3 uBank; uniform float uPit;
+uniform bool uTopF;
 ${SHADE}
 out vec4 o;
 void main() {
+  // vue de dessus du Maître : ni plafond, ni poutres, ni voûte (on voit le dessus des murs) ; sans elle, pas de dessus de murs
+  if (uTopF ? (vKind == 1 || vKind == 13 || vKind == 14) : vKind == 15) discard;
   vec2 vUv = vUvW.xy / vUvW.z;
   float d = dot(vPos.xy - uCam.xy, uDir);
   vec2 lp = vPos.xy + vN * 0.35;
   vec4 sh = shadeAt(d, lp);
   float k = sh.a;
-  bool wall = vKind == 2 || vKind == 5 || vKind == 12;
+  bool wall = vKind == 2 || vKind == 5 || vKind == 12 || vKind == 14;
   // au-delà de la lanterne : on voit encore les murs et les sols éclairés par des feux (salles clés lisibles de loin, 09/12)
   if (d > uVis * 1.05 && !((wall || vKind == 0) && gL > 0.12 && d < uVis * 3.0)) { o = vec4(uFog, 1.0); return; }
   vec3 c; bool bright = false;
@@ -192,7 +202,8 @@ void main() {
     vec4 t = texture(uTex, vec3(vUv, vLayer));
     if (vKind == 10 && t.a < 0.5) discard;
     c = t.rgb;
-    if (vKind == 12) c *= 0.84;                          // plinthes et corniches : pierre plus sombre
+    if (vKind == 12 || vKind == 14) c *= 0.84;           // plinthes et corniches : pierre plus sombre
+    if (vKind == 15) c *= vE > 0.5 ? 0.34 : 0.62;                          // dessus des murs (vue du Maître) : roche sombre, les salles ressortent
     if (vKind == 13) c = c * vec3(0.62, 0.42, 0.3) + vec3(0.05, 0.03, 0.02);   // poutres de bois
   }
   float nl = 1.0, nt = 1.0;
@@ -225,7 +236,9 @@ uniform vec4 uQ;      // sprite : cx, cy, demi-largeur, s ; marque au sol : cx, 
 uniform vec2 uZ;      // sprite : bas, haut
 uniform int uMode;    // 0 sprite, 1 marque au sol
 out vec2 vC; out vec3 vPos;
+uniform bool uTop; uniform mat4 uVP;   // vue du Maître : projection oblique de dessus (11/12)
 vec4 project(vec3 p) {
+  if (uTop) return uVP * vec4(p, 1.0);
   vec2 o = p.xy - uCam.xy;
   float lat = -uDir.y * o.x + uDir.x * o.y, d = uDir.x * o.x + uDir.y * o.y;
   float n = 0.04, f = 400.0;
@@ -235,7 +248,7 @@ void main() {
   vC = aC;
   vec3 p;
   if (uMode == 0) {
-    vec2 right = vec2(-uDir.y, uDir.x);
+    vec2 right = uTop ? vec2(1.0, 0.0) : vec2(-uDir.y, uDir.x);
     float z = mix(uZ.y, uZ.x, aC.y);
     p = vec3(uQ.xy + right * (aC.x - 0.5) * 2.0 * uQ.z * uQ.w, uCam.z + (z - uCam.z) * uQ.w);
   } else {
@@ -335,7 +348,9 @@ layout(location=3) in float aMat;
 uniform vec3 uCam; uniform vec2 uDir; uniform vec4 uProj; uniform vec2 uSnap;
 uniform mat4 uM; uniform float uHull; uniform float uPxW;
 out vec3 vPos; out vec3 vL; out vec3 vCol; flat out float vMat;
+uniform bool uTop; uniform mat4 uVP;   // vue du Maître : projection oblique de dessus (11/12)
 vec4 project(vec3 p) {
+  if (uTop) return uVP * vec4(p, 1.0);
   vec2 o = p.xy - uCam.xy;
   float lat = -uDir.y * o.x + uDir.x * o.y, d = uDir.x * o.x + uDir.y * o.y;
   float n = 0.04, f = 400.0;
@@ -345,7 +360,7 @@ void main() {
   vec3 p = (uM * vec4(aPos, 1.0)).xyz;
   // coque inversée : la pièce gonflée le long de ses normales lissées, d'une épaisseur constante à l'écran
   if (uHull > 0.0) {
-    float d = max(0.05, dot(p.xy - uCam.xy, uDir));
+    float d = uTop ? 1.0 : max(0.05, dot(p.xy - uCam.xy, uDir));
     p += normalize(mat3(uM) * aN) * uHull * uPxW * d;
   }
   vPos = p; vL = aPos; vCol = aCol; vMat = aMat;
@@ -416,7 +431,7 @@ const FS_POST = `#version 300 es
 precision highp float;
 uniform sampler2D uF; uniform sampler2D uOv; uniform vec2 uWH; uniform float uSS; uniform vec4 uP;   // pl, part cylindrique, demi-angle, échelle au centre
 uniform vec3 uY;    // horizon, ytMin, ytR
-uniform bool uSmooth;
+uniform bool uSmooth; uniform bool uTop;
 out vec4 o;
 const float B[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
 void main() {
@@ -427,7 +442,7 @@ void main() {
   float tx = s == 0.0 ? cx * uP.x : tan(th);
   float v = uP.w * (1.0 + (cos(th) - 1.0) * s);
   float yt = (yv - uY.x) / v;
-  vec4 c = texture(uF, vec2((tx / uP.x + 1.0) * 0.5, 1.0 - (yt - uY.y) / uY.z));
+  vec4 c = uTop ? texture(uF, fc / uWH) : texture(uF, vec2((tx / uP.x + 1.0) * 0.5, 1.0 - (yt - uY.y) / uY.z));
   // décor : tramage 4×4 et couleurs sur 15 bits, comme la PS1 ; les sprites (alpha 0) restent nets
   int i = (int(gl_FragCoord.x) & 3) + (int(gl_FragCoord.y) & 3) * 4;
   c.rgb = mix(c.rgb, floor(c.rgb * 31.0 + B[i] / 16.0) / 31.0, c.a);
@@ -750,11 +765,17 @@ export class FpsGL {
               const inA = at(tx - rx + nx, ty - ry + ny) === WALL ? VB : 0, inB = at(tx + rx + nx, ty + ry + ny) === WALL ? VB : 0;
               const ua = ax * rx + ay * ry;
               quad([[ax + nx * VB + rx * inA, ay + ny * VB + ry * inA, H], [bx + nx * VB - rx * inB, by + ny * VB - ry * inB, H], [bx, by, H - VB], [ax, ay, H - VB]],
-                [[ua + inA, 0], [ua + 1 - inB, 0], [ua + 1, VB * 1.4], [ua, VB * 1.4]], wl, 12, nx, ny);
+                [[ua + inA, 0], [ua + 1 - inB, 0], [ua + 1, VB * 1.4], [ua, VB * 1.4]], wl, 14, nx, ny);
             }
             if (z0 === 0) { face(tx, ty, nx, ny, 0, 0.11, wl, 12, 1, 0, 0.05); ledge(tx, ty, nx, ny, 0.11, 0.05, wl, 12); }
           }
           if (door && z0 < 0) face(tx, ty, nx, ny, z0, 0, wl, 2);
+        }
+        // dessus du mur, vu seulement de la vue de dessus du Maître (roche plus sombre loin des salles)
+        {
+          let edge = false;
+          for (let oy = -1; oy <= 1 && !edge; oy++) for (let ox = -1; ox <= 1; ox++) if (at(tx + ox, ty + oy) !== WALL) { edge = true; break; }
+          quad([[tx, ty, H - VB], [tx + 1, ty, H - VB], [tx + 1, ty + 1, H - VB], [tx, ty + 1, H - VB]], [[tx, ty], [tx + 1, ty], [tx + 1, ty + 1], [tx, ty + 1]], ceilL, 15, 0, 0, edge ? [0, 0, 0, 0] : [1, 1, 1, 1]);
         }
         continue;
       }
@@ -892,7 +913,7 @@ export class FpsGL {
     // ── image tampon en projection plane, assez grande pour la projection mêlée ──
     const margin = 2 / f.vmin;
     const ytMin = -f.hor / f.vmin - margin, ytR = H / f.vmin + 2 * margin;
-    const fw0 = Math.max(16, Math.min(2048, Math.round(2 * f.plane * f.proj))), fh0 = Math.max(16, Math.min(2048, Math.round(f.proj * ytR)));
+    const fw0 = f.top ? W : Math.max(16, Math.min(2048, Math.round(2 * f.plane * f.proj))), fh0 = f.top ? H : Math.max(16, Math.min(2048, Math.round(f.proj * ytR)));
     const fw = fw0 * ss, fh = fh0 * ss;
     if (fw !== this.fw || fh !== this.fh) {
       this.fw = fw; this.fh = fh;
@@ -949,6 +970,8 @@ export class FpsGL {
       gl.uniform3f(this.U(p, "uLantern"), f.lantern[0], f.lantern[1], f.lantern[2]);
       gl.uniform2f(this.U(p, "uGrid"), lv.grid.w, lv.grid.h);
       gl.uniform1i(this.U(p, "uLight"), 1);
+      gl.uniform1i(this.U(p, "uTop"), f.top ? 1 : 0);
+      if (f.top) gl.uniformMatrix4fv(this.U(p, "uVP"), false, f.top.vp);
     };
 
     // ── décor : seulement les blocs à portée de vue et devant l'œil ──
@@ -964,6 +987,7 @@ export class FpsGL {
     gl.uniform3f(this.U(pw, "uRim"), rm[0], rm[1], rm[2]);
     gl.uniform3f(this.U(pw, "uBank"), bk[0], bk[1], bk[2]);
     gl.uniform1f(this.U(pw, "uPit"), PIT);
+    gl.uniform1i(this.U(pw, "uTopF"), f.top ? 1 : 0);
     // les sommets restent accrochés à la grille de la vue basse résolution (même tremblement PS1 qu'avant)
     gl.uniform2f(this.U(pw, "uSnap"), fw0 / 2, fh0 / 2);
     gl.bindVertexArray(this.vao);
@@ -972,7 +996,15 @@ export class FpsGL {
       const far = f.vis * 3.05 + 1.5, pl = f.plane * 1.12 + 0.08;
       let runStart = -1, runCount = 0, tris = 0, calls = 0;
       const flush = () => { if (runCount) { gl.drawElements(gl.TRIANGLES, runCount, gl.UNSIGNED_INT, runStart * 4); tris += runCount / 3; calls++; } runCount = 0; };
+      const tp = f.top;
       for (const c of this.chunks) {
+        if (tp) {
+          // vue de dessus : les blocs dans le rectangle vu (les murs montent à l'écran : marge au sud)
+          if (c.x1 < tp.x0 - 1 || c.x0 > tp.x1 + 1 || c.y1 < tp.y0 - 1 || c.y0 > tp.y1 + 3) continue;
+          if (runCount && c.start === runStart + runCount) runCount += c.count;
+          else { flush(); runStart = c.start; runCount = c.count; }
+          continue;
+        }
         const nx = f.px < c.x0 ? c.x0 : f.px > c.x1 ? c.x1 : f.px, ny = f.py < c.y0 ? c.y0 : f.py > c.y1 ? c.y1 : f.py;
         const ddx = nx - f.px, ddy = ny - f.py;
         let on = ddx * ddx + ddy * ddy <= far * far;
@@ -1027,7 +1059,8 @@ export class FpsGL {
       const pm = this.pModel;
       common(pm);
       gl.uniform2f(this.U(pm, "uSnap"), fw0 / 2, fh0 / 2);
-      gl.uniform1f(this.U(pm, "uPxW"), 2 * f.plane / W);
+      gl.uniform1f(this.U(pm, "uPxW"), f.top ? f.top.pxw : 2 * f.plane / W);
+      if (f.top) gl.uniformMatrix4fv(this.U(pm, "uVP"), false, f.top.vpObj);   // objets un peu plus hauts que les murs à l'écran
       // la projection du jeu est en miroir de celle d'OpenGL : les faces tournées vers nous sont « horaires »
       gl.frontFace(gl.CW);
       for (const m of f.models) {
@@ -1133,6 +1166,7 @@ export class FpsGL {
     gl.uniform2f(this.U(pp, "uWH"), W, H);
     gl.uniform1f(this.U(pp, "uSS"), ss);
     gl.uniform1i(this.U(pp, "uSmooth"), ss > 1 ? 1 : 0);
+    gl.uniform1i(this.U(pp, "uTop"), f.top ? 1 : 0);
     gl.uniform4f(this.U(pp, "uP"), f.plane, f.pan, f.hf, f.proj);
     gl.uniform3f(this.U(pp, "uY"), f.hor, this.lastY[0], this.lastY[1]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
