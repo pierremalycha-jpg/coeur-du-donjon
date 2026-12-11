@@ -12,6 +12,8 @@ export interface Ability {
   meta?: string;         // coût, recharge, cumul…
   desc: string;
   tag?: string;          // « Passif », « Attaque »…
+  html?: string;         // contenu libre à la place de la carte standard (fiche d'objet…)
+  border?: string;       // couleur du cadre (rareté d'un objet)
 }
 
 const fmt = (n: number) => String(Math.round(n * 10) / 10).replace(".", ",");
@@ -108,7 +110,9 @@ export function initTips() {
     tipFor = el;
     const a = el ? tips.get(el)!() : null;
     if (!a) { tipEl!.classList.remove("show"); return; }
-    tipEl!.innerHTML = abilityHTML(a);
+    tipEl!.innerHTML = a.html ?? abilityHTML(a);
+    tipEl!.style.borderColor = a.border ?? "";
+    tipEl!.classList.toggle("item", !!a.html);
     tipEl!.classList.add("show");
     place(e);
   });

@@ -161,3 +161,19 @@ body #hero-sheet .perk b { font-size: 12px; line-height: 1.1; }
 body #hero-sheet .perk span { font-size: 10.5px; line-height: 1.15; color: #b8acc4; }
 #hero-sheet .hs-skills h3 { font-size: 17px; }
 #hero-sheet .hs-where { margin: 2px 0 5px; font-size: 11.5px; }
+
+/* ── Fiche d'objet au survol (équipement, 11/12) ── */
+body #ab-tip.item { display: block; min-width: 230px; max-width: 300px; border-width: 2px; padding: 9px 12px 10px; }
+#ab-tip .it-head { display: flex; gap: 9px; align-items: center; }
+#ab-tip .it-head img { width: 44px; height: 44px; flex: none; image-rendering: pixelated; filter: drop-shadow(0 1px 2px #000); }
+#ab-tip .it-head b { display: block; font-size: 15px; color: #f6dcea; }
+#ab-tip .it-head small { color: #a890b8; font-size: 11px; }
+#ab-tip .it-stats { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.45; }
+#ab-tip .it-stats li { color: #8fe89a; }
+#ab-tip .it-stats li::before { content: "◆ "; font-size: 9px; vertical-align: 1px; opacity: .7; }
+#ab-tip .it-stats li.main { color: #b8ffbf; font-weight: 700; }
+#ab-tip .it-stats li.forge { color: #ffd98a; }
+#ab-tip .it-leg { margin: 7px 0 0; padding-top: 6px; border-top: 1px solid rgba(255, 154, 42, .35); color: #ffb45a; font-style: italic; font-size: 12.5px; line-height: 1.35; }
+#ab-tip .it-leg em { color: #9a8aa8; }
+#ab-tip .it-foot { margin: 7px 0 0; color: #9a8aa8; font-size: 11.5px; }
+#ab-tip .it-foot kbd { font-size: 10px; padding: 0 4px; border: 1px solid #8a6a9a; border-radius: 3px; color: #e8d0f0; background: #241b3d; }

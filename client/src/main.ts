@@ -19,7 +19,7 @@ const LAIR_PERKS = ["",
   `Fournées de 2, les rejetons chassent les héros proches, ${LAIR.max[1]} repaires`,
   `Fournées de 3, chasse plus lointaine, des élites, ${LAIR.max[2]} repaires`,
   `La marée : fournées de 4, les rejetons traquent les héros partout, ${LAIR.max[3]} repaires`];
-import { GEAR_SLOTS, SLOT_NAMES, slotIcon, RARITY_NAMES, RARITY_CSS, LEG, baseOf, canEquip, gearClass, CLASS_LABEL, decodeGear, gearIcon, gearName, gearLines, gearScore, affixOf, slotIndex, type Gear } from "../../shared/loot";
+import { GEAR_SLOTS, SLOT_NAMES, slotIcon, RARITY_NAMES, RARITY_CSS, LEG, AFFIXES, baseOf, canEquip, gearClass, CLASS_LABEL, decodeGear, gearIcon, gearName, gearLines, gearScore, affixOf, slotIndex, type Gear, type GearSlot } from "../../shared/loot";
 import { GameScene, ORDER_TOOLS, TOOLS, handOf, bossOf, buildOf, champCount, heroCount, lairCount, orderCd, orderCost, spellCd, spellCost, toolAllowed, toolCost } from "./GameScene";
 import { isMuted, onMuteChange, play, toggleMute } from "./sfx";
 import { classIcon, paletteIcon } from "./textures";
@@ -41,6 +41,7 @@ import { installMinimap } from "./minimap";
 import { installDmWatch } from "./dmwatch";
 import { clearTips, installTips, resetTips } from "./tips";
 import { setSoloHandler } from "./solo";
+import { faceFx, installFace, updateFace } from "./face";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const body = document.body;
@@ -62,8 +63,9 @@ new Phaser.Game({
 
 let room: Room<any, any> | null = null;
 /** Icône de la compétence de chaque classe dans la barre d'actions du héros. */
-import { ATTACK_ICON, SKILL_ICON, abilityHTML, heroKit, initTips, perkAbility, powerAbility, setTip } from "./codex";
+import { ATTACK_ICON, SKILL_ICON, abilityHTML, heroKit, initTips, perkAbility, powerAbility, setTip, type Ability } from "./codex";
 initTips();
+installFace($("hero-hud"));
 /** Vrai quand le joueur quitte la partie de lui-même (menu de pause). */
 let leaving = false;
 installMinimap(scene);
@@ -738,6 +740,7 @@ function banner(html: string, ms = 2200, icon = "") {
 }
 
 function onFx(m: any) {
+  faceFx(m, room?.sessionId, room?.state.players.get(room.sessionId));
   if (m.t === "go") {
     banner("Les portes du donjon s'ouvrent !<small>Détruisez le cœur avant la fin du temps</small>", 2200, "ic-time");
     // la boucle clé → porte → levier, dite une fois en clair (09/12)
@@ -1151,6 +1154,7 @@ function updateHud() {
   const me = s.players.get(room.sessionId);
   body.dataset.phase = s.phase;
   body.dataset.role = me?.role ?? "none";
+  updateFace(me);
 
   if (s.phase === "lobby") {
     renderLobby(s); lastPhase = s.phase;
@@ -1417,7 +1421,7 @@ function renderDoll(me: any) {
     el.className = `dslot ${sl} ${g ? "r" + g.r : "empty"}`;
     el.querySelector("img")!.src = `/ui/${g ? gearIcon(g) : slotIcon(sl, me?.cls)}.png`;
     el.querySelector("span")!.textContent = g ? gearName(g) + (sl === "weapon" && me.wl ? ` +${me.wl}` : "") : "vide";
-    el.title = g ? `${gearName(g)} · ${RARITY_NAMES[g.r]}\n${gearLines(g).join("\n")}` : `${SLOT_NAMES[sl]} : vide — ouvre des coffres, F sur un objet pour l'équiper`;
+    setTip(el, () => gearTip(sl, i));
   });
   const st = (v: string | number, l: string) => `<span><b>${v}</b>${l}</span>`;
   sheet.querySelector(".hs-stats")!.innerHTML = st(`${Math.ceil(me.hp)}/${me.maxHp}`, "PV") + st(dmg, "dégâts") + st(Math.round(me.speed), "vitesse")
@@ -1478,6 +1482,33 @@ function recapHtml(me: any, cached: boolean, sheetView = false): string | null {
     <ul>${pk.join("") || `<li class="none">Aucune : monte de niveau pour en choisir.</li>`}</ul>`;
 }
 
+/**
+ * Fiche d'un objet équipé au survol (Tab ou barre du bas, 11/12) : nom à la couleur de sa rareté, emplacement et
+ * niveau, chaque statistique, l'effet légendaire, le bonus de forge de l'arme. Lue au moment du survol (équipement à jour).
+ */
+function gearTip(sl: GearSlot, i: number): Ability | null {
+  const me = room?.state.players.get(room.sessionId);
+  if (!me || me.role !== "hero") return null;
+  const g = decodeGear(me.gear?.[i]);
+  const empty = `<div class="it-head"><img src="/ui/${slotIcon(sl, me.cls)}.png" alt=""><div><b>${SLOT_NAMES[sl]}</b><small>Emplacement vide</small></div></div>
+    <p class="it-foot">Ouvre des coffres, puis <kbd>F</kbd> sur un objet au sol pour l'équiper.</p>`;
+  if (!g) return { icon: "", name: SLOT_NAMES[sl], desc: "", html: empty };
+  const col = RARITY_CSS[g.r];
+  const main = baseOf(g).main;
+  const stats = g.a.map(([k, v]) => `<li class="${k === main ? "main" : ""}">${esc(AFFIXES[k].label(v))}</li>`);
+  if (sl === "weapon" && me.wl) stats.push(`<li class="forge">Forge +${me.wl} : +${WEAPON.forgeDmg * me.wl} dégâts</li>`);
+  if (sl === "weapon" && me.weapon) stats.push(`<li class="forge">Arme : +${WEAPON.flatDmg} dégâts de base</li>`);
+  const leg = g.leg ? `<p class="it-leg">${esc(ITEMS[g.leg].desc)}${g.u ? " <em>(déjà utilisé)</em>" : ""}</p>` : "";
+  const cls = gearClass(g);
+  return {
+    icon: "", name: gearName(g), desc: "", border: col,
+    html: `<div class="it-head"><img src="/ui/${gearIcon(g)}.png" alt=""><div><b style="color:${col}">${esc(gearName(g))}${sl === "weapon" && me.wl ? ` +${me.wl}` : ""}</b>`
+      + `<small>${RARITY_NAMES[g.r]} · ${SLOT_NAMES[sl]} · objet de niveau ${g.il}</small></div></div>`
+      + `<ul class="it-stats">${stats.join("")}</ul>${leg}`
+      + (cls ? `<p class="it-foot">Réservé : ${CLASS_LABEL[cls]}</p>` : ""),
+  };
+}
+
 let gearKey = "";
 function renderGear(me: any) {
   const gear: string[] = [...(me.gear ?? [])];
@@ -1490,7 +1521,7 @@ function renderGear(me: any) {
     const g = decodeGear(gear[i]);
     const el = document.createElement("span");
     el.className = "gear r" + (g ? g.r : "x") + (g?.leg === "aegis" && me.ward > 0 ? " cd" : "");
-    el.title = g ? `${gearName(g)} (${RARITY_NAMES[g.r]}) — ${gearLines(g).join(" · ")}` : `${SLOT_NAMES[sl]} : vide`;
+    setTip(el, () => gearTip(sl, i));
     const img = document.createElement("img"); img.src = `/ui/${g ? gearIcon(g) : slotIcon(sl, me?.cls)}.png`; img.alt = "";
     el.append(img);
     if (sl === "weapon" && me.wl) { const b = document.createElement("b"); b.textContent = `+${me.wl}`; el.append(b); }

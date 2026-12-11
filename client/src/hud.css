@@ -362,3 +362,22 @@ body:not([data-role="dm"]) #dm-why, body:not([data-screen="game"]) #dm-why { dis
 #tip kbd { font-size: 12px; padding: 0 5px; border: 1px solid #7a6a90; border-radius: 3px; background: #2a2036; }
 #tip small { display: block; margin-top: 3px; font-size: 11px; color: #9a8aac; }
 body:not([data-screen="game"]) #tip, body[data-phase="lobby"] #tip { display: none; }
+
+/* ── Portrait du héros façon Doom (11/12) : à gauche de l'orbe de vie ── */
+#hh-face { position: relative; flex: none; align-self: flex-end; width: var(--face); height: var(--face); margin-right: -14px;
+  border: 14px solid transparent; border-image: url(/ui/velvet/panel.png) 52 fill / 14px / 4px stretch; image-rendering: pixelated;
+  box-sizing: content-box; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .8)); pointer-events: none; }
+#hh-face[hidden] { display: none; }
+#hh-face .face-pic { position: absolute; inset: 0; background-color: #0c080e; background-repeat: no-repeat;
+  background-size: calc(var(--face) * 8) var(--face); image-rendering: pixelated;
+  box-shadow: inset 0 0 0 2px #000, inset 0 0 0 3px #5a2238, inset 0 0 14px rgba(0, 0, 0, .7); }
+#hh-face .face-pic.flip { transform: scaleX(-1); }
+#hh-face .face-flash { position: absolute; inset: 0; background: radial-gradient(transparent 40%, rgba(255, 30, 40, .55)); opacity: 0; pointer-events: none; }
+#hh-face.hit .face-flash { animation: faceFlash .45s ease-out; }
+#hh-face.hit .face-pic { animation: faceShake .28s linear; }
+#hh-face.hit.big .face-pic { animation: faceShake .4s linear; }
+@keyframes faceFlash { from { opacity: 1; } to { opacity: 0; } }
+@keyframes faceShake { 0%, 100% { translate: 0 0; } 20% { translate: -4px 2px; } 40% { translate: 4px -2px; } 60% { translate: -3px 0; } 80% { translate: 2px 1px; } }
+#hh-face[data-face="dead"] .face-pic { filter: grayscale(.85) brightness(.6); }
+body.low-hp[data-role="hero"] #hh-face .face-pic { box-shadow: inset 0 0 0 2px #000, inset 0 0 0 3px #c02040, inset 0 0 18px rgba(255, 30, 50, .45); }
+body.cursed[data-role="hero"] #hh-face .face-pic { box-shadow: inset 0 0 0 2px #000, inset 0 0 0 3px #b060ff, inset 0 0 18px rgba(176, 96, 255, .5); }
