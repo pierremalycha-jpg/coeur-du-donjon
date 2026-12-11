@@ -658,7 +658,7 @@ export class FpsMode {
   }
 
   /** Tuile de mur qui porte la porte du donjon (le seuil est contre le mur ouest). */
-  private exitTile() {
+  exitTile() {
     const s = this.sc.state, g = this.sc.grid!;
     if (!(s.exitX > 0)) return -1;
     const ty = Math.floor(s.exitY / TILE);
@@ -672,14 +672,31 @@ export class FpsMode {
   }
 
   // ── Sprites et lumières lus dans la scène ───────────────────
+  /** Vue de dessus du Maître : zone vue (px du jeu) ; null en vue à la première personne. */
+  private topRect: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  /** Images de la scène reprises par la vue 3D du Maître (elle les masque dans la vue 2D). */
+  readonly topSrc = new Set<Phaser.GameObjects.GameObject>();
+  /**
+   * Vue 3D du Maître (11/12) : rassemble les mêmes sprites et objets que la vue FPS, vus de loin au sud (tous se
+   * tournent vers le bas de l'écran), dans le rectangle rect (px du jeu).
+   */
+  gatherTop(out: Sprite3D[], lights: { x: number; y: number; r: number; k: number; color?: number }[], decals: Decal[], rect: { x: number; y: number; w: number; h: number }, dt: number) {
+    this.topSrc.clear();
+    this.topRect = { x0: rect.x, y0: rect.y, x1: rect.x + rect.w, y1: rect.y + rect.h };
+    const yaw = this.yaw;
+    this.yaw = -Math.PI / 2;
+    try { this.gather(out, lights, decals, rect.x + rect.w / 2, rect.y + rect.h + 400 * TILE, dt); }
+    finally { this.yaw = yaw; this.topRect = null; }
+  }
+
   private gather(out: Sprite3D[], lights: { x: number; y: number; r: number; k: number; color?: number }[], decals: Decal[], cx: number, cy: number, dt: number) {
-    const sc = this.sc, s = sc.state;
+    const sc = this.sc, s = sc.state, top = this.topRect;
     this.widgets = []; this.warn = ""; this.warnAway = NaN; this.crossGauge = null;
     if (this.windSeen.size > 64) this.windSeen.clear();
     if (this.aimSeen.size > 64) this.aimSeen.clear();
     this.bangs = []; this.threats = []; this.target = null; this.inReach = false; this.chestPts = []; this.beams = []; this.legendPts = [];
     // objectif du moment et chemin lumineux au sol (les petites lueurs filent vers l'objectif)
-    this.gi = s.phase === "run" && !sc.arena ? this.guide.update(sc.grid!, s, cx, cy) : null;
+    this.gi = s.phase === "run" && !sc.arena && !top ? this.guide.update(sc.grid!, s, cx, cy) : null;
     const gm = this.gi?.main;
     if (gm && settings.heroTrail && gm.trail.length) {
       const tt = sc.time.now / 1000;
@@ -695,7 +712,9 @@ export class FpsMode {
     if (sc.arena) reach.range *= DMATCH.meleeReach;   // même portée que le serveur en arène
     const melee = classOf(meP0?.cls ?? "warrior").attack === "melee";
     let bestAim = 0.09;
-    const near = (x: number, y: number, r = 14) => Math.abs(x - cx) < r * TILE && Math.abs(y - cy) < r * TILE;
+    const near = top
+      ? (x: number, y: number) => x > top.x0 - 2 * TILE && x < top.x1 + 2 * TILE && y > top.y0 - TILE && y < top.y1 + 5 * TILE
+      : (x: number, y: number, r = 14) => Math.abs(x - cx) < r * TILE && Math.abs(y - cy) < r * TILE;
     const add = (img: Phaser.GameObjects.Image, x = img.x, y = img.y, extra: Partial<Sprite3D> = {}) => {
       if (!img.visible || img.alpha < 0.04 || !near(x, y)) return null;
       const tex = this.texOf(img);
@@ -713,6 +732,7 @@ export class FpsMode {
         ...extra,
       };
       out.push(sp);
+      if (top) this.topSrc.add(img);
       return sp;
     };
 
@@ -752,6 +772,7 @@ export class FpsMode {
         label: ghost ? undefined : { name: p.alive ? p.name : `${p.name} — K.O.`, hp: p.alive ? Math.min(1, p.hp / Math.max(1, p.maxHp)) : -1, color: foe ? 0xff6a5a : HERO_COLORS[p.color % 4] },
       };
       out.push(sp);
+      if (top) { this.topSrc.add(v.body); this.topSrc.add(v.sword); }
       // deathmatch, arme de mêlée : l'adversaire à portée de coup est marqué (cercle au sol + crochets du réticule),
       // et un cercle pâle quand il est presque à portée — de quoi juger la distance en vue FPS
       if (foe && melee && p.alive && !ghost && meP0?.alive) {
@@ -963,6 +984,7 @@ export class FpsMode {
         if (!tex || !near(pkS.x, pkS.y)) return;
         const tt = sc.time.now / 1000;
         out.push({ tex, x: pkS.x, y: pkS.y, z: 0, size: 0.5, lit: 0.6, flip: false, model: { kind: "keyStand", yaw: 0, scale: 1.1, glow: 0xffffff, ...DECOR_EDGE } });
+        if (top) this.topSrc.add(img);
         out.push({ tex, x: pkS.x, y: pkS.y, z: 0.5 + 0.05 * Math.sin(tt * 2.2), size: 0.4, lit: 0.9, flip: false, bright: true,
           model: { kind: "key", yaw: tt * 1.6, scale: 1.5, glow: 0xffffff, outline: this.reachOutline(pkS.x, pkS.y, cx, cy) } });
         lights.push({ x: pkS.x, y: pkS.y, r: 3.5 * TILE, k: 0.75 + 0.1 * Math.sin(tt * 3), color: 0x70e8ff });
@@ -1045,12 +1067,14 @@ export class FpsMode {
       if (!img.visible || !near(img.x, img.y, 10)) return;
       const tex = this.texOf(img);
       if (tex) decals.push({ x: img.x, y: img.y, r: Math.max(img.displayWidth, img.displayHeight) / 2, tex, a: img.alpha, tint: (img as any).tintTopLeft });
+      if (tex && top) this.topSrc.add(img);
       if (img.texture.key === "flames_grate") { /* les flammes sont des sprites lumineux à part */ }
     });
     sc.zones.forEach((img) => {
       if (!img.visible || !near(img.x, img.y, 10)) return;
       const tex = this.texOf(img);
       if (tex) decals.push({ x: img.x, y: img.y, r: img.displayWidth / 2, tex, a: img.alpha * 0.9 });
+      if (tex && top) this.topSrc.add(img);
     });
     // Salles spéciales : fontaine, autel, leviers…
     sc.feats.forEach((v, id) => {
@@ -1149,7 +1173,7 @@ export class FpsMode {
             lights.push({ x: (R.x + R.w * fx) * TILE, y: (R.y + R.h * fy) * TILE, r: 5 * TILE, k: 0.55, color: 0xff3060 });
         }
       }
-      this.view!.fogShift += ((inHeart ? 0.75 : 0) - this.view!.fogShift) * Math.min(1, dt * 1.5);
+      if (this.view && !top) this.view.fogShift += ((inHeart ? 0.75 : 0) - this.view.fogShift) * Math.min(1, dt * 1.5);
     }
     // Salles des clés (lueur cyan) et salle au trésor (lueur d'or) : lisibles dès le seuil
     s.features?.forEach((f: any) => {

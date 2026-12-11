@@ -31,6 +31,7 @@
     "test:build": "tsx tools/test-build.ts",
     "test:retours": "tsx tools/test-retours.ts",
     "test:pied-main": "tsx tools/test-pied-main.ts",
+    "test:poing": "tsx tools/test-poing.ts",
     "test:puits": "tsx tools/test-puits.ts",
     "test:mouvement": "tsx tools/test-mouvement.ts",
     "test:inventaire": "tsx tools/test-inventaire.ts",

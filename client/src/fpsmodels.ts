@@ -12,7 +12,7 @@ export const MAT = { plain: 0, wood: 1, metal: 2, stone: 3, glow: 4, wax: 5, gol
 
 export type ModelKind = "chest" | "barrel" | "crate" | "urn" | "candle" | "lever" | "altar" | "fountain" | "fountainDry" | "well" | "heart" | "pedestal"
   | "gold" | "sarcophagus" | "stalagmite" | "crystals" | "mushrooms" | "brazier" | "anvil" | "cart"
-  | "key" | "keyStand" | "door" | "door1" | "obelisk";
+  | "key" | "keyStand" | "door" | "door1" | "obelisk" | "handOpen" | "handFist";
 
 /** Une pièce : triangles (x, y, z, nx, ny, nz lissée, r, g, b, matière), pivot et axe de son animation. */
 export interface PartMesh {
@@ -533,6 +533,48 @@ function obelisk(): PartMesh[] {
 }
 
 let cache: Record<ModelKind, PartMesh[]> | null = null;
+/**
+ * Main géante du Maître (11/12) : paume vers le bas, doigts vers l'avant (-y), poignet et manche vers l'arrière.
+ * Peau pâle et violacée, ongles sombres, manche de velours à liseré d'or. open : main ouverte (claque) ; sinon poing.
+ */
+function hand(open: boolean): PartMesh[] {
+  const b = new Builder([0, 0.15, 0.06]);
+  const SKIN = hex(0xc8b0d8), SKIN_D = hex(0x9a80b0), NAIL = hex(0x40284a), SLEEVE = hex(0x3a1c4c), TRIM = GOLD;
+  // paume (un peu plus large côté doigts) et poignet
+  b.quad([-0.24, -0.1, 0.13], [0.24, -0.1, 0.13], [0.2, 0.26, 0.13], [-0.2, 0.26, 0.13], SKIN, MAT.plain, [0, 0, 1]);
+  b.quad([-0.24, -0.1, 0], [0.24, -0.1, 0], [0.2, 0.26, 0], [-0.2, 0.26, 0], SKIN_D, MAT.plain, [0, 0, -1]);
+  b.quad([-0.24, -0.1, 0], [0.24, -0.1, 0], [0.24, -0.1, 0.13], [-0.24, -0.1, 0.13], SKIN, MAT.plain, [0, -1, 0]);
+  b.quad([-0.24, -0.1, 0], [-0.2, 0.26, 0], [-0.2, 0.26, 0.13], [-0.24, -0.1, 0.13], SKIN, MAT.plain, [-1, 0, 0]);
+  b.quad([0.24, -0.1, 0], [0.2, 0.26, 0], [0.2, 0.26, 0.13], [0.24, -0.1, 0.13], SKIN, MAT.plain, [1, 0, 0]);
+  b.box(-0.15, 0.24, 0.01, 0.15, 0.5, 0.12, SKIN_D, MAT.plain);
+  // manche évasée et son liseré
+  b.box(-0.2, 0.46, -0.03, 0.2, 0.52, 0.16, TRIM, MAT.gold);
+  b.box(-0.22, 0.52, -0.05, 0.22, 0.95, 0.18, SLEEVE, MAT.plain);
+  const fx = [-0.18, -0.06, 0.06, 0.18], fl = [0.26, 0.31, 0.29, 0.22];
+  if (open) {
+    // doigts tendus, légèrement écartés et recourbés au bout
+    fx.forEach((x, i) => {
+      const L = fl[i], sp = (x / 0.18) * 0.03;
+      b.box(x - 0.048 + sp * 0.3, -0.1 - L * 0.55, 0.015, x + 0.048 + sp * 0.3, -0.1, 0.115, SKIN, MAT.plain);
+      b.box(x - 0.044 + sp, -0.1 - L, -0.01, x + 0.044 + sp, -0.1 - L * 0.55, 0.09, SKIN, MAT.plain);
+      b.box(x - 0.03 + sp, -0.1 - L - 0.02, -0.012, x + 0.03 + sp, -0.1 - L + 0.04, 0.03, NAIL, MAT.plain);
+    });
+    // pouce écarté sur le côté
+    const n0 = b.n;
+    b.box(-0.06, -0.05, 0.0, 0.06, 0.18, 0.1, SKIN, MAT.plain);
+    b.xform(n0, (p) => { const c = Math.cos(-0.9), s = Math.sin(-0.9); const x = p[0], y = p[1] - 0.12; return [x * c - y * s - 0.3, x * s + y * c + 0.1, p[2]]; });
+  } else {
+    // poing : phalanges repliées sous la paume, jointures saillantes
+    b.box(-0.235, -0.24, -0.1, 0.235, -0.08, 0.13, SKIN, MAT.plain);
+    fx.forEach((x) => b.box(x - 0.05, -0.27, 0.0, x + 0.05, -0.2, 0.135, SKIN_D, MAT.plain));
+    b.box(-0.235, -0.22, -0.16, 0.235, 0.02, -0.08, SKIN_D, MAT.plain);
+    // pouce replié devant les doigts
+    b.box(-0.24, -0.27, -0.14, 0.02, -0.18, -0.04, SKIN, MAT.plain);
+    b.box(-0.03, -0.28, -0.13, 0.03, -0.22, -0.07, NAIL, MAT.plain);
+  }
+  return [b.build()];
+}
+
 export function modelMeshes(): Record<ModelKind, PartMesh[]> {
   if (!cache) cache = {
     chest: chest(), barrel: barrel(), crate: crate(), urn: urn(), candle: candle(), lever: lever(),
@@ -540,6 +582,7 @@ export function modelMeshes(): Record<ModelKind, PartMesh[]> {
     gold: gold(), sarcophagus: sarcophagus(), stalagmite: stalagmite(), crystals: crystals(), mushrooms: mushrooms(),
     brazier: brazier(), anvil: anvil(), cart: cart(),
     key: key(), keyStand: keyStand(), door: door(2), door1: door(1), obelisk: obelisk(),
+    handOpen: hand(true), handFist: hand(false),
   };
   return cache;
 }

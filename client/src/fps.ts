@@ -182,10 +182,10 @@ export class FpsView {
   private glDirty = true;
   private hf = Math.atan(PLANE);
 
-  constructor(parent: HTMLElement, W = 400, H = 225) {
+  constructor(parent: HTMLElement, W = 400, H = 225, forceGL = false) {
     this.W = W; this.H = H;
     this.proj = (W / 2) / this.plane;
-    this.wantGL = settings.fps3d;
+    this.wantGL = forceGL || settings.fps3d;
     if (this.wantGL) {
       try { this.gl = new FpsGL(W, H); } catch (e) { console.warn("Décor 3D indisponible, raycaster logiciel :", e); }
     }
@@ -222,6 +222,8 @@ export class FpsView {
     this.gl.setQuality(aa ? 2 : 1, aa ? 4 : 0, bloom);
     this.canvas.classList.toggle("smooth", aa);
   }
+  /** Qualité réglée à la main (vue du Maître : pas de double résolution, l'image est déjà à la taille de l'écran). */
+  setQualityRaw(ss: number, msaa: number, bloom: boolean) { this.gl?.setQuality(ss, msaa, bloom); }
   /** Triangles du décor dessinés à la dernière image / total du niveau (mesure du tri par blocs). */
   get stats() { return this.gl?.stats; }
   /** L'arme sera dessinée cette image (calque à envoyer à la carte graphique). */
@@ -620,6 +622,113 @@ export class FpsView {
     }
 
     this.ctx.putImageData(this.img, 0, 0);
+  }
+
+  /**
+   * Vue de dessus du Maître (11/12) : le même décor 3D, vu du ciel en projection oblique. Le sol garde exactement
+   * les coordonnées de la vue 2D (rect = zone vue, en px du jeu), donc sélection, pièges et minimap restent justes ;
+   * ce qui est en hauteur monte à l'écran de kz par tuile (murs) ou kzObj (objets). Les sprites se dressent face à
+   * la caméra en pleine hauteur, comme dans la vue 2D. ambient : lumière de fond (le Maître voit tout son donjon).
+   */
+  renderTop(rect: { x: number; y: number; w: number; h: number }, sprites: Sprite3D[], f: FpsFrame,
+    opt: { kz: number; kzObj: number; ambient: [number, number, number]; extraModels?: GLModel[] }) {
+    const gl = this.gl, g = this.grid;
+    if (!gl || !g) return;
+    const { W, H } = this;
+    if (this.glDirty) {
+      this.glDirty = false;
+      gl.setLevel({
+        grid: g, wallH: WALL_H, walls: this.walls, floors: this.floors, cellFloor: this.cellFloor, cellWall: this.cellWall, noBars: this.noBars, ceil: this.ceil!,
+        water: this.water, lava: this.lava, bars: this.bars!, doors: this.doors, exitTile: this.exitTile,
+        abyss: this.abyss, rim: this.rim, bank: this.bank,
+      });
+    }
+    const x0 = rect.x / TILE, y0 = rect.y / TILE, x1 = (rect.x + rect.w) / TILE, y1 = (rect.y + rect.h) / TILE;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    // lumières du moment, puis la carte de lumière (torches soufflées par les Ténèbres)
+    const lf = this.field!;
+    lf.beginFrame();
+    if (f.lights) for (const L of f.lights) {
+      const lx = L.x / TILE, ly = L.y / TILE;
+      if (lx < x0 - 8 || lx > x1 + 8 || ly < y0 - 8 || ly > y1 + 8) continue;
+      lf.addDynamic(lx, ly, L.r / TILE, L.k, L.color);
+    }
+    const dark = Math.max(0, Math.min(1, f.dark ?? 0));
+    lf.bake(1 - dark * (1 - DARK.torchLeft));
+    const lr = this.lrgb, amb = opt.ambient;
+    // matrices : sol identique à la vue 2D ; profondeur le long de la direction de projection (0, kz, 1)
+    const sx = 2 / (x1 - x0), sy = 2 / (y1 - y0), dz = 1 / 400;
+    const mk = (kz: number) => new Float32Array([sx, 0, 0, 0, 0, -sy, -opt.kz * dz, 0, 0, sy * kz, -dz, 0, -cx * sx, cy * sy, cy * opt.kz * dz, 1]);
+    const vpWorld = mk(opt.kz);
+    const pxw = (x1 - x0) / W;
+    const c3 = (c: number): [number, number, number] => [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
+    // sprites et objets dans la zone vue, triés du nord (loin) au sud (près)
+    const zk = 1 / opt.kz;   // un sprite debout garde sa hauteur à l'écran
+    const list = sprites.filter((s) => {
+      s.out = s.out ?? { sx: 0, sy: 0, scale: 0, visible: false, depth: 0 };
+      const x = s.x / TILE, y = s.y / TILE;
+      s.out.visible = x > x0 - 2 && x < x1 + 2 && y > y0 - 1 && y < y1 + 4;
+      return s.out.visible;
+    }).sort((a, b) => (a.y + (a.z ?? 0) * TILE * 0.2) - (b.y + (b.z ?? 0) * TILE * 0.2));
+    const out: GLSprite[] = [], models: GLModel[] = [...(opt.extraModels ?? [])];
+    for (const s of list) {
+      const tex = s.tex, z = s.z ?? 0;
+      const size = s.size ?? tex.h * SPRITE_K;
+      if (size <= 0) continue;
+      const wdt = size * tex.w / tex.h * (s.wk ?? 1);
+      const lx = s.x / TILE, ly = s.y / TILE;
+      lf.sample(lx, ly, lr);
+      const r = amb[0] + lr[0], g2 = amb[1] + lr[1], b = amb[2] + lr[2], m = Math.max(r, g2, b, 0.001);
+      const k0 = Math.min(1.2, m);
+      const k = s.bright ? 1.1 : Math.max(s.lit ?? 0.55, k0);
+      const a = s.alpha ?? 1, fl = s.flash ?? 0;
+      const whiteFill = s.fill === 0xffffff;
+      const kk = whiteFill ? 1.05 : fl > 0 ? Math.max(k, fl) : k;
+      let outline: [number, number, number] | null = null;
+      if (s.aura !== undefined) {
+        const p = 0.6 + 0.4 * Math.sin(f.t * 8), c = s.aura;
+        outline = [Math.min(1, (((c >> 16) & 255) * p + 60 * (1 - p)) / 255), (((c >> 8) & 255) * p) / 255, Math.min(1, ((c & 255) * p + 40) / 255)];
+      } else if (!s.bright && a >= 0.5) outline = c3(s.edge ?? 0x06040a);
+      if (s.model) {
+        const md = s.model;
+        if (md.outline !== undefined && s.aura === undefined) outline = c3(md.outline);
+        models.push({
+          kind: md.kind, cx: lx, cy: ly, z, yaw: md.yaw, scale: md.scale ?? 1, open: md.open ?? 0, roll: md.roll ?? 0,
+          k: Math.max(s.lit ?? 0.4, 0.55), tint: s.tint !== undefined ? c3(s.tint) : [1, 1, 1], glow: c3(md.glow ?? 0xffffff),
+          flash: Math.max(fl, whiteFill ? 0.8 : 0), outline: a >= 0.5 ? outline ?? c3(0x06040a) : null, ow: Math.min(2, md.ow ?? 1.6),
+        });
+        continue;
+      }
+      const hPx = size / pxw, wPx = wdt / pxw;
+      const pv = Math.max(1, Math.ceil(tex.h / Math.max(1, hPx))), pu = Math.max(1, Math.ceil(tex.w / Math.max(1, wPx)));
+      const padV = pv * size / tex.h, padU = pu * wdt / tex.w;
+      out.push({
+        tex, cx: lx, cy: ly, zb: (z - padV) * zk, zt: (z + size + padV) * zk, hw: wdt / 2 + padU, s: 1, pu, pv,
+        k: kk, lt: s.bright || whiteFill ? [1, 1, 1] : [r / m, g2 / m, b / m],
+        tint: s.tint !== undefined ? c3(s.tint) : [1, 1, 1], fill: s.fill !== undefined ? c3(s.fill) : null,
+        flash: fl, plain: !!s.bright || whiteFill, alpha: a, outline, flip: !!s.flip,
+      });
+    }
+    const decals: GLDecal[] = [];
+    for (const dc of f.decals ?? []) {
+      const rr = (dc.lane ? dc.lane.len : dc.r) / TILE, dx = dc.x / TILE, dy = dc.y / TILE;
+      if (dx + rr < x0 || dx - rr > x1 || dy + rr < y0 || dy - rr > y1) continue;
+      decals.push({
+        cx: dx, cy: dy, rr, tex: dc.tex, tint: c3(dc.tint ?? 0xffffff), color: c3(dc.color ?? 0xff3030), a: dc.a,
+        ring: !!dc.ring, mode: dc.tex ? 3 : dc.lane ? 2 : dc.sector ? 1 : 0,
+        dir: dc.lane?.dir ?? dc.sector?.dir ?? 0, half: dc.sector?.half ?? 0, lw: dc.lane ? dc.lane.w / TILE : 0, prog: dc.prog ?? -1,
+      });
+    }
+    gl.render({
+      // œil loin au sud et en hauteur : l'ombrage par facette éclaire les faces sud et le dessus des murs
+      px: cx, py: y1 + 30, dx: 0, dy: -1, eye: 40, hor: H / 2, vis: 1e4, t: f.t, plane: 1, pan: 0, proj: W / 2, hf: 1, vmin: W / 2,
+      fog: this.fog, lantern: amb, light: lf.out, lightW: lf.w, lightH: lf.h, lightDirty: lf.version !== this.fieldVer,
+      dark, grade: this.grade,
+      door: (f.exitAlarm ? 5 : 0) + Math.max(0, Math.min(4, f.exitPlanks ?? 4)), sprites: out, models, decals,
+      top: { vp: vpWorld, vpObj: mk(opt.kzObj), vpSpr: vpWorld, x0, y0, x1, y1, pxw },
+    });
+    this.fieldVer = lf.version;
+    this.gl!.present(null);
   }
 
   /** Rendu WebGL : décor 3D façon PS1, sprites cernés de noir. Mêmes sorties (sprite.out, wallDepth) que le raycaster. */

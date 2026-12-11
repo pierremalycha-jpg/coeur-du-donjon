@@ -173,6 +173,21 @@ export const GIANT_HAND = {
   xp: 20,                     // XP du Maître par gifle ou lancer qui touche
 };
 /**
+ * Gestes de la main du Maître (11/12), toujours disponibles en jeu, sans passer par le grimoire :
+ * - Poing du ciel (T) : l'ombre du poing grandit au sol (annonce), puis il s'abat : dégâts, héros assommés, onde.
+ *   Contre-jeu : sortir de l'ombre ou l'esquiver.
+ * - Claque (Y) : un revers de la main balaie le sol dans le sens du geste de la souris et projette les héros
+ *   (vers un piège, la lave, un gouffre…). Contre-jeu : l'esquive passe dessous.
+ */
+export const FIST = {
+  punch: { name: "Poing du ciel", key: "t", cost: 30, cd: 16, delay: 0.85, radius: 58, dmg: 22, stun: 0.9, knock: 380, xp: 12,
+    desc: "L'ombre de ton poing grandit au sol, puis il s'abat du ciel : dégâts, héros assommés 0,9 s, caisses brisées. Esquivable." },
+  smack: { name: "Claque", key: "y", cost: 20, cd: 9, delay: 0.4, radius: 62, len: 120, dmg: 12, knock: 1500, xp: 8,
+    desc: "Un revers de la main balaie le sol dans le sens où tu bouges la souris et projette les héros loin (vers un piège, la lave, un gouffre). L'esquive passe dessous." },
+} as const;
+export type FistKind = keyof typeof FIST;
+export const isFist = (k: unknown): k is FistKind => k === "punch" || k === "smack";
+/**
  * Arènes des leviers : grandes salles (une par quart de carte) où se dressent les leviers,
  * ceinturées de goulets. neck = profondeur du goulet (tuiles) devant chaque entrée,
  * margin = dégagement minimal entre une arène et les autres salles,

@@ -12,7 +12,7 @@ import {
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, WELL, UNIT_ROMAN,
   CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
   ANNEX, ANNEX_IDS, type AnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, type SiegeKind, TRIAL,
-  CHAINS, CAMP, CHARGE, defaultBuild, powerCostMult, HEART_ROOM,
+  CHAINS, CAMP, CHARGE, defaultBuild, powerCostMult, HEART_ROOM, FIST, type FistKind,
 } from "../../shared/constants";
 import { doorShut, keyRoom, leverDoorRuns, type DoorRun } from "./landmarks";
 import { lastFeedAt } from "./feed";
@@ -31,6 +31,7 @@ import { duckSwish, footstep, play, playPan, setListener, setMusicLevel, startAm
 import type { FloorStyle } from "./pixelart";
 import { onSettings, setSetting, settings } from "./settings";
 import { FpsMode } from "./fpsmode";
+import { Dm3D } from "./dm3d";
 import { applyObjArt, artAttackK, artSpecial, objAnimKey, artTexKey, seedOf, artExtraKey, KICK_ANIM_T } from "./art";
 import { preloadFx, makeFxAnims, playFx, hasFx } from "./vfx";
 /** Voile de lumière de la vue de dessus : clarté loin des feux, et part de la lumière des feux ajoutée. */
@@ -43,7 +44,7 @@ const ART_DM_K = 1.35;
 const HEART_LIFT = 26;
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
-export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave" | "champ" | "throw" | "annex" | "herse" | "hand"; k: string; label: string; key: string; id?: string }
+export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave" | "champ" | "throw" | "annex" | "herse" | "hand" | "fist"; k: string; label: string; key: string; id?: string }
 export const TOOLS: Tool[] = [
   { a: "lair", k: "grunt", label: "Ossuaire", key: "1" },
   { a: "lair", k: "archer", label: "Nid d'archers", key: "2" },
@@ -71,6 +72,9 @@ export const TOOLS: Tool[] = [
   { a: "spell", k: "warcry", label: SPELLS.warcry.name, key: "j" },
   // Main du Maître (08/12) : elle descend dans le donjon et le Maître la pilote (gifles, saisie des héros)
   { a: "hand", k: "hand", label: "Main du Maître", key: "u" },
+  // gestes de la main (11/12) : Poing du ciel et Claque, toujours en main une fois la partie lancée
+  { a: "fist", k: "punch", label: FIST.punch.name, key: "t" },
+  { a: "fist", k: "smack", label: FIST.smack.name, key: "y" },
 ];
 /** Pouvoirs du grimoire du Maître (les autres sont cachés). */
 export const buildOf = (s: any): string[] => s?.rg?.build?.length ? [...s.rg.build] : defaultBuild(s?.doctrine ?? "necro");
@@ -132,6 +136,7 @@ export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any, n
   if (t.a === "champ") return Math.round((prep ? CHAMP.prepCost : CHAMP.cost) * DM_T.cost(tal));
   if (t.a === "throw") return CRATE.cost;
   if (t.a === "hand") return GIANT_HAND.cost;
+  if (t.a === "fist") return FIST[t.k as FistKind].cost;
   if (t.a === "mimic") return Math.round((prep ? MIMIC.prepCost : MIMIC.cost) * DM_T.cost(tal));
   if (t.a === "order") return Math.round(BOSS_ORDERS[(isBoss(bossKind) ? bossKind : "boss")][Number(t.k)].cost);
   const def = t.a === "lair" ? LAIR_KINDS[t.k as keyof typeof LAIR_KINDS] : TRAPS[t.k as TrapKind];
@@ -306,6 +311,23 @@ export class GameScene extends Phaser.Scene {
   /** Champions : nom au-dessus de la tête. */
   champLabels = new Map<string, Phaser.GameObjects.Text>();
   onHand: (ev: "place" | "grab" | "slap" | "cancel") => void = () => {};
+  /** Sens du geste de la souris (monde, normé), pour la Claque : il suit les derniers mouvements du curseur. */
+  swipe = { x: 1, y: 0 };
+  /** Vue 3D du Maître active (réglage, rôle, WebGL 2 disponible). */
+  dm3dOn = () => this.dm3d.on;
+  private swipeLast: { x: number; y: number } | null = null;
+  private swipeV = { x: 0, y: 0 };
+  private trackSwipe(dt: number) {
+    const wp = this.input.activePointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    if (this.swipeLast && dt > 0) {
+      const k = Math.min(1, dt * 10);
+      this.swipeV.x += ((wp.x - this.swipeLast.x) / dt - this.swipeV.x) * k;
+      this.swipeV.y += ((wp.y - this.swipeLast.y) / dt - this.swipeV.y) * k;
+      const l = Math.hypot(this.swipeV.x, this.swipeV.y);
+      if (l > 60) { this.swipe.x = this.swipeV.x / l; this.swipe.y = this.swipeV.y / l; }
+    }
+    this.swipeLast = { x: wp.x, y: wp.y };
+  }
   ghost?: Phaser.GameObjects.Image;
   /** Sous le curseur du Maître : pourquoi la pose est refusée, avant même de cliquer (élément HTML, hors des effets d'image). */
   whyEl?: HTMLElement;
@@ -320,6 +342,8 @@ export class GameScene extends Phaser.Scene {
 
   /** Vue à la première personne du héros local (voir fpsmode.ts). */
   fps = new FpsMode(this);
+  /** Vue 3D du Maître (donjon vu du ciel, main géante). */
+  dm3d = new Dm3D(this);
   /** Objets éphémères à montrer aussi en vue à la première personne (position au sol, hauteur en tuiles). */
   fpsExtras: { img: Phaser.GameObjects.Image; gx: number; gy: number; z?: () => number; size?: number; shadow?: number; glow?: number }[] = [];
   /** Portes des salles de levier (09/12) : seuils, et leur dessin dans la vue du Maître. */
@@ -342,6 +366,7 @@ export class GameScene extends Phaser.Scene {
     makeFxAnims(this);
     applyObjArt(this);
     this.lightImg = this.make.image({ x: 0, y: 0, key: "light", add: false });
+    this.cameras.main.setBackgroundColor("#08070a");   // la toile est transparente (vue 3D du Maître dessous)
     this.overlay = this.add.graphics().setDepth(60);
     this.heartRing = this.add.graphics().setDepth(9);
     this.input.mouse?.disableContextMenu();
@@ -436,8 +461,10 @@ export class GameScene extends Phaser.Scene {
     if (!this.fxp) return;
     const { glow, toon } = this.fxp, g = LOOKS[this.biome].grade;
     const lim = settings.fxAuto ? this.fxLimit : 2;
-    glow.active = settings.glow && lim >= 2;
-    toon.active = (settings.glow || settings.toon || settings.aa) && lim >= 1;
+    // vue 3D du Maître : la 3D a ses lueurs et son étalonnage ; Phaser (transparent) ne dessine plus que l'interface du monde
+    const d3 = this.dm3d?.on ?? false;
+    glow.active = !d3 && settings.glow && lim >= 2;
+    toon.active = !d3 && (settings.glow || settings.toon || settings.aa) && lim >= 1;
     toon.toon = settings.toon; toon.aa = settings.aa;
     toon.tint = g.tint; toon.sat = g.sat; toon.contrast = g.contrast;
     toon.heat = this.reducedMotion ? 0 : g.heat;
@@ -897,6 +924,44 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  /** Vue 3D du Maître : elle anime sa propre main (annonce puis impact). */
+  onFist = (m: any, k: "punch" | "smack", hit: boolean) => { if (this.role === "dm") this.dm3d.gesture(m, k, hit); };
+  /**
+   * Poing du ciel et Claque, en 2D : le poing descend du plafond pendant l'annonce (les héros le voient tomber dans
+   * leur vue à la première personne), la main de la Claque arrive du côté d'où part le revers puis balaie le sol.
+   */
+  fistFx(m: any, k: "punch" | "smack") {
+    this.onFist(m, k, false);
+    if (this.role === "dm" && this.dm3dOn()) return;   // la vue 3D dessine sa propre main
+    const dur = (m.d ?? 0.6) * 1000, RISE = 220;
+    const dx = m.dx ?? 1, dy = m.dy ?? 0;
+    const sx = k === "punch" ? m.x : m.x - dx * 90, sy = k === "punch" ? m.y : m.y - dy * 90;
+    const shadow = this.add.ellipse(sx, sy + 6, 150, 60, 0x000000, 0.5).setDepth(54).setAlpha(0).setScale(0.3);
+    const hand = this.add.image(sx, sy - RISE, k === "punch" ? "hand_fist" : "hand_slap").setOrigin(0.5, 0.6).setDepth(57)
+      .setAlpha(0).setScale(2.8).setFlipX(k === "smack" && dx < 0);
+    if (this.role !== "dm") hand.setTintFill(0x140b20);
+    const extra = { img: hand, gx: sx, gy: sy, z: () => Math.max(0, (extra.gy - hand.y - 14) / TILE * 0.9), size: 1.5 };
+    this.fpsExtras.push(extra);
+    this.tweens.add({ targets: shadow, alpha: 1, scale: 1, duration: dur, ease: "Quad.easeIn" });
+    const out = () => {
+      this.tweens.add({ targets: hand, y: `-=${RISE}`, alpha: 0, duration: 420, delay: 260, ease: "Quad.easeIn", onComplete: () => hand.destroy() });
+      this.tweens.add({ targets: shadow, alpha: 0, duration: 420, delay: 260, onComplete: () => shadow.destroy() });
+    };
+    if (k === "punch") {
+      // monte un peu (élan), puis s'abat d'un coup à la fin de l'annonce
+      this.tweens.chain({ targets: hand, tweens: [
+        { y: sy - RISE - 30, alpha: 0.9, scale: 2.4, duration: dur * 0.75, ease: "Sine.easeOut" },
+        { y: sy - 10, scale: 1.9, duration: dur * 0.25, ease: "Cubic.easeIn" },
+      ], onComplete: out });
+    } else {
+      this.tweens.chain({ targets: [hand, shadow], tweens: [
+        { y: (t: any) => t === hand ? sy - 18 : sy + 6, alpha: 0.9, duration: dur * 0.7, ease: "Quad.easeIn" },
+        { x: `+=${dx * 180}`, y: `+=${dy * 180}`, duration: Math.max(120, dur * 0.3) + 120, ease: "Cubic.easeIn" },
+      ] });
+      this.tweens.add({ targets: extra, gx: sx + dx * 180, gy: sy + dy * 180, delay: dur * 0.7, duration: Math.max(120, dur * 0.3) + 120, ease: "Cubic.easeIn", onComplete: out });
+    }
+  }
+
   /** Secousse de caméra : une secousse plus faible ne coupe jamais une plus forte en cours. */
   shake(dur: number, amp: number) {
     const now = this.time.now;
@@ -1221,6 +1286,7 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.role === "hero" && meP) { this.updateLocalHero(dt, meP); this.stepSounds(meP); }
     else if (!this.possessed) this.updateFreeCamera(dt);
+    if (this.role === "dm") this.trackSwipe(dt);
 
     const wv = this.cameras.main.worldView;
     if (this.fps.active) setListener(this.pred.x, this.pred.y, this.fps.yaw);
@@ -1260,6 +1326,7 @@ export class GameScene extends Phaser.Scene {
     if (this.possessed) this.updatePossess(dt);
     this.fpsExtras = this.fpsExtras.filter((e) => e.img.active);
     this.fps.frame(dt);
+    this.dm3d.frame(dt);
   }
 
   /** Sons d'ambiance : battements du cœur à proximité, tic-tac des dernières secondes. */
@@ -2727,7 +2794,7 @@ export class GameScene extends Phaser.Scene {
   // ── Éclairage du donjon (09/12) : le même champ de lumière que la vue des héros ─────────
   lightField?: LightField;
   private lightKey = "";
-  private lightVeil?: Phaser.GameObjects.Image;
+  lightVeil?: Phaser.GameObjects.Image;
   private lightSeen = "";
   /** Ténèbres du Maître, lissées (0 → 1) : les torches s'éteignent vite et se rallument plus doucement. */
   darkK = 0;
@@ -2760,7 +2827,7 @@ export class GameScene extends Phaser.Scene {
     this.darkK += Math.max(-dt / DARK.fade, Math.min(dt / (DARK.fade * 0.5), to - this.darkK));
     if (this.fxp) this.fxp.toon.dark = this.darkK;
     const lf = this.mapKey ? this.lighting() : undefined;
-    if (!lf || this.fps.active) { this.lightVeil?.setVisible(false); return; }
+    if (!lf || this.fps.active || this.dm3d.on) { this.lightVeil?.setVisible(false); return; }
     lf.beginFrame();
     lf.bake(1 - this.darkK * (1 - DARK.torchLeft));
     const amb = Math.round((1 - DARK.dmDim * this.darkK) * 50) / 50;
@@ -2905,6 +2972,21 @@ export class GameScene extends Phaser.Scene {
       r = MONSTERS[k].radius + 6; g.lineStyle(2, col, 0.9).strokeCircle(x, y, r);
       this.showGhost(`mon_${k}`, x, y - 8, !!why);
       if (this.ghost) this.ghost.setScale(info.scale);
+    } else if (this.tool.a === "fist") {
+      if (this.tool.k === "punch") {
+        r = FIST.punch.radius;
+        g.lineStyle(2, why ? col : 0xd8a0ff, 0.9).strokeCircle(x, y, r);
+        g.fillStyle(why ? col : 0x9a6cff, 0.12).fillCircle(x, y, r);
+      } else {
+        // Claque : le couloir balayé suit le geste de la souris
+        const S = FIST.smack, dx = this.swipe.x, dy = this.swipe.y, w = S.radius * 0.7;
+        const sx = x - dx * S.radius * 0.6, sy = y - dy * S.radius * 0.6, ex = sx + dx * S.len, ey = sy + dy * S.len;
+        const c = why ? col : 0xffb0d0;
+        g.fillStyle(c, 0.12).fillPoints([{ x: sx - dy * w, y: sy + dx * w }, { x: ex - dy * w, y: ey + dx * w }, { x: ex + dy * w, y: ey - dx * w }, { x: sx + dy * w, y: sy - dx * w }], true);
+        g.lineStyle(2, c, 0.9).lineBetween(sx - dy * w, sy + dx * w, ex - dy * w, ey + dx * w).lineBetween(sx + dy * w, sy - dx * w, ex + dy * w, ey - dx * w);
+        g.fillStyle(c, 0.9).fillTriangle(ex + dx * 16, ey + dy * 16, ex - dy * 12, ey + dx * 12, ex + dy * 12, ey - dx * 12);
+        r = 10;
+      }
     } else if (this.tool.a === "spell") {
       if (this.tool.k === "rocks" || this.tool.k === "freeze" || this.tool.k === "gust") {
         r = SPELLS[this.tool.k].radius;
@@ -3174,6 +3256,15 @@ export class GameScene extends Phaser.Scene {
       return this.chokeList().some((c) => Math.hypot(c.tx - tx, c.ty - ty) < 2.2) ? null : "Vise un seuil marqué (passage étroit à l'entrée d'une salle).";
     }
     if (this.tool.a === "annex") return g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE)) ? null : "Vise une salle.";
+    if (this.tool.a === "fist") {
+      const F = FIST[this.tool.k as FistKind];
+      if (s.phase !== "run") return `${F.name} : attends l'ouverture des portes.`;
+      const cd = this.tool.k === "punch" ? s.rg?.cdPunch : s.rg?.cdSmack;
+      if (cd > 0) return `${F.name} : encore ${Math.ceil(cd)} s.`;
+      if (!g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE))) return "Il faut viser le sol du donjon.";
+      if (this.entrance && tileInRect(Math.floor(x / TILE), Math.floor(y / TILE), this.entrance, 1)) return "Interdit dans la salle d'entrée.";
+      return s.mana < F.cost ? "Pas assez de mana." : null;
+    }
     if (this.tool.a === "hand") {
       if (s.phase !== "run") return "La Main attendra l'ouverture des portes.";
       if (s.rg?.cdHand > 0) return `La Main reprend des forces (${Math.ceil(s.rg.cdHand)} s).`;
@@ -3360,12 +3451,13 @@ export class GameScene extends Phaser.Scene {
     const hz = t.a === "herse" && s.phase === "run" ? this.herseNear(wp.x, wp.y) : null;
     this.room!.send("dm", chest ? { a: "mimic", id: chest.id, x: chest.x, y: chest.y }
       : hz ? { a: "hlower", id: hz, x: wp.x, y: wp.y }
+      : t.a === "fist" ? { a: "fist", k: t.k, x: wp.x, y: wp.y, dx: this.swipe.x, dy: this.swipe.y }
       : { a: t.a, k: t.k, x: wp.x, y: wp.y, id: t.id });
-    this.onHand("place");
+    this.onHand(t.a === "fist" ? "slap" : "place");
     if (t.a === "throw") { this.tool = null; this.onToolChange(null); return; }   // la caisse est partie (pas de « drop »)
     // un sort = un clic ; un piège déplacé est reposé. Maj tenue : on garde en main ce qui se pose en série (mimique, meute, nid, herse…)
     const keep = (p.event as MouseEvent | undefined)?.shiftKey && (t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || t.a === "herse");
-    if (!keep && (t.a === "spell" || t.a === "hand" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || (t.a === "herse" && s.phase === "run"))) this.setTool(null);
+    if (!keep && (t.a === "spell" || t.a === "hand" || t.a === "fist" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || (t.a === "herse" && s.phase === "run"))) this.setTool(null);
   }
 
   // ── Effets (messages "fx" du serveur) ────────────────────────
@@ -4498,6 +4590,55 @@ export class GameScene extends Phaser.Scene {
           playFx(this, "ice", v.rx, v.ry + 14, { size: 44, depth: 16, speed: 0.8 });
           if (id === this.me) { this.flash(220, 160, 220, 255); this.shake(160, 0.004); }
         }
+        break;
+      }
+      // ── Gestes de la main du Maître (11/12) : Poing du ciel, Claque ──
+      case "punchwarn":
+        this.groundWarning(m.x, m.y, m.r, 0x9a6cff, m.d, "fill", "Un poing tombe du ciel : écartez-vous !");
+        this.fistFx(m, "punch");
+        play("rumble", m, 0.7);
+        break;
+      case "smackwarn":
+        this.groundWarning(m.x, m.y, m.r, 0xff90c0, m.d, "fill", "Claque !");
+        this.fistFx(m, "smack");
+        play("grab", m, 0.6);
+        break;
+      case "punch": {
+        playFx(this, "shockwave", m.x, m.y, { size: m.r * 2.4 * 64 / 112, alpha: 0.7, depth: 5 });
+        this.ring(m.x, m.y, m.r, 0xd8a0ff, 420);
+        this.ring(m.x, m.y, m.r * 1.6, 0x9a6cff, 600);
+        this.burst(m.x, m.y, 0x8a7a6a, 26, 300);
+        this.decal(m.x, m.y, 0x120a18, 2.2);
+        play("boom", m, 0.9); play("slap", m, 1);
+        const near = this.role === "dm" ? 1 : (() => { const me = this.heroes.get(this.me); return me ? Math.max(0, 1 - Math.hypot(me.rx - m.x, me.ry - m.y) / (m.r * 5)) : 0; })();
+        if (near > 0) this.shake(320, 0.012 * near + 0.003);
+        for (const id of m.ids ?? []) {
+          const v = this.heroes.get(id);
+          if (!v) continue;
+          this.floatText(v.rx, v.ry - 36, "Assommé !", "#d8b8ff", 16, 1100);
+          if (id === this.me) this.flash(200, 120, 60, 200);
+        }
+        this.onFist(m, "punch", true);
+        break;
+      }
+      case "smack": {
+        const dx = m.dx ?? 1, dy = m.dy ?? 0;
+        for (let i = 0; i < 10; i++) {
+          // traînée de poussière dans le sens du revers
+          const o = (Math.random() - 0.5) * m.r * 1.2, sx = m.x - dx * m.r * 0.6 - dy * o, sy = m.y - dy * m.r * 0.6 + dx * o;
+          const d = this.add.image(sx, sy, "spark").setTint(0xffd0e8).setDepth(26).setBlendMode(Phaser.BlendModes.ADD).setScale(0.5, 0.25).setRotation(Math.atan2(dy, dx));
+          this.tweens.add({ targets: d, x: sx + dx * (80 + Math.random() * 60), y: sy + dy * (80 + Math.random() * 60), alpha: 0, duration: 380, onComplete: () => d.destroy() });
+        }
+        this.burst(m.x, m.y, 0xc8b0a0, 12, 220);
+        play("slap", m, 1);
+        for (const id of m.ids ?? []) {
+          const v = this.heroes.get(id);
+          if (!v) continue;
+          this.floatText(v.rx, v.ry - 36, "Claque !", "#ffb0d0", 17, 1000);
+          if (id === this.me) { this.shake(260, 0.011); this.flash(160, 255, 120, 180); }
+        }
+        if (this.role === "dm") this.shake(160, 0.004);
+        this.onFist(m, "smack", true);
         break;
       }
       case "gustwarn": this.groundWarning(m.x, m.y, m.r, 0xe0e8f0, m.d, "swirl", "Bourrasque : écartez-vous !"); play("rumble", m, 0.6); break;
