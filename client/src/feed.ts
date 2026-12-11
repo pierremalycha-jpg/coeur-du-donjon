@@ -9,7 +9,7 @@
 // ─────────────────────────────────────────────────────────────
 import { play } from "./sfx";
 
-interface FeedMsg { k: "hit" | "pit" | "ko" | "frag" | "dmItem"; n: string; s?: string; v?: number; x?: number; y?: number; a?: string; st?: string; it?: string }
+interface FeedMsg { k: "hit" | "pit" | "ko" | "frag" | "dmItem" | "hunt"; n: string; s?: string; v?: number; x?: number; y?: number; a?: string; st?: string; it?: string }
 interface Line { el: HTMLElement; key: string; total: number; hits: number; t: number }
 
 const MAX = 6, MERGE_MS = 2500, LIFE_MS = 6500;
@@ -69,6 +69,11 @@ export function pushFeed(m: FeedMsg, dm: boolean) {
   }
   if (m.k === "ko") {
     add("", `${who} est K.O.${m.s ? ` <small>(${esc(m.s)})</small>` : ""}`, dm ? "good big" : "bad big", dm ? m : undefined);
+    return;
+  }
+  // traque (11/12) : la mana débordée du Maître lâche une meute sur un héros
+  if (m.k === "hunt") {
+    add("", dm ? `Ta mana déborde : une traque de ${m.v ?? 3} part chasser ${who}` : `Une traque est lâchée sur ${who} !`, dm ? "good big" : "bad big", dm ? m : undefined);
     return;
   }
   if (!dm) return;

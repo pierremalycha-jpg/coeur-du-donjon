@@ -21,6 +21,7 @@ dm.onMessage("mimics", () => {});
 await sleep(300);
 dm.send("start"); await sleep(400);
 dm.send("ready"); await sleep(300);
+dm.send("test", { hunt: false });   // la traque (11/12) fausserait le compte de la horde
 const s = dm.state;
 const grid = Grid.fromString(s.mapW, s.mapH, s.tiles.replace(/4/g, "1"));
 const park = { x: s.heart.x, y: s.heart.y + 70 };
