@@ -1218,11 +1218,11 @@ function updateHud() {
   if (cd.textContent !== n) { cd.textContent = n; if (n) replay(cd, "tick"); else cd.classList.remove("tick"); }
   // Boss : barre dédiée + cœur protégé tant qu'il est debout
   let boss: any = null;
-  s.monsters?.forEach((m: any) => { if (isBoss(m.kind)) boss = m; });
+  s.monsters?.forEach((m: any) => { if (isBoss(m.kind) && !(m.kind === "shade" && m.life > 0)) boss = m; });   // l'Ombre d'une Nuit noire ne protège pas le cœur
   const hb = document.querySelector(".bar.heart")!;
   hb.classList.toggle("shielded", !!boss);
   $("heart-txt").textContent = boss
-    ? `Cœur protégé par ${boss.kind === "boss" ? "le Gardien" : boss.kind === "lich" ? "la Liche" : "la Reine"} — ${Math.ceil(s.heart.hp)} / ${s.heart.maxHp}`
+    ? `Cœur protégé par ${boss.kind === "boss" ? "le Gardien" : boss.kind === "lich" ? "la Liche" : boss.kind === "shade" ? "l'Ombre" : "la Reine"} — ${Math.ceil(s.heart.hp)} / ${s.heart.maxHp}`
     : `Cœur du donjon — ${Math.ceil(s.heart.hp)} / ${s.heart.maxHp}`;
   renderObjective(s, !!boss, me?.role);
   renderInvasion(s, me?.role);

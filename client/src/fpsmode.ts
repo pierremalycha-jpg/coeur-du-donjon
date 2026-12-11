@@ -774,7 +774,7 @@ export class FpsMode {
     g.clearRect(0, 0, W, H);
     // lunette : coins noirs et grain léger
     const gr = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.7);
-    gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,8,2,.85)");
+    gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(0.8, "rgba(0,10,3,.7)"); gr.addColorStop(1, "rgba(0,6,2,1)");
     g.fillStyle = gr; g.fillRect(0, 0, W, H);
     g.fillStyle = "rgba(160,255,170,.035)";
     for (let i = 0; i < 90; i++) g.fillRect(Math.random() * W, Math.random() * H, 2, 2);
@@ -783,9 +783,9 @@ export class FpsMode {
     const wind = m.st === MST.WINDUP && m.atk === BATK.SLAM, rec = m.st === MST.RECOVER;
     const lift = wind ? 1 : 0;
     this.clawK = (this.clawK ?? 0) + ((rec ? 2 : lift) - (this.clawK ?? 0)) * Math.min(1, dt * (rec ? 22 : 10));
-    const ck = this.clawK, by = H + 40 * u - this.bobK * Math.abs(Math.sin(this.bobT)) * 14 * u;
-    this.claw(g, W * 0.18 + ck * W * 0.12, by - Math.min(1, ck) * 90 * u, 1.6 * u, 1, -0.2 + ck * 0.5);
-    this.claw(g, W * 0.82 - ck * W * 0.12, by - Math.min(1, ck) * 90 * u, 1.6 * u, -1, 0.2 - ck * 0.5);
+    const ck = this.clawK, by = H + 60 * u - this.bobK * Math.abs(Math.sin(this.bobT)) * 14 * u;
+    this.claw(g, W * 0.18 + ck * W * 0.12, by - Math.min(1, ck) * 120 * u, 2.4 * u, 1, -0.2 + ck * 0.5);
+    this.claw(g, W * 0.82 - ck * W * 0.12, by - Math.min(1, ck) * 120 * u, 2.4 * u, -1, 0.2 - ck * 0.5);
     // proies isolées : losange rouge au-dessus (l'Ombre sent la peur ; seules, ses griffes font bien plus mal)
     const kx = W / this.view!.W, ky = H / this.view!.H;
     for (const sp of sprites) {
@@ -993,7 +993,7 @@ export class FpsMode {
         const facing = Math.cos(wrap(m.dir - Math.atan2(cy - v.ry, cx - v.rx))) > -0.2;
         if (facing && d < 9 * TILE && lineOfSight(sc.grid!, cx, cy, v.rx, v.ry)) {
           const pulse = 0.75 + 0.25 * Math.sin(sc.time.now / 140 + seedOf(id));
-          out.push({ tex: eyesTex(), x: v.rx, y: v.ry, z: 0.78, size: 0.05, bright: true, alpha: pulse * Math.min(1, 1.4 - d / (9 * TILE)) });
+          out.push({ tex: eyesTex(), x: v.rx, y: v.ry, z: 0.78, size: 0.08, bright: true, farSee: true, alpha: pulse * Math.min(1, 1.4 - d / (9 * TILE)) });
         }
       }
       const sp = add(v.img, v.img.x, v.img.y + (m ? 0 : 0), {}, !!m);
@@ -1094,7 +1094,8 @@ export class FpsMode {
         if (melee && alive && dist < reach.range + (def?.radius ?? 12) && (Math.abs(rel) < reach.halfArc || dist < (def?.radius ?? 12) + HERO.radius + 4)) this.inReach = true;
         if (m.nem) sp.aura = 0xff8030;
         if (m.cry > 0) sp.aura = 0xff4020;
-        if (id === possessed) {
+        // incarnée, l'Ombre reste sans halo ni lueur : les héros ne la trahissent qu'à ses yeux
+        if (id === possessed && m.kind !== "shade") {
           sp.aura = 0x9a6cff;
           lights.push({ x: m.x, y: m.y, r: 3 * TILE, k: 0.5, color: 0xb090ff });
         }

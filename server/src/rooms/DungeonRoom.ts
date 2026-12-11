@@ -349,6 +349,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.cdSab === "number") this.state.rg.cdSab = m.cdSab;
       if (typeof m?.cdHand === "number") this.state.rg.cdHand = m.cdHand;
       if (typeof m?.cdNight === "number") this.state.rg.cdNight = m.cdNight;
+      if (typeof m?.night === "number" && this.state.rg.night > 0) this.state.rg.night = m.night;   // captures : prolonger la nuit
       if (m?.kickReady) this.hs.forEach((h) => { h.kickCd = 0; });
       if (typeof m?.handGrabCd === "number") this.state.monsters.forEach((mo, mid) => { const c = this.ms.get(mid); if (mo.kind === "hand" && c) c.grabCd = m.handGrabCd; });
       if (m?.wave && isNum(m.wave.x) && isNum(m.wave.y)) {
@@ -4682,15 +4683,18 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       * (!sc.shadeTmp && this.state.rg.night > 0 ? NIGHT.bossDmg : 1);
   }
 
-  /** Griffes : un arc devant l'Ombre. */
+  /** Griffes : la proie la plus proche dans l'arc devant l'Ombre (une seule : se grouper ne doit pas coûter double). */
   shadeClaw(m: Monster, sc: MonScratch, heroes: [string, Player][]) {
     const C = NIGHT.claw;
-    let n = 0;
+    let n = 0, best: [string, Player] | null = null, bd = Infinity;
     for (const [hid, h] of heroes) {
       const d = Math.hypot(h.x - m.x, h.y - m.y);
       if (d > C.reach + MONSTERS.shade.radius + HERO.radius) continue;
       if (d > MONSTERS.shade.radius + HERO.radius && angDiff(Math.atan2(h.y - m.y, h.x - m.x), sc.lock) > C.halfArc) continue;
-      const a = d > 1 ? Math.atan2(h.y - m.y, h.x - m.x) : sc.lock;
+      if (d < bd) { bd = d; best = [hid, h]; }
+    }
+    if (best) {
+      const [hid, h] = best, a = bd > 1 ? Math.atan2(h.y - m.y, h.x - m.x) : sc.lock;
       if (this.damageHero(hid, h, this.shadeDmg(m, sc, C.dmg, hid, h), Math.cos(a), Math.sin(a), C.knock, "L'Ombre") && h.role === "hero") n++;
     }
     if (n) this.dmXp(NIGHT.xp * n);

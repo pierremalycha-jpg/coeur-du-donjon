@@ -445,17 +445,17 @@ export const BOSS_INFO: Record<BossKind, { short: string; desc: string }> = {
  * qui s'achève si on la blesse assez (elle fuit), coût et recharge élevés.
  */
 export const NIGHT = {
-  cost: 90, cd: 120, cdDead: 170,
-  firstAt: 60,              // s après l'ouverture des portes avant la première nuit
+  cost: 100, cd: 120, cdDead: 180,   // réglages de l'agent d'équilibrage (11/12)
+  firstAt: 75,              // s après l'ouverture des portes avant la première nuit
   warn: 1.6,                // s d'annonce (les torches vacillent) avant le noir
   dur: 16,                  // s de nuit
-  vision: 0.24,             // vision des héros × (≈ 1,7 case autour d'eux)
+  vision: 0.30,             // vision des héros × (≈ 2 cases : on voit tout juste l'Ombre armer sa griffe)
   lanternVision: 0.45,      // … avec la Lanterne
   minDist: 6 * TILE,        // l'Ombre surgit hors de portée immédiate des héros
-  hp: 420, hpPerExtraHero: 0.5,
-  speed: 190,               // plus vive que tous les héros : on ne la distance pas, on lui fait face
-  claw: { windup: 0.28, cd: 0.7, reach: 42, halfArc: 0.95, dmg: 15, knock: 260, recover: 0.25 },
-  alone: { r: 3.5 * TILE, mult: 1.8, grouped: 0.7 },   // proie isolée ×1,8 ; héros épaulé ×0,7
+  hp: 600, hpPerExtraHero: 0.5,   // un duo niveau 15 la repousse en ~11 s sur 16 : une nuit sur deux
+  speed: 205,               // plus vive que tous les héros : on ne la distance pas, on lui fait face
+  claw: { windup: 0.35, cd: 0.75, reach: 42, halfArc: 0.95, dmg: 14, knock: 260, recover: 0.25 },
+  alone: { r: 3.5 * TILE, mult: 1.6, grouped: 0.6 },   // proie isolée ×1,8 ; héros épaulé ×0,7
   pounce: { windup: 0.4, cd: 4.5, dist: 4.5 * TILE, time: 0.3, dmg: 10, knock: 520 },
   kickStun: 1.2,            // un coup de pied l'étourdit (et annule son attaque)
   bossDmg: 1.25,            // le boss éveillé incarné de nuit frappe plus fort
