@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { defineRoom, defineServer } from "colyseus";
 import { DungeonRoom } from "./rooms/DungeonRoom";
+import { ArenaRoom } from "./rooms/ArenaRoom";
 import { mountAccountRoutes } from "./accounts";
 
 const port = Number(process.env.PORT ?? 2567);
@@ -12,7 +13,7 @@ const clientDist = path.resolve(here, "../../client/dist");
 
 const server = defineServer({
   greet: false,
-  rooms: { dungeon: defineRoom(DungeonRoom) },
+  rooms: { dungeon: defineRoom(DungeonRoom), arena: defineRoom(ArenaRoom) },
   express: (app) => {
     // En production, le serveur sert aussi le client compilé (un seul port à ouvrir).
     if (fs.existsSync(clientDist)) app.use(express.static(clientDist));
