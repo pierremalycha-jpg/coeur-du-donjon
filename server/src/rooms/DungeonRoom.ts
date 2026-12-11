@@ -2287,6 +2287,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.broadcast("fx", { t: "respawn", x: p.x, y: p.y });
   }
 
+  /** Portée de mêlée (×) : 1 hors arène, plus large en deathmatch (voir ArenaRoom). */
+  reachMult() { return 1; }
+
   heroAttack(id: string, p: Player, h: HeroScratch, aim: number) {
     const s = this.state;
     const cls = classOf(p.cls);
@@ -2317,6 +2320,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.broadcast("fx", { t: "swing", id, r: aim, f: finisher ? 1 : 0 });
 
     const reach = meleeReach(p.cls, p.perks);
+    reach.range *= this.reachMult();
     const inArc = (tx: number, ty: number, tr: number) => {
       const d = Math.hypot(tx - p.x, ty - p.y);
       if (d > reach.range + tr) return false;

@@ -13,7 +13,7 @@ import { tip } from "./tips";
 import Phaser from "phaser";
 import { KEYS, KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, WELL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, lineOfSight, tileInRect } from "../../shared/dungeon";
-import { DM_ITEMS, DM_ITEM_COLOR, isDmItem, type DmItem } from "../../shared/deathmatch";
+import { DMATCH, DM_ITEMS, DM_ITEM_COLOR, DM_MOVE, isDmItem, type DmItem } from "../../shared/deathmatch";
 import { doorShut, keyRoom } from "./landmarks";
 import { FpsView, SPRITE_K, EYE_H, setWallHeight, wallHeight, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
@@ -692,6 +692,7 @@ export class FpsMode {
     }
     const meP0 = s.players.get(sc.me);
     const reach = meleeReach(meP0?.cls ?? "warrior", meP0?.perks);
+    if (sc.arena) reach.range *= DMATCH.meleeReach;   // même portée que le serveur en arène
     const melee = classOf(meP0?.cls ?? "warrior").attack === "melee";
     let bestAim = 0.09;
     const near = (x: number, y: number, r = 14) => Math.abs(x - cx) < r * TILE && Math.abs(y - cy) < r * TILE;
@@ -751,6 +752,17 @@ export class FpsMode {
         label: ghost ? undefined : { name: p.alive ? p.name : `${p.name} — K.O.`, hp: p.alive ? Math.min(1, p.hp / Math.max(1, p.maxHp)) : -1, color: foe ? 0xff6a5a : HERO_COLORS[p.color % 4] },
       };
       out.push(sp);
+      // deathmatch, arme de mêlée : l'adversaire à portée de coup est marqué (cercle au sol + crochets du réticule),
+      // et un cercle pâle quand il est presque à portée — de quoi juger la distance en vue FPS
+      if (foe && melee && p.alive && !ghost && meP0?.alive) {
+        const dist = Math.hypot(v.rx - cx, v.ry - cy), rel = wrap(Math.atan2(v.ry - cy, v.rx - cx) - this.yaw);
+        const lim = reach.range + HERO.radius, high = Math.abs((p.z ?? 0) - (meP0.z ?? 0)) > DM_MOVE.hitH;
+        const facing = Math.abs(rel) < reach.halfArc || dist < 2 * HERO.radius + 6;
+        if (dist < lim && facing && !high) {
+          this.inReach = true;
+          decals.push({ x: v.rx, y: v.ry, r: 0.75 * TILE, color: 0xff3a2a, a: 0.55 });
+        } else if (dist < lim * 1.6 && Math.abs(rel) < 1.2) decals.push({ x: v.rx, y: v.ry, r: 0.75 * TILE, color: 0xffe0b0, a: 0.18 });
+      }
       const l = sc.heroLights.get(id);
       lights.push({ x: v.rx, y: v.ry, r: (l ? l.displayWidth / 2 : 3 * TILE), k: 0.45 });
     });
