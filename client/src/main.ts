@@ -41,6 +41,7 @@ import { installMinimap } from "./minimap";
 import { installDmWatch } from "./dmwatch";
 import { clearTips, installTips, resetTips } from "./tips";
 import { setSoloHandler } from "./solo";
+import { initArena, menuMode, onRoomJoined, onRoomLeft, inArena, renderArenaLobby, arenaHud, arenaFx, renderEnd as renderArenaEnd } from "./arena";
 import { faceFx, installFace, updateFace } from "./face";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -220,8 +221,10 @@ async function connect(mode: "create" | "join" | "solo", bots = 3) {
   const token = currentAccount()?.token;
   $("menu-msg").textContent = "Connexion…";
   try {
-    if (mode === "create") room = await client.create("dungeon", { name, token });
-    else if (mode === "solo") room = await client.create("dungeon", { name, token, solo: bots });
+    // deathmatch (11/12) : une salle « arena » ; en solo, des bots adversaires
+    const arena = menuMode() === "dm";
+    if (mode === "create") room = await client.create(arena ? "arena" : "dungeon", { name, token });
+    else if (mode === "solo") room = await client.create(arena ? "arena" : "dungeon", arena ? { name, token, bots } : { name, token, solo: bots });
     else {
       const inv = parseInvite(codeInput.value);
       if (!inv || !inv.code) { $("menu-msg").textContent = "Colle le lien d'invitation (ou le code) de la partie."; return; }
@@ -250,6 +253,7 @@ function onJoined(r: Room<any, any>) {
   $("room-code").textContent = r.roomId;
   void renderInvite(r.roomId);
   history.replaceState(null, "", `?code=${r.roomId}`);
+  onRoomJoined(r);
   scene.attach(r);
   r.onMessage("err", (m: any) => errorToast(m.m));
   r.onMessage("fx", (m: any) => onFx(m));
@@ -277,6 +281,7 @@ function onJoined(r: Room<any, any>) {
   r.onReconnect(() => { $("banner").classList.remove("show"); toast("Reconnecté !"); });
   r.onLeave(() => {
     room = null;
+    onRoomLeft();
     clearFeed(); clearTips();
     closeAll();
     scene.detach();
@@ -464,6 +469,11 @@ function renderLobby(s: any) {
   const st = go > 0 ? `Lancement dans ${Math.ceil(go)}…` : humans.length > 1 ? `${nReady}/${humans.length} prêts` + (canStart ? "" : " · il faut au moins un héros") : "";
   if ($("ready-status").textContent !== st) $("ready-status").textContent = st;
   const bk = (isBoss(s.bossKind) ? s.bossKind : "boss") as BossKind;
+  if (inArena()) {
+    renderArenaLobby(s);
+    $("btn-start").textContent = me?.ready ? "Pas prêt" : humans.length <= 1 ? "Lancer le combat" : "Prêt";
+    $<HTMLButtonElement>("btn-start").disabled = false;
+  }
   $("dm-choice").textContent = nd === 0 ? "" : `Le Maître a choisi : ${MONSTERS[bk].name} · ${isBiome(s.biomePick) ? BIOMES[s.biomePick as Biome].name : "lieu surprise"} · ${isDuration(s.minutes) ? s.minutes : DEFAULT_MINUTES} min`
     + (isDoctrine(s.doctrine) ? ` · doctrine ${DOCTRINES[s.doctrine as DoctrineKind].name} (faiblesse : ${DOCTRINES[s.doctrine as DoctrineKind].weak.toLowerCase()})` : "");
 }
@@ -741,6 +751,7 @@ function banner(html: string, ms = 2200, icon = "") {
 
 function onFx(m: any) {
   faceFx(m, room?.sessionId, room?.state.players.get(room.sessionId));
+  if (arenaFx(m, room?.sessionId ?? "")) return;
   if (m.t === "go") {
     banner("Les portes du donjon s'ouvrent !<small>Détruisez le cœur avant la fin du temps</small>", 2200, "ic-time");
     // la boucle clé → porte → levier, dite une fois en clair (09/12)
@@ -1166,7 +1177,8 @@ function updateHud() {
   if (s.phase !== lastPhase) {
     if (s.phase === "prep") {
       const lieu = isBiome(s.biome) ? BIOMES[s.biome as Biome].name : "";
-      if (me?.role === "dm") banner(`Prépare ton donjon !<small>Pose pièges et gardiens, puis ouvre les portes</small>`, 3500);
+      if (inArena()) banner(`Prépare-toi…<small>${lieu}</small>`, 2600);
+      else if (me?.role === "dm") banner(`Prépare ton donjon !<small>Pose pièges et gardiens, puis ouvre les portes</small>`, 3500);
       else {
         let who = "";
         s.players.forEach((p: any) => { if (p.role === "dm") who = `${p.name}, ${DM_RANKS[p.dmRank]?.title ?? "Maître"}`; });
@@ -1175,7 +1187,7 @@ function updateHud() {
       lastEnd = null; renderRenown();
       lastStats = null; renderBoard();
     }
-    if (s.phase === "end") showEnd(s);
+    if (s.phase === "end") { if (inArena()) renderArenaEnd(); else showEnd(s); }
     lastPhase = s.phase;
   }
 
@@ -1372,6 +1384,7 @@ function updateHud() {
       : s.dark > 0 ? `Ténèbres : ${Math.ceil(s.dark)} s` : "";
   }
   if (s.phase === "run" && $("banner").textContent?.startsWith("Le Maître du Donjon prépare")) $("banner").classList.remove("show");
+  arenaHud(s, me, room.sessionId);
 }
 
 // Équipement du héros : arme rare (+ niveau de forge), reliques, grimoire
@@ -1614,6 +1627,7 @@ function showEnd(s: any) {
 }
 
 setInterval(updateHud, 100);
+initArena({ room: () => room, banner, toast, setOrb });
 
 // ── Main du Maître : pose selon l'action en cours ──
 function handFrame() {

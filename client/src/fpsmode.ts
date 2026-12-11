@@ -13,8 +13,9 @@ import { tip } from "./tips";
 import Phaser from "phaser";
 import { KEYS, KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, WELL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, lineOfSight, tileInRect } from "../../shared/dungeon";
+import { DM_ITEMS, DM_ITEM_COLOR, isDmItem, type DmItem } from "../../shared/deathmatch";
 import { doorShut, keyRoom } from "./landmarks";
-import { FpsView, SPRITE_K, EYE_H, type Decal, type Sprite3D, type Tex } from "./fps";
+import { FpsView, SPRITE_K, EYE_H, setWallHeight, wallHeight, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
 import { objArt, FP_ART, artAttack, artDir, seedOf, artFp, artFpFrame, artDeath, artHurt, artHurtSide, artKick, artDown, KICK_ANIM_T } from "./art";
 import { fxZ } from "./vfx";
@@ -527,6 +528,7 @@ export class FpsMode {
       // chaque feu du lieu éclaire de sa couleur : torches et braseros (soufflés par les Ténèbres), cristaux et champignons (lueurs)
       view.noBars = new Set(sc.leverDoors.flatMap((d) => d.tiles));
       this.doorAnim.clear();
+      setWallHeight(sc.arena ? 2.6 : 1.5);
       view.setLevel(sc.grid!, sc.biome, s.seed ?? 1, [], sc.fpsSpecial, sc.lighting());
       view.setExit(this.exitTile());
       this.gridRef = sc.grid;
@@ -609,13 +611,23 @@ export class FpsMode {
     // Ténèbres du Maître : les torches s'éteignent en un instant et se rallument à la fin du sort
     view.setQuality(settings.aa && (!settings.fxAuto || sc.fxLimit >= 1), settings.glow && (!settings.fxAuto || sc.fxLimit >= 2));
     view.render(
-      { x: cx, y: cy, a: this.yaw + shx * 0.004 + this.kickY + tqY, bob: -shy, pitch: pitchPx, eye: dead ? Math.max(0.12, EYE_H - this.deadT * 1.6) : EYE_H + eyeBob },
+      { x: cx, y: cy, a: this.yaw + shx * 0.004 + this.kickY + tqY, bob: -shy, pitch: pitchPx, eye: dead ? Math.max(0.12, EYE_H - this.deadT * 1.6) : this.arenaEye(EYE_H + eyeBob, dt) },
       sprites,
       { vision: (sc.heroCanSeeR / 0.92) / TILE, t, lights, decals, dark: sc.darkK, exitPlanks: Math.ceil((s.barricade ?? 1) * 4 - 0.01), exitAlarm: this.scoutCount() > 0 },
     );
     this.drawWeapon(dt, meP, bob);
     view.present();
     this.drawHud(dt, sprites, dead);
+  }
+
+  /** Deathmatch : l'œil suit le saut (hauteur prédite) et descend quand on s'accroupit ou glisse. */
+  private crouchK = 0;
+  private arenaEye(eye: number, dt: number) {
+    const sc = this.sc;
+    if (!sc.arena) return eye;
+    const pose = sc.pred.pose ?? 0;
+    this.crouchK += ((pose ? 1 : 0) - this.crouchK) * Math.min(1, dt * 14);
+    return Math.min(wallHeight() - 0.18, eye + (sc.pred.z ?? 0) / TILE - this.crouchK * 0.3);
   }
 
   private compassY = 0;
@@ -667,7 +679,7 @@ export class FpsMode {
     if (this.aimSeen.size > 64) this.aimSeen.clear();
     this.bangs = []; this.threats = []; this.target = null; this.inReach = false; this.chestPts = []; this.beams = []; this.legendPts = [];
     // objectif du moment et chemin lumineux au sol (les petites lueurs filent vers l'objectif)
-    this.gi = s.phase === "run" ? this.guide.update(sc.grid!, s, cx, cy) : null;
+    this.gi = s.phase === "run" && !sc.arena ? this.guide.update(sc.grid!, s, cx, cy) : null;
     const gm = this.gi?.main;
     if (gm && settings.heroTrail && gm.trail.length) {
       const tt = sc.time.now / 1000;
@@ -724,12 +736,19 @@ export class FpsMode {
       if (!tex) return;
       // un allié collé à la caméra devient translucide (il ne bouche pas la vue)
       const close = Math.hypot(v.rx - cx, v.ry - cy) / TILE;
+      // deathmatch : un adversaire n'est pas un allié (jamais translucide de près), il saute, s'accroupit, peut être une Ombre
+      const foe = sc.arena;
+      const ghost = foe && (p.buffs?.get?.("dm_ghost") ?? 0) > 0 && !((p.buffs?.get?.("dm_reveal") ?? 0) > 0);
+      const sz0 = hd ? (hdd ? hdd.k : ha ? ha.k : 1.0) : tex.h * SPRITE_K;
       const sp: Sprite3D = {
-        tex, x: v.rx, y: v.ry, flip: hdd ? hdd.flip : hd ? false : flip, alpha: v.c.alpha * (close < 0.9 ? 0 : close < 1.8 ? 0.2 + 0.8 * (close - 0.9) / 0.9 : 1),
-        size: hd ? (hdd ? hdd.k : ha ? ha.k : 1.0) : tex.h * SPRITE_K,
+        tex, x: v.rx, y: v.ry, flip: hdd ? hdd.flip : hd ? false : flip,
+        alpha: ghost ? 0.1 : foe ? v.c.alpha : v.c.alpha * (close < 0.9 ? 0 : close < 1.8 ? 0.2 + 0.8 * (close - 0.9) / 0.9 : 1),
+        size: foe && p.pose ? sz0 * 0.72 : sz0,
+        ...(foe && (p.z ?? 0) > 0 ? { z: (p.z ?? 0) / TILE } : {}),
+        ...(foe && (p.buffs?.get?.("dm_rage") ?? 0) > 0 ? { edge: 0xff3030 } : foe && (p.buffs?.get?.("dm_shield") ?? 0) > 0 ? { edge: 0x60e0ff } : {}),
         ...(p.alive ? {} : { tint: 0x707070 }),
         ...(v.hurtT > 0.6 ? { flash: (v.hurtT - 0.6) * 2 } : {}),
-        label: { name: p.alive ? p.name : `${p.name} — K.O.`, hp: p.alive ? p.hp / Math.max(1, p.maxHp) : -1, color: HERO_COLORS[p.color % 4] },
+        label: ghost ? undefined : { name: p.alive ? p.name : `${p.name} — K.O.`, hp: p.alive ? Math.min(1, p.hp / Math.max(1, p.maxHp)) : -1, color: foe ? 0xff6a5a : HERO_COLORS[p.color % 4] },
       };
       out.push(sp);
       const l = sc.heroLights.get(id);
@@ -914,6 +933,17 @@ export class FpsMode {
     sc.pickups.forEach((img, pid) => {
       if (!img.name) img.name = pid;
       const pkS = s.pickups?.get(pid);
+      if (pkS && isDmItem(pkS.kind)) {
+        // deathmatch : objet qui tourne et flotte, halo et lumière de sa couleur (se repère de loin)
+        const tex = this.texOf(img);
+        if (!tex || !near(pkS.x, pkS.y)) return;
+        const tt = sc.time.now / 1000, big = !!DM_ITEMS[pkS.kind as DmItem].big, col = DM_ITEM_COLOR[pkS.kind as DmItem];
+        out.push({ tex, x: pkS.x, y: pkS.y, z: 0.22 + 0.06 * Math.sin(tt * 2.6 + pkS.x), size: big ? 0.5 : 0.36, lit: 1, bright: true, aura: col, flip: Math.sin(tt * 1.5 + pkS.y) < 0, wk: Math.max(0.15, Math.abs(Math.cos(tt * 1.5 + pkS.y))) });
+        lights.push({ x: pkS.x, y: pkS.y, r: (big ? 3.2 : 1.8) * TILE, k: big ? 0.7 : 0.45, color: lightTint(col) });
+        decals.push({ x: pkS.x, y: pkS.y, r: (big ? 0.7 : 0.45) * TILE, color: col, a: 0.25 });
+        if (big && near(pkS.x, pkS.y, 26)) this.beams.push({ x: pkS.x, y: pkS.y, cyan: pkS.kind === "dm_shield" });
+        return;
+      }
       if (pkS?.kind === "key") {
         // clé (09/12) : une vraie clé dorée qui tourne au-dessus d'un socle à couronne cyan, colonne de lumière cyan
         if (near(pkS.x, pkS.y, 26)) this.beams.push({ x: pkS.x, y: pkS.y, cyan: true });
@@ -1012,8 +1042,19 @@ export class FpsMode {
     });
     // Salles spéciales : fontaine, autel, leviers…
     sc.feats.forEach((v, id) => {
-      const sp = add(v.img);
       const f = s.features?.get(id);
+      if (f?.kind === "pad") {
+        // tremplin : une plaque lumineuse au sol, qui pulse, et des chevrons vers sa cible
+        if (!near(f.x, f.y)) return;
+        const tt = sc.time.now / 1000, k = 0.5 + 0.5 * Math.sin(tt * 5);
+        decals.push({ x: f.x, y: f.y, r: 0.55 * TILE, color: 0x50ffb0, a: 0.35 + 0.25 * k });
+        decals.push({ x: f.x, y: f.y, r: 0.3 * TILE, color: 0xd0fff0, a: 0.4 + 0.3 * k });
+        const ang = Math.atan2(f.ky - f.y, f.kx - f.x);
+        for (let i = 1; i <= 3; i++) { const d = (i + ((tt * 2) % 1)) * 0.45 * TILE; decals.push({ x: f.x + Math.cos(ang) * d, y: f.y + Math.sin(ang) * d, r: 5, color: 0x50ffb0, a: 0.5 * (1 - i / 4) }); }
+        lights.push({ x: f.x, y: f.y, r: 2.4 * TILE, k: 0.5 + 0.2 * k, color: 0x60ffc0 });
+        return;
+      }
+      const sp = add(v.img);
       if (sp && f?.kind === "lever") {
         // le socle de la vue de dessus (grande ombre) est remplacé par un levier dressé sur un piédestal
         out.splice(out.indexOf(sp), 1);

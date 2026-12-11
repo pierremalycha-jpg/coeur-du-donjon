@@ -108,7 +108,10 @@ export interface FpsFrame {
   exitAlarm?: boolean;
 }
 
-const WALL_H = 1.5;       // hauteur des murs (tuiles)
+let WALL_H = 1.5;         // hauteur des murs (tuiles)
+/** Deathmatch : murs plus hauts (on saute, les tremplins envoient en l'air). À appeler avant setLevel. */
+export function setWallHeight(h: number) { WALL_H = h; }
+export const wallHeight = () => WALL_H;
 /** Hauteur des yeux du héros (tuiles) : au niveau de ceux des monstres (~0,9 tuile de haut), plus de contre-plongée. */
 export const EYE_H = 0.74;
 const PLANE = 0.8;        // demi-largeur du plan caméra par défaut (≈ 77° de champ horizontal)

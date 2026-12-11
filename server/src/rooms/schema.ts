@@ -26,6 +26,17 @@ export const Player = schema({
   frozen: t.float32().default(0),         // s restantes de Gel (sort du Maître) : ni déplacement ni attaque
   held: t.float32().default(0),           // s restantes dans la poigne de la Main du Maître
   lastSeq: t.uint32().default(0),
+  // deathmatch (11/12) : saut, posture, glissade (doivent correspondre à HeroMotion)
+  z: t.float32().default(0),
+  vz: t.float32().default(0),
+  pose: t.uint8().default(0),             // 0 debout, 1 accroupi, 2 glissade
+  slideT: t.float32().default(0),
+  slideCd: t.float32().default(0),
+  frags: t.int16().default(0),            // éliminations (moins les chutes)
+  deaths: t.uint16().default(0),
+  armor: t.uint8().default(0),            // points d'armure
+  shield: t.float32().default(0),         // points de la bulle du Bouclier
+  buffs: t.map("float32"),                // buff temporaire → s restantes (DM_BUFFS)
   // combat / progression
   aim: t.float32().default(0),
   alive: t.boolean().default(true),
@@ -203,8 +214,19 @@ export const Reign = schema({
 }, "Reign");
 export type Reign = SchemaType<typeof Reign>;
 
+/** Deathmatch (11/12) : réglages et état d'une partie héros contre héros. */
+export const Match = schema({
+  on: t.boolean().default(false),          // la salle est une arène de deathmatch
+  fragLimit: t.uint8().default(15),
+  minutes: t.uint8().default(8),
+  bots: t.uint8().default(0),              // bots demandés au salon
+  leader: t.string().default(""),          // id du joueur en tête
+}, "Match");
+export type Match = SchemaType<typeof Match>;
+
 export const GameState = schema({
   phase: t.string().default("lobby"),
+  match: Match,
   timer: t.float32().default(0),
   winner: t.string().default(""),
   endWhy: t.string().default(""),          // heart | time | invasion

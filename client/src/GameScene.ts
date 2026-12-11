@@ -18,7 +18,8 @@ import { doorShut, keyRoom, leverDoorRuns, type DoorRun } from "./landmarks";
 import { lastFeedAt } from "./feed";
 import { PING_COLOR, PING_LABEL, PING_LIFE, pingAt, hex, type Ping } from "./ping";
 import { CHASM, FLOOR, GATE, Grid, LAVA, WALL, WATER, bfs, flameDir, nearChasm, ringField, tileInRect, type Rect } from "../../shared/dungeon";
-import { copyMotion, stepHero, type HeroInput, type HeroMotion } from "../../shared/movement";
+import { airGrid, copyMotion, stepHero, type HeroInput, type HeroMotion, type MoveOpts } from "../../shared/movement";
+import { DM_ITEMS, DM_ITEM_IDS, DM_ITEM_COLOR, isDmItem, type DmItem } from "../../shared/deathmatch";
 import { HERO_FRAMES, MON_FRAMES, heroTexKey, makeMapTexture, makeParallaxTextures, makeTerrainTextures, makeTextures, type MapDecor } from "./textures";
 import type { HeroDir } from "./pixelart";
 import { PIXEL_FONT } from "./fonts";
@@ -332,6 +333,8 @@ export class GameScene extends Phaser.Scene {
     for (const n of ITEM_ICONS) this.load.image(`it_${n}`, `/ui/items/${n}.png`);
     for (const p of GEAR_ICONS) this.load.image(`ui_${p}`, `/ui/${p}.png`);
     for (const n of ["open", "pinch", "slap", "cast", "fist"]) this.load.image(`hand_${n}`, `/ui/hand/${n}.png`);
+    // deathmatch : objets de la carte (PixelLab, 11/12)
+    for (const k of DM_ITEM_IDS) this.load.image(`dmi_${k}`, `/ui/dm/${k}.png`);
   }
 
   create() {
@@ -347,12 +350,14 @@ export class GameScene extends Phaser.Scene {
     this.keys = this.input.keyboard!.addKeys({
       w: K.W, z: K.Z, a: K.A, q: K.Q, s: K.S, d: K.D,
       up: K.UP, down: K.DOWN, left: K.LEFT, right: K.RIGHT,
-      space: K.SPACE, shift: K.SHIFT, e: K.E,
+      space: K.SPACE, shift: K.SHIFT, e: K.E, c: K.C, ctrl: K.CTRL,
     }, false) as Record<string, Phaser.Input.Keyboard.Key>;
     // Ne pas capturer les touches quand on écrit dans un champ du menu
     this.input.keyboard!.on("keydown", (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.tagName === "INPUT") return;
-      if (this.role === "hero" && (e.code === "Space" || e.key === "Shift")) this.wantDash = true;
+      // deathmatch : Espace saute, Maj esquive, C (ou Ctrl) s'accroupit / glisse
+      if (this.role === "hero" && (this.arena ? e.key === "Shift" : (e.code === "Space" || e.key === "Shift"))) this.wantDash = true;
+      if (this.arena && (e.code === "Space" || e.key === "Control")) e.preventDefault();
       if (this.role === "hero" && (e.key === "e" || e.key === "E")) this.wantSkill = true;
       if (this.role === "hero" && (e.key === "f" || e.key === "F") && !e.repeat) this.wantTome = true;
       if (this.role === "hero" && (e.key === "r" || e.key === "R") && !e.repeat) this.wantKick = true;
@@ -360,7 +365,7 @@ export class GameScene extends Phaser.Scene {
       if (this.role === "hero" && (e.key === "x" || e.key === "X")) this.fps.turnAround();
       if (this.role === "hero" && (e.key === "v" || e.key === "V")) this.fps.recenter();
       // C : passer de la vue à la première personne à la vue de dessus (regard à 360°) et inversement
-      if (this.role === "hero" && (e.key === "c" || e.key === "C")) {
+      if (this.role === "hero" && !this.arena && (e.key === "c" || e.key === "C")) {
         const toFps = settings.heroView !== "fps";
         setSetting("heroView", toFps ? "fps" : "top");
         if (toFps) this.fps.requestLock();   // un appui de touche autorise la capture : pas de clic perdu
@@ -485,6 +490,21 @@ export class GameScene extends Phaser.Scene {
   }
 
   get state(): any { return this.room?.state; }
+  /** Deathmatch (11/12) : la salle est une arène (héros contre héros). */
+  get arena(): boolean { return !!this.room?.state?.match?.on; }
+  private arenaOpts: { key: string; o: MoveOpts } | null = null;
+  /** Options de mouvement du deathmatch (tremplins, survol des gouffres, Célérité) ; undefined hors arène. */
+  moveOpts(): MoveOpts | undefined {
+    if (!this.arena || !this.grid) return undefined;
+    const s = this.state, key = `${s.seed}:${s.tiles.length}:${s.features?.size ?? 0}`;
+    if (this.arenaOpts?.key !== key) {
+      const pads: MoveOpts["pads"] = [];
+      s.features?.forEach((f: any) => { if (f.kind === "pad") pads.push({ x: f.x, y: f.y, tx: f.kx, ty: f.ky }); });
+      this.arenaOpts = { key, o: { pads, air: airGrid(this.grid) } };
+    }
+    const me = s.players.get(this.me);
+    return { ...this.arenaOpts.o, haste: (me?.buffs?.get?.("dm_haste") ?? 0) > 0 ? DM_ITEMS.dm_haste.v : 0 };
+  }
 
   togglePossess() {
     const s = this.state;
@@ -1288,7 +1308,7 @@ export class GameScene extends Phaser.Scene {
       const ox = this.pred.x, oy = this.pred.y;
       copyMotion(meP, this.pred);
       this.pending = this.pending.filter((i) => i.s > meP.lastSeq);
-      if (this.canMove(meP)) for (const inp of this.pending) stepHero(this.pred, inp, this.grid!);
+      if (this.canMove(meP)) { const o = this.moveOpts(); for (const inp of this.pending) stepHero(this.pred, inp, this.grid!, undefined, o); }
       const ex = ox - this.pred.x, ey = oy - this.pred.y;
       this.predPrevX -= ex; this.predPrevY -= ey;   // l'interpolation suit la correction (le lissage s'en charge)
       if (Math.hypot(ex, ey) < 48) { this.smoothX += ex; this.smoothY += ey; }
@@ -1335,6 +1355,7 @@ export class GameScene extends Phaser.Scene {
       const attack = ((!ranger && held) || this.bufAtk > 0) ? 1 : 0;
       press = false;
       const inp: HeroInput = { s: ++this.seq, mx, my, d: this.bufDash > 0 ? 1 : 0, a: attack, k: this.bufSkill > 0 ? 1 : 0, q: this.wantTome ? 1 : 0, r: aim };
+      if (this.arena) { inp.j = k.space.isDown ? 1 : 0; inp.cr = k.c.isDown || k.ctrl.isDown ? 1 : 0; }
       this.bufDash -= INPUT_DT; this.bufAtk -= INPUT_DT; this.bufSkill -= INPUT_DT;
       this.localKickCd = Math.max(0, this.localKickCd - INPUT_DT);
       if (this.wantKick && this.localKickCd <= 0 && this.canMove(meP) && this.pred.frozen <= 0 && !(meP.held > 0)) {
@@ -1360,7 +1381,7 @@ export class GameScene extends Phaser.Scene {
       this.predPrevX = this.pred.x; this.predPrevY = this.pred.y;
       if (this.canMove(meP)) {
         const ice = this.pred.frozen > 0, dashing = this.pred.dashT > 0;
-        stepHero(this.pred, inp, this.grid!);
+        stepHero(this.pred, inp, this.grid!, undefined, this.moveOpts());
         if (!dashing && this.pred.dashT > 0) this.bufDash = 0;   // l'esquive est partie
         if (attack && this.localAtkCd <= 0 && !ice) { this.localSwing(aim, meP); this.bufAtk = 0; }
       }
@@ -2227,6 +2248,16 @@ export class GameScene extends Phaser.Scene {
           img.once("destroy", () => { stand.destroy(); aura.destroy(); ring.destroy(); });
           return img;
         }
+        if (isDmItem(p.kind)) {
+          // deathmatch : l'objet flotte au-dessus d'un halo de sa couleur
+          const col = DM_ITEM_COLOR[p.kind as DmItem];
+          const aura = this.add.image(p.x, p.y, "glow_w").setDepth(3.8).setBlendMode(Phaser.BlendModes.ADD).setTint(col).setScale(DM_ITEMS[p.kind as DmItem].big ? 1.4 : 0.9).setAlpha(0.6);
+          const img = this.add.image(p.x, p.y - 6, `dmi_${p.kind}`).setDepth(4.1);
+          img.setScale((DM_ITEMS[p.kind as DmItem].big ? 30 : 22) / img.height);
+          (img as any).dmAura = aura;
+          img.once("destroy", () => aura.destroy());
+          return img;
+        }
         const img = this.add.image(p.x, p.y, p.kind === "potion" || orb ? "potion" : "chest").setDepth(4);
         if (orb) img.setTint(0xff3048).setScale(0.75);   // orbe de vie : petite fiole rouge vif
         if (p.kind === "chest_gold") img.setTint(0xffe080).setScale(1.12);   // coffre de la salle au trésor : objet rare
@@ -2239,6 +2270,12 @@ export class GameScene extends Phaser.Scene {
           img.y = p.y - 10 + k * 2.5; img.setVisible(vis); st.setVisible(vis); (img as any).ring?.setVisible(vis);
           au.setVisible(vis).setScale(1.3 + 0.2 * k).setAlpha(0.55 + 0.2 * k);
           if (vis && Math.random() < dt * 6) this.ember(p.x + (Math.random() - 0.5) * 10, p.y - 6, 0x8fe6ff, 30);
+          return;
+        }
+        if (isDmItem(p.kind)) {
+          const k = Math.sin(this.time.now / 260 + p.x);
+          img.y = p.y - 6 + k * 2.5;
+          (img as any).dmAura?.setScale((DM_ITEMS[p.kind as DmItem].big ? 1.4 : 0.9) + 0.12 * k);
           return;
         }
         if (p.kind === "potion" || p.kind === "orb" || p.kind === "item") img.y = p.y + Math.sin(this.time.now / 250) * 2;
@@ -2446,10 +2483,21 @@ export class GameScene extends Phaser.Scene {
           g.fillStyle(0x7fd0ff, 1).fillEllipse(14, 16, 8, 4);
           g.generateTexture("well", 32, 32); g.destroy();
         }
-        const img = this.add.image(f.x, f.y - (treasure ? 0 : 6), treasure ? "gold" : icon ? `it_${f.kind}` : f.kind === "lever" ? "lever_base" : f.kind).setDepth(treasure ? 3 : 12);
+        if (f.kind === "pad" && !this.textures.exists("pad")) {
+          // tremplin (deathmatch) : plaque runique verte, chevrons vers sa cible
+          const g = this.make.graphics({ x: 0, y: 0 }, false);
+          g.fillStyle(0x000000, 0.4).fillEllipse(16, 18, 30, 16);
+          g.fillStyle(0x3a4a44, 1).fillCircle(16, 16, 13);
+          g.fillStyle(0x50ffb0, 1).fillCircle(16, 16, 9);
+          g.fillStyle(0xd0fff0, 1).fillCircle(16, 16, 4);
+          g.lineStyle(2, 0x1a2420, 1).strokeCircle(16, 16, 13);
+          g.generateTexture("pad", 32, 32); g.destroy();
+        }
+        const img = this.add.image(f.x, f.y - (treasure || f.kind === "pad" ? 0 : 6), treasure ? "gold" : icon ? `it_${f.kind}` : f.kind === "lever" ? "lever_base" : f.kind).setDepth(treasure ? 3 : 12);
         if (f.kind === "lever") img.setScale(1.5);
         if (icon) img.setScale(f.kind === "prison" ? 0.56 : 0.48);
-        const GLOW: Record<string, number> = { well: 0x4f9fff, fountain: 0x60c0ff, altar: 0xb060ff, library: 0xa070ff, forge: 0xff8030, prison: 0x9fb8d0, lever: 0xffd040 };
+        if (f.kind === "pad") img.setDepth(2.5);
+        const GLOW: Record<string, number> = { pad: 0x50ffb0, well: 0x4f9fff, fountain: 0x60c0ff, altar: 0xb060ff, library: 0xa070ff, forge: 0xff8030, prison: 0x9fb8d0, lever: 0xffd040 };
         const glow = this.add.image(f.x, f.y - 10, "glow").setDepth(11).setBlendMode(Phaser.BlendModes.ADD)
           .setTint(GLOW[f.kind] ?? 0xffd060).setScale(treasure ? 3.2 : 2.2);
         const g = this.add.graphics().setDepth(2);
@@ -2464,7 +2512,7 @@ export class GameScene extends Phaser.Scene {
             deco.push(this.add.image(tx * TILE, ty * TILE, "gold").setDepth(3).setScale(0.7 + Math.random() * 0.4).setFlipX(Math.random() < 0.5));
           }
         }
-        const NAMES: Record<string, string> = { well: "Puits de mana", fountain: "Fontaine de soin", altar: "Épreuve", treasure: "Salle au trésor", library: "Bibliothèque", forge: "Forge", prison: "Prison", lever: "Levier" };
+        const NAMES: Record<string, string> = { pad: "Tremplin", well: "Puits de mana", fountain: "Fontaine de soin", altar: "Épreuve", treasure: "Salle au trésor", library: "Bibliothèque", forge: "Forge", prison: "Prison", lever: "Levier" };
         const name = NAMES[f.kind] ?? f.kind;
         const label = this.add.text(f.x, f.y - 40, name, {
           fontFamily: PIXEL_FONT, fontSize: "11px", color: "#e8dcc0", stroke: "#000", strokeThickness: 3, resolution: 2,

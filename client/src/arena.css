@@ -1,0 +1,87 @@
+/* ── Deathmatch (11/12) : menu, salon, HUD ─────────────────── */
+
+/* Menu : choix du mode */
+.mode-box { position: relative; z-index: 3; width: min(340px, 30vw); margin: 1vh 0 -0.4vh; animation: rise-in .6s ease-out .3s both; }
+body:not([data-screen="menu"]) .mode-box { display: none; }
+.mode-pick { display: flex; gap: 0; margin-bottom: 2px; border: 1px solid rgba(232, 200, 140, .35); border-radius: 6px; overflow: hidden; background: rgba(10, 6, 14, .55); }
+.mode-pick .mode { flex: 1; margin: 0; border: 0; border-radius: 0; padding: 9px 10px; background: transparent; color: #b8a890; font-size: 14px; letter-spacing: .02em; cursor: pointer; box-shadow: none; }
+.mode-pick .mode + .mode { border-left: 1px solid rgba(232, 200, 140, .25); }
+.mode-pick .mode:hover { color: #f0e0c0; background: rgba(255, 220, 160, .06); }
+.mode-pick .mode.sel { color: #fff1d0; background: linear-gradient(180deg, rgba(200, 80, 140, .45), rgba(90, 30, 80, .55)); text-shadow: 0 0 8px rgba(255, 120, 200, .6); }
+body[data-menu-mode="dm"] .mode-pick .mode.sel { background: linear-gradient(180deg, rgba(220, 60, 40, .55), rgba(110, 20, 20, .6)); text-shadow: 0 0 8px rgba(255, 100, 60, .7); }
+.mode-desc { margin: 4px 0 0; min-height: 2.6em; font-size: 12px; line-height: 1.3; color: #c8b8a0; opacity: .85; text-align: center; text-shadow: 0 1px 2px #000; }
+
+/* Salon de l'arène : pas de camp du Maître, des réglages de combat */
+.role-panel.for-arena { display: none; }
+body[data-game="arena"] .role-panel.for-arena { display: flex; flex-direction: column; gap: 8px; }
+body[data-game="arena"] .team.dm, body[data-game="arena"] #btn-hero, body[data-game="arena"] .undecided,
+body[data-game="arena"] #dm-choice, body[data-game="arena"] .role-panel.for-none { display: none !important; }
+body[data-game="arena"] .teams { grid-template-columns: 1fr; }
+body[data-game="arena"] .team.heroes h3 small { display: none; }
+body[data-game="arena"] .team.heroes h3::after { content: " — chacun pour soi"; font-size: 12px; opacity: .7; }
+
+/* HUD : ce qui n'a pas de sens en deathmatch disparaît */
+body[data-game="arena"] .bar.heart, body[data-game="arena"] #boss-bar, body[data-game="arena"] #objective,
+body[data-game="arena"] #invasion, body[data-game="arena"] #team, body[data-game="arena"] #hh-perks,
+body[data-game="arena"] #hh-gear, body[data-game="arena"] #perk-pick, body[data-game="arena"] #loot-card { display: none !important; }
+#dm-board, #dm-me, #dm-buffs, #dm-respawn, #hitmark { display: none; }
+body[data-game="arena"][data-screen="game"]:not([data-phase="lobby"]) #dm-board,
+body[data-game="arena"][data-screen="game"]:not([data-phase="lobby"]) #dm-me,
+body[data-game="arena"][data-screen="game"]:not([data-phase="lobby"]) #dm-buffs,
+body[data-game="arena"][data-screen="game"]:not([data-phase="lobby"]) #dm-respawn,
+body[data-game="arena"][data-screen="game"]:not([data-phase="lobby"]) #hitmark { display: block; }
+
+#dm-board { position: absolute; top: 10px; left: 10px; z-index: 25; margin: 0; padding: 4px 0; width: 210px; list-style: none; pointer-events: none;
+  background: rgba(10, 6, 12, .55); border: 1px solid rgba(232, 200, 140, .2); border-radius: 4px; font-size: 12px; }
+#dm-board li { display: grid; grid-template-columns: 1fr 26px 26px; gap: 4px; padding: 2px 8px; color: #d8ccb8; }
+#dm-board li span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#dm-board li small { opacity: .55; font-size: 10px; }
+#dm-board li b, #dm-board li i { text-align: right; font-style: normal; }
+#dm-board li b { color: #ffd890; }
+#dm-board li i { opacity: .6; }
+#dm-board li.head { font-size: 10.5px; opacity: .7; border-bottom: 1px solid rgba(232, 200, 140, .15); padding-bottom: 3px; margin-bottom: 2px; }
+#dm-board li.me { background: rgba(255, 200, 120, .14); color: #fff2d8; }
+#dm-board li.dead { opacity: .5; }
+
+#dm-me { position: absolute; top: 42px; left: 50%; transform: translateX(-50%); z-index: 25; pointer-events: none; text-align: center;
+  font-size: 15px; color: #e8dcc8; text-shadow: 0 2px 3px #000; white-space: nowrap; }
+#dm-me b { font-size: 30px; color: #ffd27a; text-shadow: 0 0 10px rgba(255, 160, 60, .6), 0 2px 3px #000; }
+#dm-me small { font-size: 15px; opacity: .7; }
+#dm-me em { font-style: normal; margin: 0 8px; color: #ff9a7a; }
+#dm-me span { opacity: .8; font-size: 13px; }
+
+#dm-buffs { position: absolute; left: 50%; bottom: 128px; transform: translateX(-50%); z-index: 25; pointer-events: none; }
+#dm-buffs .buff { display: inline-block; position: relative; width: 42px; height: 42px; margin: 0 3px; border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--c) 35%, transparent), rgba(0, 0, 0, .55) 70%); border: 2px solid var(--c);
+  box-shadow: 0 0 12px var(--c); }
+#dm-buffs .buff img { width: 34px; height: 34px; margin: 2px; image-rendering: pixelated; }
+#dm-buffs .buff b { position: absolute; right: -4px; bottom: -6px; font-size: 13px; color: #fff; text-shadow: 0 1px 2px #000, 0 0 4px #000; }
+#dm-buffs .buff.ending { animation: dm-blink .35s steps(2) infinite; }
+@keyframes dm-blink { 50% { opacity: .35; } }
+
+#dm-respawn { position: absolute; top: 62%; left: 50%; transform: translateX(-50%); z-index: 26; pointer-events: none; font-size: 20px; color: #ffd8c8; text-shadow: 0 2px 4px #000; }
+
+/* Marqueur de touche : une croix qui s'ouvre au centre (rouge à l'élimination) */
+#hitmark { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; z-index: 27; pointer-events: none; opacity: 0; }
+#hitmark::before, #hitmark::after { content: ""; position: absolute; left: 50%; top: 50%; width: 30px; height: 3px; margin: -1.5px 0 0 -15px; background:
+  linear-gradient(90deg, #fff 0 9px, transparent 9px 21px, #fff 21px); box-shadow: 0 0 3px #000; }
+#hitmark::before { transform: rotate(45deg); } #hitmark::after { transform: rotate(-45deg); }
+#hitmark.kill::before, #hitmark.kill::after { background: linear-gradient(90deg, #ff3a30 0 9px, transparent 9px 21px, #ff3a30 21px); }
+#hitmark.on { animation: dm-hit .28s ease-out; }
+#hitmark.kill.on { animation: dm-hit .5s ease-out; }
+@keyframes dm-hit { 0% { opacity: 1; transform: scale(.8); } 100% { opacity: 0; transform: scale(1.35); } }
+
+/* État : bouclier, surplus de PV, Rage, Ombre */
+#hh-hp-txt i.sh { font-style: normal; color: #70ecff; font-size: .8em; }
+body[data-game="arena"].dm-over .orb.hp .orb-liquid { filter: hue-rotate(-30deg) saturate(1.5) brightness(1.2); }
+body[data-game="arena"].dm-rage #vignette { box-shadow: inset 0 0 120px rgba(255, 40, 20, .45); }
+body[data-game="arena"].dm-ghost #vignette { box-shadow: inset 0 0 140px rgba(120, 60, 220, .55); }
+body[data-game="arena"] .orb.xp .orb-liquid { filter: hue-rotate(170deg) saturate(.5) brightness(1.3); }
+
+/* Fin de partie */
+table.dm-end { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0; }
+table.dm-end th { font-weight: normal; font-size: 11px; opacity: .65; text-align: left; padding: 3px 6px; }
+table.dm-end td { padding: 4px 6px; border-top: 1px solid rgba(232, 200, 140, .12); }
+table.dm-end tr.me td { background: rgba(255, 200, 120, .12); color: #fff2d8; }
+table.dm-end td small { opacity: .6; }
+.dm-end-sub { font-size: 12px; opacity: .7; margin: 4px 0 0; }

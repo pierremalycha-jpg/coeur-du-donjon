@@ -9,7 +9,7 @@
 // ─────────────────────────────────────────────────────────────
 import { play } from "./sfx";
 
-interface FeedMsg { k: "hit" | "pit" | "ko"; n: string; s?: string; v?: number; x?: number; y?: number }
+interface FeedMsg { k: "hit" | "pit" | "ko" | "frag" | "dmItem"; n: string; s?: string; v?: number; x?: number; y?: number; a?: string; st?: string; it?: string }
 interface Line { el: HTMLElement; key: string; total: number; hits: number; t: number }
 
 const MAX = 6, MERGE_MS = 2500, LIFE_MS = 6500;
@@ -57,6 +57,16 @@ function add(key: string, html: string, cls: string, at?: { x?: number; y?: numb
 /** Un message « feed » du serveur. dm : ce joueur est le Maître (il voit aussi les coups de ses pièges). */
 export function pushFeed(m: FeedMsg, dm: boolean) {
   const now = performance.now(), who = `<b>${esc(m.n)}</b>`;
+  // deathmatch (11/12) : « A [arme] B », séries, gros objets ramassés
+  if (m.k === "frag") {
+    add("", m.a ? `<b>${esc(m.a)}</b> <small>[${esc(m.s ?? "")}]</small> ${who}${m.st ? ` <span class="v">${esc(m.st)} !</span>` : ""}` : `${who} <small>(${esc(m.s ?? "")})</small> −1`, m.st ? "bad big" : "bad");
+    return;
+  }
+  if (m.k === "dmItem") {
+    const NAMES: Record<string, string> = { dm_rage: "la Rage", dm_mega: "un Cœur de vie", dm_shield: "le Bouclier" };
+    add("", `${who} prend ${NAMES[m.it ?? ""] ?? "un objet"}`, m.it === "dm_rage" ? "bad big" : "good");
+    return;
+  }
   if (m.k === "ko") {
     add("", `${who} est K.O.${m.s ? ` <small>(${esc(m.s)})</small>` : ""}`, dm ? "good big" : "bad big", dm ? m : undefined);
     return;
