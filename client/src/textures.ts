@@ -73,6 +73,14 @@ export function makeTextures(scene: Phaser.Scene) {
     const hd = monHD(k, f);
     pixTex(scene, `mon_${k}${f ? `_${f}` : ""}`, hd ?? rasterize(g, PAL, { shadow: 0.8 }), hd ? 1 : 2);
   });
+  // L'Ombre (11/12) : repli tant que son pixel art n'est pas chargé, le pillard noyé d'ombre violette
+  for (let f = 0; f < MON_FRAMES; f++) {
+    const src = monHD("scout", f);
+    if (!src) continue;
+    const d = new Uint8ClampedArray(src.data);
+    for (let i = 0; i < d.length; i += 4) { const l = (d[i] + d[i + 1] + d[i + 2]) / 3; d[i] = 20 + l * 0.18; d[i + 1] = 12 + l * 0.1; d[i + 2] = 30 + l * 0.25; }
+    pixTex(scene, `mon_shade${f ? `_${f}` : ""}`, { w: src.w, h: src.h, data: d }, 1);
+  }
   // Champions (mini-boss du Maître) : le monstre d'origine, recoloré et couronné
   for (const k of CHAMP_IDS) for (let f = 0; f < MON_FRAMES; f++) {
     const img = champImage(k, f);

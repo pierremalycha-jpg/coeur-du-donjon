@@ -11,7 +11,7 @@
 // ─────────────────────────────────────────────────────────────
 import { tip } from "./tips";
 import Phaser from "phaser";
-import { KEYS, KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, WELL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
+import { NIGHT, KEYS, KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, WELL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, lineOfSight, tileInRect } from "../../shared/dungeon";
 import { DMATCH, DM_ITEMS, DM_ITEM_COLOR, DM_MOVE, isDmItem, type DmItem } from "../../shared/deathmatch";
 import { doorShut, keyRoom } from "./landmarks";
@@ -82,6 +82,18 @@ function texTint(t: Tex) {
   c = n ? (Math.round(r / n) << 16) | (Math.round(g / n) << 8) | Math.round(b / n) : 0xffffff;
   texTints.set(t, c);
   return c;
+}
+
+/** Yeux de l'Ombre (deux points pâles), visibles dans le noir. */
+let EYES: Tex | null = null;
+function eyesTex(): Tex {
+  if (EYES) return EYES;
+  const w = 9, h = 2, px = new Uint32Array(w * h);
+  const on = (x: number, y: number, c: number) => { px[y * w + x] = c; };
+  const hot = 0xfffff4d8, mid = 0xffffd890;   // ABGR : blanc bleuté, cyan pâle
+  for (const x0 of [0, 6]) { on(x0, 0, mid); on(x0 + 1, 0, hot); on(x0 + 2, 0, mid); on(x0 + 1, 1, mid); }
+  EYES = { w, h, px };
+  return EYES;
 }
 
 export class FpsMode {
@@ -202,9 +214,9 @@ export class FpsMode {
       this.requestLock();
     });
     // bouton gauche suivi à part : Phaser ne voit pas toujours le relâchement quand la souris est capturée
-    document.addEventListener("mousedown", (e) => { if (e.button === 0) this.btnDown = true; });
-    document.addEventListener("mouseup", (e) => { if (e.button === 0) this.btnDown = false; });
-    window.addEventListener("blur", () => { this.btnDown = false; });
+    document.addEventListener("mousedown", (e) => { if (e.button === 0) this.btnDown = true; if (e.button === 2) this.btnRight = true; });
+    document.addEventListener("mouseup", (e) => { if (e.button === 0) this.btnDown = false; if (e.button === 2) this.btnRight = false; });
+    window.addEventListener("blur", () => { this.btnDown = false; this.btnRight = false; });
     // « Reprendre » dans la pause : on recapture la souris tout de suite (sans second clic)
     document.addEventListener("click", (e) => {
       const t = e.target as HTMLElement | null;
@@ -235,15 +247,37 @@ export class FpsMode {
 
   get wanted() {
     const sc = this.sc;
-    return sc.role === "hero" && settings.heroView === "fps" && !!sc.grid;
+    return (sc.role === "hero" && settings.heroView === "fps" || this.stalkWanted) && !!sc.grid;
   }
+  /** Bouton droit maintenu (bond de l'Ombre). */
+  btnRight = false;
+  /**
+   * Nuit noire (11/12, choix de Pierre) : le Maître voit par les yeux de l'Ombre qu'il pilote, à la première personne,
+   * en vision nocturne (verdâtre, héros en silhouettes blanches « chaudes »).
+   */
+  get stalkWanted() {
+    const sc = this.sc, s = sc.state;
+    if (sc.role !== "dm" || !s?.possessed || (s.rg?.night ?? 0) <= 0) return false;
+    return s.monsters?.get(s.possessId)?.kind === "shade";
+  }
+  /** La vue active est celle de l'Ombre (Maître). */
+  stalk = false;
+  private stalkPrev: { x: number; y: number } | null = null;
 
   // ── Activation ─────────────────────────────────────────────
   private activate() {
     this.active = true;
+    this.stalk = this.sc.role === "dm";
     this.rebuildView();
     this.sc.cameras.main.setVisible(false);
     document.body.classList.add("fps");
+    if (this.stalk) {
+      document.body.classList.add("stalk");
+      const s = this.sc.state, m = s.monsters.get(s.possessId);
+      this.yaw = m ? m.dir : 0; this.pitch = 0; this.stalkPrev = null;
+      this.requestLock();
+      return;
+    }
     // on garde la direction de la vue de dessus (dernière visée, sinon l'orientation du héros)
     const sc = this.sc, last = sc.pending[sc.pending.length - 1] as any;
     const v = sc.heroes.get(sc.me);
@@ -268,7 +302,8 @@ export class FpsMode {
     this.hud?.remove(); this.hud = undefined;
     this.levelKey = "";
     this.sc.cameras.main.setVisible(true);
-    document.body.classList.remove("fps");
+    document.body.classList.remove("fps", "stalk");
+    this.stalk = false;
     if (this.locked && !keepLock) { this.expectUnlock = true; document.exitPointerLock(); }
   }
   private rebuildView() {
@@ -276,6 +311,8 @@ export class FpsMode {
     this.view?.destroy();
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.view = new FpsView(parent, Math.round(LOW_H * Math.min(2.4, Math.max(1, aspect))), LOW_H);
+    // vision nocturne de l'Ombre : image verdâtre, les silhouettes « chaudes » (héros, en blanc plein) ressortent
+    if (this.stalk) this.view.canvas.style.filter = "grayscale(1) sepia(1) hue-rotate(55deg) saturate(2.6) brightness(1.18) contrast(1.15)";
     this.levelKey = ""; this.gridRef = null;
     if (!this.hud) {
       this.hud = document.createElement("canvas");
@@ -349,7 +386,9 @@ export class FpsMode {
   private sightRange() {
     const sc = this.sc, vis = (sc.heroCanSeeR / 0.92) / TILE, dk = Math.max(0, Math.min(1, sc.darkK ?? 0));
     const k = sc.arena ? SIGHT.arena : SIGHT.dungeon;
-    return { far: vis * k.far, amb: k.amb * (1 - 0.8 * dk) };
+    // Nuit noire : la pénombre disparaît presque, seule la lanterne (réduite) perce le noir
+    const nk = Math.max(0, Math.min(1, sc.nightK ?? 0));
+    return { far: vis * k.far * (1 - 0.55 * nk), amb: k.amb * (1 - 0.8 * dk) * (1 - 0.9 * nk) };
   }
   /** Notre coup a touché : croix sur le réticule, arme qui marque un temps d'arrêt puis recule, éclats sur la cible. */
   onHitConfirm(crit: boolean, x?: number, y?: number, dx = 0, dy = 0, foe = false) {
@@ -549,6 +588,7 @@ export class FpsMode {
   frame(dt: number) {
     if (this.wanted !== this.active) { if (this.wanted) this.activate(); else this.deactivate(); }
     if (!this.active || !this.view) return;
+    if (this.stalk) { this.stalkFrame(dt); return; }
     const sc = this.sc, s = sc.state, view = this.view;
     // libère la souris pour les menus et les choix d'amélioration
     if (this.locked && this.isBlocked()) { this.expectUnlock = true; document.exitPointerLock(); }
@@ -651,6 +691,132 @@ export class FpsMode {
     this.drawHud(dt, sprites, dead);
   }
 
+  // ── Nuit noire : vue de l'Ombre pilotée par le Maître ─────────
+  private stalkFrame(dt: number) {
+    const sc = this.sc, s = sc.state, view = this.view!;
+    if (this.locked && this.isBlocked()) { this.expectUnlock = true; document.exitPointerLock(); }
+    if (sc.mapKey !== this.levelKey) {
+      this.levelKey = sc.mapKey;
+      view.noBars = new Set(sc.leverDoors.flatMap((d) => d.tiles));
+      this.doorAnim.clear();
+      setWallHeight(sc.arena ? 2.6 : 1.5);
+      view.setLevel(sc.grid!, sc.biome, s.seed ?? 1, [], sc.fpsSpecial, sc.lighting());
+      view.setExit(this.exitTile());
+      this.gridRef = sc.grid;
+    } else if (sc.grid !== this.gridRef) { view.setGrid(sc.grid!); this.gridRef = sc.grid; }
+    const m = s.monsters.get(s.possessId), v = sc.monsters.get(s.possessId);
+    if (!m) return;
+    const cx = v ? v.rx : m.x, cy = v ? v.ry : m.y;
+    // balancement de la course (plus marqué que celui des héros : une bête qui chasse)
+    const pv = this.stalkPrev, sp = pv && dt > 0 ? Math.hypot(cx - pv.x, cy - pv.y) / dt : 0;
+    this.stalkPrev = { x: cx, y: cy };
+    this.bobK += (Math.min(1, sp / NIGHT.speed) - this.bobK) * Math.min(1, dt * 10);
+    this.bobT += dt * 11;
+    const eyeBob = -(1 - Math.abs(Math.sin(this.bobT))) * 0.035 * this.bobK * Math.min(1, settings.shake + 0.35);
+    // bond : la vue plonge vers l'avant
+    const leap = m.st === MST.LEAP ? 1 : 0;
+    this.dashFx = Math.max(this.dashFx - dt * 3.2, leap);
+    this.trauma = Math.max(0, this.trauma - dt * 2.6);
+    let tqY = 0, tqP = 0;
+    if (this.trauma > 0 && settings.shake > 0) {
+      const q = this.trauma * this.trauma * Math.min(1.5, settings.shake), n = sc.time.now / 1000 * 38;
+      tqY = q * 0.022 * (Math.sin(n * 1.7) + Math.sin(n * 2.9 + 1.3) * 0.6);
+      tqP = q * 0.03 * (Math.sin(n * 2.3 + 0.7) + Math.sin(n * 3.7 + 2.1) * 0.6);
+    }
+    const t = sc.time.now / 1000;
+    const sprites: Sprite3D[] = [];
+    const lights: { x: number; y: number; r: number; k: number; color?: number }[] = [];
+    const decals: Decal[] = [];
+    this.gather(sprites, lights, decals, cx, cy, dt);
+    this.stepShards(sprites, dt, cx, cy);
+    const fovNow = Math.round((settings.fov + 10 * Math.sin(Math.min(1, this.dashFx) * Math.PI * 0.5)) * 4) / 4;
+    if (fovNow !== this.fovSet) { view.setFov(fovNow); this.fovSet = fovNow; }
+    if (view.wantGL !== settings.fps3d) { this.rebuildView(); this.fovSet = NaN; return; }
+    const kd = Math.min(dt, 0.05);
+    this.kickVP += (-this.kickP * 260 - this.kickVP * 26) * kd; this.kickP += this.kickVP * kd;
+    this.kickVY += (-this.kickY * 260 - this.kickVY * 26) * kd; this.kickY += this.kickVY * kd;
+    const pitchPx = Math.tan(Math.max(-PITCH_MAX, Math.min(PITCH_MAX, this.pitch + this.kickP + tqP))) * view.focal;
+    if (this.rollSet !== 0) { this.rollSet = 0; view.canvas.style.transform = ""; }
+    view.setQuality(settings.aa && (!settings.fxAuto || sc.fxLimit >= 1), settings.glow && (!settings.fxAuto || sc.fxLimit >= 2));
+    // elle voit dans le noir : tout le décor reste lisible (pénombre forte et lointaine), torches éteintes comprises
+    view.render(
+      { x: cx, y: cy, a: this.yaw + this.kickY + tqY, bob: 0, pitch: pitchPx, eye: EYE_H * 0.92 + eyeBob },
+      sprites,
+      { vision: 6, far: 20, amb: 0.95, t, lights, decals, dark: sc.darkK },
+    );
+    view.present();
+    this.drawStalkHud(dt, m, sprites);
+  }
+
+  /** Une griffe à l'écran (os pâle), dessinée en coordonnées d'écran. */
+  private claw(g: CanvasRenderingContext2D, x: number, y: number, s: number, side: number, rot: number) {
+    g.save();
+    g.translate(x, y); g.rotate(rot); g.scale(side * s, s);
+    g.fillStyle = "#08060c"; g.strokeStyle = "#000"; g.lineWidth = 3 / s;
+    // bras d'ombre
+    g.beginPath(); g.moveTo(-40, 140); g.quadraticCurveTo(-10, 40, 20, 0); g.lineTo(55, 10); g.quadraticCurveTo(30, 60, 40, 140); g.closePath(); g.fill();
+    // trois longues griffes
+    for (let i = 0; i < 3; i++) {
+      const a = -0.5 + i * 0.32;
+      g.fillStyle = i === 1 ? "#e8e2d4" : "#c9c1b0";
+      g.beginPath();
+      g.moveTo(22 + i * 12, 6);
+      g.quadraticCurveTo(30 + i * 12 + Math.sin(a) * 30, -60, 14 + i * 16 + Math.sin(a) * 60, -120 - i * 10);
+      g.lineTo(32 + i * 12, 4);
+      g.closePath(); g.fill(); g.stroke();
+    }
+    g.restore();
+  }
+
+  private drawStalkHud(dt: number, m: any, sprites: Sprite3D[]) {
+    const hud = this.hud!, g = this.hctx!, sc = this.sc, s = sc.state;
+    const W = hud.width, H = hud.height;
+    g.clearRect(0, 0, W, H);
+    // lunette : coins noirs et grain léger
+    const gr = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.7);
+    gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,8,2,.85)");
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    g.fillStyle = "rgba(160,255,170,.035)";
+    for (let i = 0; i < 90; i++) g.fillRect(Math.random() * W, Math.random() * H, 2, 2);
+    // griffes : armées pendant la préparation, balayage à la frappe
+    const u = Math.min(W, H) / 720;
+    const wind = m.st === MST.WINDUP && m.atk === BATK.SLAM, rec = m.st === MST.RECOVER;
+    const lift = wind ? 1 : 0;
+    this.clawK = (this.clawK ?? 0) + ((rec ? 2 : lift) - (this.clawK ?? 0)) * Math.min(1, dt * (rec ? 22 : 10));
+    const ck = this.clawK, by = H + 40 * u - this.bobK * Math.abs(Math.sin(this.bobT)) * 14 * u;
+    this.claw(g, W * 0.18 + ck * W * 0.12, by - Math.min(1, ck) * 90 * u, 1.6 * u, 1, -0.2 + ck * 0.5);
+    this.claw(g, W * 0.82 - ck * W * 0.12, by - Math.min(1, ck) * 90 * u, 1.6 * u, -1, 0.2 - ck * 0.5);
+    // proies isolées : losange rouge au-dessus (l'Ombre sent la peur ; seules, ses griffes font bien plus mal)
+    const kx = W / this.view!.W, ky = H / this.view!.H;
+    for (const sp of sprites) {
+      const id = (sp as any).hid as string | undefined, o = sp.out;
+      if (!id || !o?.visible) continue;
+      const h = s.players.get(id);
+      if (!h?.alive) continue;
+      let alone = true;
+      s.players.forEach((q: any, qid: string) => { if (qid !== id && (q.role === "hero" || q.role === "ally") && q.alive && Math.hypot(q.x - h.x, q.y - h.y) < NIGHT.alone.r) alone = false; });
+      if (alone) this.diamond(g, o.sx * kx, Math.max(60, o.sy * ky - 18), 7 + Math.sin(performance.now() / 120) * 1.5, "#ff3040");
+    }
+    // réticule
+    g.strokeStyle = "rgba(200,255,200,.8)"; g.lineWidth = 2;
+    g.beginPath(); g.arc(W / 2, H / 2, 9, 0, Math.PI * 2); g.stroke();
+    // jauge de nuit et recharges
+    const N = NIGHT, left = s.rg?.night ?? 0;
+    const bw = Math.min(420, W * 0.4), bx = (W - bw) / 2, byy = 28;
+    g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(bx - 2, byy - 2, bw + 4, 12);
+    g.fillStyle = "#7dff9a"; g.fillRect(bx, byy, bw * Math.max(0, left / N.dur), 8);
+    g.font = `${Math.round(15 * Math.max(1, u))}px ${PIXEL_FONT}`; g.textAlign = "center"; g.fillStyle = "#d8ffe0";
+    g.fillText(`NUIT NOIRE · ${Math.ceil(left)} s`, W / 2, byy + 30);
+    g.fillStyle = "rgba(216,255,224,.8)";
+    g.fillText(`Clic gauche : griffes   ·   Clic droit : bond   ·   E : relâcher`, W / 2, H - 22);
+    // vie de l'Ombre
+    const hp = Math.max(0, m.hp / Math.max(1, m.maxHp));
+    g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(24, H - 46, 220, 14);
+    g.fillStyle = hp > 0.35 ? "#b070ff" : "#ff5070"; g.fillRect(26, H - 44, 216 * hp, 10);
+    g.textAlign = "left"; g.fillStyle = "#e8dcff"; g.fillText("L'Ombre", 26, H - 54);
+  }
+  private clawK = 0;
+
   /** Deathmatch : l'œil suit le saut (hauteur prédite) et descend quand on s'accroupit ou glisse. */
   private crouchK = 0;
   private arenaEye(eye: number, dt: number) {
@@ -710,7 +876,7 @@ export class FpsMode {
     if (this.aimSeen.size > 64) this.aimSeen.clear();
     this.bangs = []; this.threats = []; this.target = null; this.inReach = false; this.chestPts = []; this.beams = []; this.legendPts = [];
     // objectif du moment et chemin lumineux au sol (les petites lueurs filent vers l'objectif)
-    this.gi = s.phase === "run" && !sc.arena ? this.guide.update(sc.grid!, s, cx, cy) : null;
+    this.gi = s.phase === "run" && !sc.arena && !this.stalk ? this.guide.update(sc.grid!, s, cx, cy) : null;
     const gm = this.gi?.main;
     if (gm && settings.heroTrail && gm.trail.length) {
       const tt = sc.time.now / 1000;
@@ -798,6 +964,8 @@ export class FpsMode {
         // le corps plie sous le coup puis se redresse
         sp.size = (sp.size ?? 1) * (1 - 0.1 * Math.sin(Math.min(1, pr * 2.2) * Math.PI));
       }
+      // vue de l'Ombre : les héros sont des silhouettes chaudes, blanches, visibles de loin dans le noir
+      if (this.stalk && p.alive) { sp.fill = 0xfff2d8; sp.bright = true; sp.alpha = 1; sp.flash = undefined; sp.label = undefined; sp.edge = 0x000000; (sp as any).hid = id; }
       out.push(sp);
       // deathmatch, arme de mêlée : l'adversaire à portée de coup est marqué (cercle au sol + crochets du réticule),
       // et un cercle pâle quand il est presque à portée — de quoi juger la distance en vue FPS
@@ -818,6 +986,16 @@ export class FpsMode {
     const possessed = s.possessed && s.possessId ? s.possessId : "";
     sc.monsters.forEach((v, id) => {
       const m = s.monsters.get(id);
+      if (this.stalk && id === possessed) return;   // on voit par ses yeux
+      // l'Ombre dans le noir : deux yeux pâles qui luisent de loin (contre-jeu de la Nuit noire), le corps reste invisible
+      if (m?.kind === "shade" && !this.stalk) {
+        const d = Math.hypot(v.rx - cx, v.ry - cy);
+        const facing = Math.cos(wrap(m.dir - Math.atan2(cy - v.ry, cx - v.rx))) > -0.2;
+        if (facing && d < 9 * TILE && lineOfSight(sc.grid!, cx, cy, v.rx, v.ry)) {
+          const pulse = 0.75 + 0.25 * Math.sin(sc.time.now / 140 + seedOf(id));
+          out.push({ tex: eyesTex(), x: v.rx, y: v.ry, z: 0.78, size: 0.05, bright: true, alpha: pulse * Math.min(1, 1.4 - d / (9 * TILE)) });
+        }
+      }
       const sp = add(v.img, v.img.x, v.img.y + (m ? 0 : 0), {}, !!m);
       if (!sp) return;
       if (m) {

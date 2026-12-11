@@ -5,7 +5,7 @@ import Phaser from "phaser";
 import { Client, type Room } from "@colyseus/sdk";
 import {
   BOSS_INFO, BOSS_KINDS, CLASSES, CLASS_IDS, GAME, HERO_COLORS, HERO, MONSTERS, PERKS, ROOMS, SPELLS, classOf, heroDamage, isBoss,
-  perkCount, skillCdFor, KICK, GIANT_HAND, type BossKind, type HeroClass, type SpellKind,
+  perkCount, skillCdFor, KICK, GIANT_HAND, NIGHT, type BossKind, type HeroClass, type SpellKind,
   ITEMS, RELIC, TOMES, WEAPON, BOSS_ORDERS, TALENTS, DM_PROG, DM_RANKS, RENOWN, dmRankOf, dmStartPool, type ItemKind, type TomeKind,
   BIOMES, BIOME_IDS, MIMIC, isBiome, type Biome, INVASION, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier,
   DURATIONS, DEFAULT_MINUTES, isDuration, invasionCd,
@@ -618,7 +618,7 @@ const palette = $("palette");
 const folds = new Map<string, HTMLElement>();
 const slots = TOOLS.map((t) => {
   const el = document.createElement("div");
-  el.className = "slot" + (t.a === "spell" || t.a === "hand" ? " spell" : t.a === "wave" ? " spell wave" : "");
+  el.className = "slot" + (t.a === "spell" || t.a === "hand" || t.a === "night" ? " spell" : t.a === "wave" ? " spell wave" : "");
   if (t.a === "spell") el.title = SPELLS[t.k as SpellKind].desc;
   if (t.a === "wave") el.title = WAVE_TITLE;
   if (t.a === "mimic") el.title = `Piège un coffre fermé : il mord le héros qui l'ouvre (${MIMIC.bite} dégâts, l'esquive passe au travers) puis se bat. Vaincue, la mimique rend le butin. ${MIMIC.max} à la fois ; elles tressaillent de temps en temps.`;
@@ -628,6 +628,7 @@ const slots = TOOLS.map((t) => {
   }
   if (t.a === "champ") el.title = champTitle(t.k as ChampKind);
   if (t.a === "hand") el.title = `Fais descendre ta Main dans le donjon (${GIANT_HAND.cost} mana) et pilote-la toi-même ${GIANT_HAND.life} s : ZQSD pour la déplacer, clic gauche pour gifler, clic droit pour saisir un héros (clic gauche le lance, clic droit le repose). Les héros peuvent la repousser : recharge ${GIANT_HAND.cd} s, ${GIANT_HAND.cdDead} s si elle est détruite. E la rappelle.`;
+  if (t.a === "night") el.title = `Ultime de L'Ombre (${NIGHT.cost} mana, recharge ${NIGHT.cd} s) : vise un sol loin des héros. Après ${NIGHT.warn} s d'annonce, le donjon plonge ${NIGHT.dur} s dans le noir ; l'Ombre surgit et tu la pilotes à la première personne, en vision nocturne (griffes au clic gauche, bond au clic droit). Seuls, les héros encaissent ×${NIGHT.alone.mult} ; groupés, bien moins. Repoussée, elle fuit et la nuit s'achève (recharge ${NIGHT.cdDead} s).`;
   if (t.a === "annex") el.title = `Annexe une salle. ${ANNEX.info.nest.desc} Les héros la purifient en y restant ${ANNEX.purify} s sans monstre : ils gagnent un coffre. ${ANNEX.max} au plus.`;
   if (t.a === "herse") el.title = `Herse : en préparation, pose-la en travers d'un couloir (${HERSE.maxLen} cases au plus, jamais de quoi couper le donjon). En jeu, clique dessus pour l'abaisser ${HERSE.down} s (recharge ${HERSE.cd} s). ${HERSE.max} au plus.`;
   if (t.a === "spell") {
@@ -635,6 +636,10 @@ const slots = TOOLS.map((t) => {
     const ico = document.createElement("img"); ico.src = `/ui/powers/${t.k}.png`; ico.alt = ""; ico.className = "pw-ico";
     el.append(ico);
     setTip(el, () => powerAbility(t.k as PowerKind, t.key, room ? spellCost(room.state, t.k) : undefined, SPELLS[t.k as SpellKind].cd * powerCdMult(room?.state.rg?.ranks?.get(t.k) ?? 1)));
+  } else if (t.a === "night") {
+    const ico = document.createElement("img"); ico.src = "/ui/powers/night.png"; ico.alt = ""; ico.className = "pw-ico";
+    ico.onerror = () => { ico.src = "/ui/powers/dark.png"; };
+    el.append(ico);
   } else if (t.a === "hand") {
     const ico = document.createElement("img"); ico.src = "/ui/hand/slap.png"; ico.alt = ""; ico.className = "pw-ico";
     el.append(ico);
@@ -647,7 +652,7 @@ const slots = TOOLS.map((t) => {
   el.onclick = () => scene.setTool(scene.tool === t ? null : t);
   // un petit espace entre monstres, pièges et sorts
   const prev = TOOLS[TOOLS.indexOf(t) - 1];
-  const grp = (x: typeof t) => x.a === "spell" || x.a === "hand" ? "spell" : x.a === "lair" ? "lair" : x.a === "wave" ? "wave" : x.a === "champ" ? "champ" : x.a === "annex" || x.a === "herse" ? "build" : "trap";
+  const grp = (x: typeof t) => x.a === "spell" || x.a === "hand" || x.a === "night" ? "spell" : x.a === "lair" ? "lair" : x.a === "wave" ? "wave" : x.a === "champ" ? "champ" : x.a === "annex" || x.a === "herse" ? "build" : "trap";
   // Barre allégée (08/12) : repaires et pièges sont rangés dans un tiroir qui ne montre que le dernier choisi ;
   // il s'ouvre au survol, et les touches 1-4 / 5-8 restent directes
   const f = foldOf(t);
@@ -723,7 +728,8 @@ scene.onPossess = (on) => {
   if (on) {
     const m = room?.state.possessId ? room.state.monsters.get(room.state.possessId) : null;
     const boss = m && isBoss(m.kind);
-    if (m?.kind === "hand") banner(`Ta Main entre dans le donjon !<small>ZQSD bouger · clic gauche gifler · clic droit saisir un héros (clic gauche le lance) · E la rappelle</small>`, 2800, "talents/possess");
+    if (m?.kind === "shade" && (room?.state.rg?.night ?? 0) > 0) banner(`Tu es l'Ombre !<small>Tu vois dans le noir · ZQSD et souris · clic gauche griffes · clic droit bond · les héros isolés (losange rouge) sont des proies</small>`, 3200, "talents/possess");
+    else if (m?.kind === "hand") banner(`Ta Main entre dans le donjon !<small>ZQSD bouger · clic gauche gifler · clic droit saisir un héros (clic gauche le lance) · E la rappelle</small>`, 2800, "talents/possess");
     else banner(`Tu incarnes ${boss ? "ton boss" : `ton ${(MONSTERS[m?.kind as keyof typeof MONSTERS]?.name ?? "monstre").toLowerCase()}`} !<small>ZQSD pour bouger, clic pour frapper · E pour relâcher</small>`, 2400, "talents/possess");
   }
 };
@@ -766,8 +772,8 @@ function onFx(m: any) {
   const meRole = room?.state.players.get(room.sessionId)?.role;
   if (m.t === "fall" && m.id === room?.sessionId) banner("Une trappe !<small>Tu es retombé à l'entrée du donjon… (l'esquive passe par-dessus)</small>", 2400);
   const bn = (k: string) => MONSTERS[(isBoss(k) ? k : "boss") as BossKind].name;
-  const art = (k: string) => k === "boss" ? "Le " : "La ";
-  const fem = m.k === "lich" || m.k === "spider";
+  const art = (k: string) => k === "boss" ? "Le " : k === "shade" ? "" : "La ";
+  const fem = m.k === "lich" || m.k === "spider" || m.k === "shade";
   if (m.t === "boss") banner(meRole === "dm"
     ? `${art(m.k)}${bn(m.k)} s'éveille !<small>Tant que ton boss vit, le cœur est invulnérable</small>`
     : `${art(m.k)}${bn(m.k)} s'éveille !<small>Abattez-${fem ? "la" : "le"} : tant que le boss vit, le cœur est invulnérable</small>`, 3200, "ic-boss");
@@ -775,9 +781,10 @@ function onFx(m: any) {
     boss: "Plus rapide, onde de choc et renforts",
     lich: "Salves plus larges, téléportations fréquentes",
     spider: "Plus rapide, bonds incessants, nouvelles couvées",
+    shade: "Plus rapide, bonds et renforts",
   };
   if (m.t === "bossRage") banner(`${art(m.k)}${bn(m.k)} entre en rage !<small>${RAGE[m.k] ?? RAGE.boss}</small>`, 2200, "ic-boss");
-  if (m.t === "die" && isBoss(m.k)) banner(meRole === "dm"
+  if (m.t === "die" && isBoss(m.k) && !m.tmp) banner(meRole === "dm"
     ? `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"}…<small>Le cœur est à nouveau vulnérable</small>`
     : `${art(m.k)}${bn(m.k)} est ${fem ? "tombée" : "tombé"} !<small>Le cœur est vulnérable — achevez-le !</small>`, 2800, "ic-boss");
   // ── Étape 3 de la vision : raccourcis, niches secrètes, écluses, Épreuve ──
@@ -875,7 +882,12 @@ function onFx(m: any) {
   if (m.t === "talent" && meRole !== "dm") toast(`Le Maître a acquis : ${m.n}.`);
   if (m.t === "talent" && m.k === "hourglass") toast(`Le Sablier noir dévore ${m.s ?? 15} secondes !`);
   if (m.t === "handdrop" && meRole !== "dm") banner("La Main du Maître descend !<small>Elle gifle, saisit et emporte les héros. Frappez-la, ou d'un coup de pied (clic droit), faites-lui lâcher prise.</small>", 2600, "talents/possess");
-  if (m.t === "possess" && meRole !== "dm" && m.k === "hand") return;
+  if (m.t === "possess" && meRole !== "dm" && (m.k === "hand" || m.night)) return;
+  // Nuit noire (11/12) : annonce, chute de la nuit, aube
+  if (m.t === "nightwarn") banner(meRole === "dm" ? "La nuit tombe…<small>Dans un instant, tu verras par les yeux de l'Ombre</small>"
+    : "Les torches vacillent…<small>La Nuit noire tombe : regroupez-vous !</small>", 1800, "ic-boss");
+  if (m.t === "night" && m.on && meRole !== "dm") banner("Nuit noire !<small>L'Ombre vous traque. Seul, ses griffes déchirent : restez groupés, écoutez son souffle, guettez ses yeux. Un coup de pied (clic droit) l'étourdit.</small>", 4200, "ic-boss");
+  if (m.t === "night" && !m.on) toast(m.dawn ? "L'aube revient : les torches se rallument." : "L'Ombre est repoussée : la lumière revient !");
   if (m.t === "possess" && meRole !== "dm") {
     const boss = isBoss(m.k), name = (MONSTERS[m.k as keyof typeof MONSTERS]?.name ?? "monstre").toLowerCase();
     if (m.on && boss) banner("Le Maître incarne son boss !<small>Ses coups sont désormais guidés par une volonté humaine…</small>", 2600, "talents/possess");
@@ -1296,7 +1308,7 @@ function updateHud() {
     if (lairBadge.textContent !== lb) lairBadge.textContent = lb;
     for (const sl of slots) {
       // Barre allégée : en préparation, ni pouvoirs ni pillards (inutilisables) ; en jeu, plus de herse à poser
-      const okPhase = prep ? sl.t.a !== "spell" && sl.t.a !== "wave" && sl.t.a !== "hand" : sl.t.a !== "herse";
+      const okPhase = prep ? sl.t.a !== "spell" && sl.t.a !== "wave" && sl.t.a !== "hand" && sl.t.a !== "night" : sl.t.a !== "herse";
       const okDoc = okPhase && toolAllowed(sl.t, s);
       if ((sl.el.style.display === "none") === okDoc) sl.el.style.display = okDoc ? "" : "none";
       if (!okDoc) continue;
@@ -1325,6 +1337,14 @@ function updateHud() {
         sl.cost.textContent = prep ? "" : s.cdWave > 0 ? `${Math.ceil(s.cdWave)} s` : `${c}`;
         sl.el.classList.toggle("poor", prep || s.cdWave > 0 || s.mana < c);
         sl.el.style.setProperty("--cd", prep ? "1" : String(Math.min(1, s.cdWave / invasionCd(s.runTime))));
+        continue;
+      }
+      if (sl.t.a === "night") {
+        // Nuit noire : en jeu seulement, avec longue recharge
+        const cd = s.rg?.cdNight ?? 0, on = (s.rg?.night ?? 0) > 0 || (s.rg?.nightW ?? 0) > 0;
+        sl.cost.textContent = on ? "nuit" : cd > 0 ? `${Math.ceil(cd)} s` : `${NIGHT.cost}`;
+        sl.el.classList.toggle("poor", on || cd > 0 || s.mana < NIGHT.cost);
+        sl.el.style.setProperty("--cd", String(Math.min(1, cd / NIGHT.cd)));
         continue;
       }
       if (sl.t.a === "hand") {

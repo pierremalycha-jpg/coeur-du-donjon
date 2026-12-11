@@ -112,6 +112,10 @@ const vary = (f: number, amt = 0.08) => f * (1 + (Math.random() * 2 - 1) * amt);
 // ── Catalogue des sons ───────────────────────────────────────
 type Sfx = (v: number, pan: number) => void;
 const SOUNDS: Record<string, Sfx> = {
+  // Nuit noire (11/12) : souffle de l'Ombre (rauque, lent), grognement avant ses coups, grondement de la nuit qui tombe
+  shadeBreath: (v, pan) => { noise({ dur: 0.9, f: 320, to: 180, q: 2.2, vol: 0.16 * v, attack: 0.35, pan }); noise({ dur: 0.7, f: 900, to: 500, q: 3, vol: 0.05 * v, attack: 0.3, at: 0.1, pan }); },
+  shadeGrowl: (v, pan) => { tone({ f: 70, to: 52, dur: 0.5, type: "sawtooth", vol: 0.12 * v, attack: 0.06, pan }); noise({ dur: 0.45, f: 260, q: 1.5, vol: 0.12 * v, attack: 0.05, pan }); },
+  nightFall: (v, pan) => { tone({ f: 55, to: 34, dur: 2.2, type: "sawtooth", vol: 0.12 * v, attack: 0.4, pan }); noise({ dur: 2.0, f: 1600, to: 120, q: 0.8, vol: 0.14 * v, attack: 0.2, pan }); tone({ f: 880, to: 220, dur: 1.4, type: "sine", vol: 0.03 * v, attack: 0.3, pan }); },
   swing: (v, pan) => noise({ dur: 0.13, f: 900, to: 3200, q: 1.2, vol: 0.18 * v, attack: 0.03, pan }),
   heavySwing: (v, pan) => { noise({ dur: 0.22, f: 500, to: 2600, q: 1.1, vol: 0.28 * v, attack: 0.04, pan }); tone({ f: 160, to: 70, dur: 0.2, vol: 0.12 * v, pan }); },
   arrow: (v, pan) => { tone({ f: vary(820), to: 380, dur: 0.09, type: "triangle", vol: 0.16 * v, pan }); noise({ dur: 0.08, f: 3000, q: 2, vol: 0.06 * v, pan }); },

@@ -18,7 +18,7 @@ import {
   DEFAULT_MINUTES, isDuration, paceOf, hourglassCut, invasionCd, invasionFirst, heartPace,
   ALLY, TOME, TOME_IDS, TOMES, WEAPON, RELIC, LOOT, COMMON_ITEMS, WEAPON_ITEMS, RELIC_ITEMS, BOSS_ORDERS, BOSS_ORDER_RANGE, effMult,
   CHAMP, CHAMP_INFO, CRATE, BREAK, CHARGE, FALL, KICK, GIANT_HAND, champMax, isChamp, CHAMP_IDS, NATIVE, KEYS,
-  WELL, UNIT_LV, UNIT_NAMES, isUnitKind, unitHp, unitDmg, unitXp, THREAT, threatHp, threatDmg, heartArmor, respawnFor,
+  NIGHT, WELL, UNIT_LV, UNIT_NAMES, isUnitKind, unitHp, unitDmg, unitXp, THREAT, threatHp, threatDmg, heartArmor, respawnFor,
   type ItemKind, type MonsterKind, type Role, type TomeKind,
 } from "../../../shared/constants";
 import { ringField, WATER } from "../../../shared/dungeon";
@@ -54,6 +54,8 @@ interface MonScratch {
   master?: string;                       // squelette relevé par un Roi des os : id de son maître
   well?: string;                         // gobelin porteur : id du puits qu'il exploite
   fillT?: number;                        // gobelin porteur : s passées à puiser
+  shadeTmp?: boolean;                    // Ombre surgie pour une Nuit noire (repart à l'aube)
+  pounceCd?: number;                     // Ombre : recharge du bond
 }
 interface TrapScratch { t: number; hit: Set<string>; tick: number }
 interface ProjScratch {
@@ -165,6 +167,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   roomT = new Map<string, number>();    // temps passé par un héros sur une salle (clé « salle:héros »)
   as = new Map<string, AllyScratch>();  // chevaliers libérés
   pin = { mx: 0, my: 0, a: 0, g: 0, r: 0, age: 9 };   // entrées du Maître quand il incarne son boss (g : clic droit, Main du Maître)
+  nightAt: { x: number; y: number } | null = null;   // Nuit noire annoncée : où l'Ombre surgira
   handDrops: { x: number; y: number; t: number }[] = [];   // Main du Maître en train de descendre
   bots = new HeroBots(this);                     // héros-bots du mode solo
   soloBots = 0;                                  // partie créée en solo : nombre de bots à ajouter au premier joueur
@@ -345,6 +348,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (Array.isArray(m?.build)) { const b = buildValid(this.state.doctrine, m.build, GRIMOIRE.maxSlots); if (b.length) { this.state.rg.build.clear(); this.state.rg.build.push(...b); } }
       if (typeof m?.cdSab === "number") this.state.rg.cdSab = m.cdSab;
       if (typeof m?.cdHand === "number") this.state.rg.cdHand = m.cdHand;
+      if (typeof m?.cdNight === "number") this.state.rg.cdNight = m.cdNight;
       if (m?.kickReady) this.hs.forEach((h) => { h.kickCd = 0; });
       if (typeof m?.handGrabCd === "number") this.state.monsters.forEach((mo, mid) => { const c = this.ms.get(mid); if (mo.kind === "hand" && c) c.grabCd = m.handGrabCd; });
       if (m?.wave && isNum(m.wave.x) && isNum(m.wave.y)) {
@@ -703,6 +707,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.threatMult = 1; this.huntBank = 0; this.huntGap = THREAT.hunt.gap;
     this.elapsed = 0;
     const s = this.state;
+    s.rg.night = 0; s.rg.nightW = 0; s.rg.cdNight = NIGHT.firstAt; this.nightAt = null;
     s.dark = 0; s.cdDark = 0; s.cdCurse = 0; s.cdFreeze = 0; s.cdGust = 0; s.cdChamp = 0; s.cdThrow = 0; s.cdOrder0 = 0; s.cdOrder1 = 0; s.cdOrder2 = 0;
     this.corpses = [];
     s.cdWave = invasionFirst(s.runTime); this.burrows = [];
@@ -1175,6 +1180,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (m.a === "spell") return this.castSpell(m.k, m.x, m.y, err);
     if (m.a === "slap") return this.slap(m.id, err);
     if (m.a === "hand") return this.summonHand(c, m.x, m.y, err);
+    if (m.a === "night") return this.castNight(m.x, m.y, err);
     if (m.a === "hlower") return this.lowerHerse(m.id, err);
     if (m.a === "sluice") return this.openSluice(m.id, err);
     if (m.a === "well") return this.claimWell(m.id, err);
@@ -2081,6 +2087,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.rg.cdWarcry = Math.max(0, s.rg.cdWarcry - dt);
     s.rg.cdHand = Math.max(0, s.rg.cdHand - dt);
     this.updateHandDrops(dt);
+    this.updateNight(dt);
     s.monsters.forEach((m) => { if (m.cry > 0) m.cry = Math.max(0, m.cry - dt); });
     this.updateBlasts(dt);
     s.players.forEach((p) => { if (p.cursed > 0) p.cursed = Math.max(0, p.cursed - dt); });
@@ -2401,6 +2408,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     b.hp = b.maxHp = Math.round(MONSTERS[kind].hp * (1 + BOSS.hpPerExtraHero * (heroes - 1)) * DM_T.bossHp(s.dmTalents) * threatHp(this.avgHeroLv()));
     const sc = this.ms.get(id)!;
     sc.stun = 0; sc.atkCd = 1.5; sc.hits = new Set(); sc.blinkCd = 2; sc.webCd = 2;
+    sc.pounceCd = 2;
     sc.summonT = kind === "lich" ? LICH.summonEvery : kind === "spider" ? SPIDER.broodEvery : BOSS.summonEvery;
     this.bossId = id;
     this.broadcast("fx", { t: "boss", x, y, k: kind });
@@ -2415,6 +2423,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   /** IA des boss : phase de rage commune (renforts), puis comportement propre. Renvoie la vitesse voulue. */
   bossAI(m: Monster, sc: MonScratch, def: (typeof MONSTERS)[MonsterKind], dt: number, heroes: [string, Player][], target: Player | null, td: number): [number, number] {
     const s = this.state, g = this.grid!;
+    if (m.kind === "shade" && sc.shadeTmp) return this.shadeAI(m, sc, def, dt, heroes, target, td);
     const enraged = m.hp < m.maxHp * 0.5;
     if (enraged && !sc.enraged) {
       sc.enraged = true;
@@ -2442,6 +2451,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     }
     if (m.kind === "lich") return this.lichAI(m, sc, def, dt, heroes, target, td, enraged);
     if (m.kind === "spider") return this.spiderAI(m, sc, def, dt, heroes, target, td, enraged);
+    if (m.kind === "shade") return this.shadeAI(m, sc, def, dt, heroes, target, td);
     return this.guardianAI(m, sc, def, dt, heroes, target, td, enraged);
   }
 
@@ -2845,10 +2855,17 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       this.broadcast("fx", { t: "handdown", x: m.x, y: m.y, by: killer });
       this.tell(`La Main du Maître est repoussée${this.state.players.get(killer)?.name ? ` par ${this.state.players.get(killer)!.name}` : ""} !`, "handdown");
     }
+    if (m.kind === "shade" && sc.shadeTmp) {
+      // l'Ombre terrassée fuit : l'aube revient aussitôt, et la prochaine nuit se fait attendre
+      this.state.rg.cdNight = Math.max(this.state.rg.cdNight, NIGHT.cdDead);
+      this.endNight(false);
+      const kn = this.state.players.get(killer)?.name;
+      this.tell(`L'Ombre est repoussée${kn ? ` par ${kn}` : ""} : la lumière revient.`, "shadedown");
+    }
     this.state.monsters.delete(mid);
     this.ms.delete(mid);
     if (mid === this.state.possessId) this.release();
-    this.broadcast("fx", { t: "die", x: m.x, y: m.y, k: m.kind, o: killer });
+    this.broadcast("fx", { t: "die", x: m.x, y: m.y, k: m.kind, o: killer, tmp: sc.shadeTmp ? 1 : 0 });
     if (m.kind === "grunt") this.corpses.push({ x: m.x, y: m.y, t: NECRO.corpseLife });
     // Passif du Nécromant : le squelette se relève une fois, 3 s plus tard
     if (m.kind === "grunt" && !sc.risen && this.state.phase === "run"
@@ -3792,7 +3809,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const i = Number(k);
     if (i !== 0 && i !== 1 && i !== 2) return;
     const m = s.monsters.get(this.bossId)!, sc = this.ms.get(this.bossId)!;
-    const kind = m.kind as "boss" | "lich" | "spider";
+    const kind = m.kind as "boss" | "lich" | "spider" | "shade";
     const O = BOSS_ORDERS[kind][i];
     const key = `cdOrder${i}` as "cdOrder0" | "cdOrder1" | "cdOrder2";
     if (s[key] > 0) return err(`${O.name} : pas encore prêt.`);
@@ -3814,6 +3831,9 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (i === 2) {
       const sk: MonsterKind = kind === "spider" ? "spiderling" : "grunt";
       this.summonAround(m, sk, kind === "spider" ? 4 : 3, kind === "spider" ? "brood" : "raise");
+    } else if (kind === "shade") {
+      if (i === 0) { windup(BATK.LEAP, NIGHT.pounce.windup); sc.pounceCd = NIGHT.pounce.cd; this.broadcast("fx", { t: "shadewind", x: Math.round(m.x), y: Math.round(m.y), k: 1 }); }
+      else windup(BATK.NOVA, BOSS.nova.windup);
     } else if (kind === "boss") {
       if (i === 0) windup(BATK.CHARGE, BOSS.charge.windup);
       else windup(BATK.NOVA, BOSS.nova.windup);
@@ -4437,6 +4457,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.possessed = false; s.possessId = "";
     this.broadcast("fx", { t: "possess", on: 0, k: m?.kind ?? "", x: m?.x ?? 0, y: m?.y ?? 0 });
     if (m?.kind === "hand") this.handLeave(mid, m);
+    if (m?.kind === "shade" && this.ms.get(mid)?.shadeTmp) this.shadeLeave(mid, m);
   }
 
   /** Monstre ordinaire piloté par le Maître : déplacement libre, attaque vers la souris. */
@@ -4517,6 +4538,12 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         if (m.sub) this.handRelease(m, sc, "free");
         continue;
       }
+      if (m.kind === "shade") {
+        // l'Ombre encaisse mal le coup de pied : étourdie, son attaque est annulée (contre-jeu de la Nuit noire)
+        sc.stun = Math.max(sc.stun, NIGHT.kickStun);
+        if (m.st === MST.WINDUP || m.st === MST.LEAP) { m.st = MST.RECOVER; m.stT = 0.2; }
+        this.broadcast("fx", { t: "shadedaze", x: Math.round(m.x), y: Math.round(m.y) });
+      }
       const big = isBoss(m.kind) || !!sc.champ;
       const k = isBoss(m.kind) ? KICK.bossKnock : sc.champ ? KICK.bigKnock : 1;
       sc.kbx += kx * KICK.knock * k; sc.kby += ky * KICK.knock * k;
@@ -4544,6 +4571,215 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (d < KICK.reach + HERO.radius + 10 && angDiff(Math.atan2(o.y - p.y, o.x - p.x), aim) <= KICK.halfArc) this.hitProp(oid, o, id);
     }
     this.broadcast("fx", { t: "kick", id, x: Math.round(p.x), y: Math.round(p.y), r: Math.round(aim * 100) / 100, n });
+  }
+
+  // ── Nuit noire : ultime de L'Ombre (11/12) ────────────────────
+  /** Ombre surgie pour la nuit (ou null). */
+  shadeTmpOf(): [string, Monster] | null {
+    for (const [id, m] of this.state.monsters) if (m.kind === "shade" && this.ms.get(id)?.shadeTmp) return [id, m];
+    return null;
+  }
+
+  /** Le Maître lance la Nuit noire (I) en visant le point où l'Ombre surgira. */
+  castNight(x: number, y: number, err: (m: string) => void) {
+    const s = this.state, g = this.grid!;
+    if (s.bossKind !== "shade") return err("La Nuit noire n'appartient qu'à L'Ombre (choisis-la comme boss au salon).");
+    if (s.phase !== "run") return err("La nuit attendra l'ouverture des portes.");
+    if (s.rg.night > 0 || s.rg.nightW > 0) return err("La nuit est déjà tombée.");
+    if (s.rg.cdNight > 0) return err(`L'Ombre reprend des forces (${Math.ceil(s.rg.cdNight)} s).`);
+    const boss = this.bossAlive() && s.monsters.get(this.bossId)?.kind === "shade";
+    if (!boss) {
+      if (!g.isFloorAt(x, y) || g.circleHitsWall(x, y, MONSTERS.shade.radius)) return err("Il faut viser un sol dégagé.");
+      if (this.dungeon && tileInRect(Math.floor(x / TILE), Math.floor(y / TILE), this.dungeon.rooms[this.dungeon.entrance], 1)) return err("Interdit dans la salle d'entrée.");
+      let near = Infinity;
+      s.players.forEach((p) => { if ((p.role === "hero" || p.role === "ally") && p.alive) near = Math.min(near, Math.hypot(p.x - x, p.y - y)); });
+      if (near < NIGHT.minDist) return err("Trop près des héros : l'Ombre surgit à l'écart, puis traque.");
+    }
+    if (!this.pay(NIGHT.cost, false)) return err("Pas assez de mana.");
+    s.rg.nightW = NIGHT.warn;
+    this.nightAt = boss ? null : { x, y };
+    this.journal.dmUsed.add("night");
+    this.broadcast("fx", { t: "nightwarn", d: NIGHT.warn, x: Math.round(x), y: Math.round(y) });
+    this.tell("Les torches vacillent… La Nuit noire va tomber.", "night");
+  }
+
+  updateNight(dt: number) {
+    const s = this.state, R = s.rg;
+    R.cdNight = Math.max(0, R.cdNight - dt);
+    if (s.phase !== "run") { if (R.night > 0 || R.nightW > 0) this.endNight(true); return; }
+    if (R.nightW > 0) {
+      R.nightW = Math.max(0, R.nightW - dt);
+      if (R.nightW <= 0) this.fallNight();
+      return;
+    }
+    if (R.night <= 0) return;
+    R.night = Math.max(0, R.night - dt);
+    s.dark = Math.max(s.dark, R.night);   // torches soufflées dans les deux vues (comme les Ténèbres)
+    const tmp = this.shadeTmpOf();
+    if (tmp) tmp[1].life = R.night;
+    if (R.night <= 0) this.endNight(true);
+  }
+
+  /** La nuit tombe : l'Ombre surgit (ou le boss éveillé est incarné) et le Maître la pilote. */
+  fallNight() {
+    const s = this.state, R = s.rg;
+    R.night = NIGHT.dur;
+    s.dark = Math.max(s.dark, NIGHT.dur);
+    R.cdNight = Math.max(R.cdNight, NIGHT.cd);
+    let id = "";
+    const boss = this.bossAlive() && s.monsters.get(this.bossId)?.kind === "shade";
+    if (boss) id = this.bossId;
+    else if (this.nightAt) {
+      const { x, y } = this.nightAt;
+      id = this.spawnMonster("shade", x, y, true, true);
+      const m = s.monsters.get(id)!, sc = this.ms.get(id)!;
+      const n = Math.max(1, this.countRole("hero"));
+      m.hp = m.maxHp = Math.round(NIGHT.hp * (1 + NIGHT.hpPerExtraHero * (n - 1)) * DM_T.bossHp(s.dmTalents) * threatHp(this.avgHeroLv()));
+      m.life = NIGHT.dur;
+      sc.shadeTmp = true; sc.stun = 0; sc.atkCd = 0.3; sc.pounceCd = 1; sc.aggro = true;
+    }
+    this.nightAt = null;
+    this.broadcast("fx", { t: "night", on: 1, d: NIGHT.dur });
+    if (!id) return;
+    const m = s.monsters.get(id)!;
+    if (s.possessed && s.possessId !== id) this.release();
+    s.possessed = true; s.possessId = id;
+    this.pin = { mx: 0, my: 0, a: 0, g: 0, r: 0, age: 0 };
+    this.broadcast("fx", { t: "possess", on: 1, k: "shade", x: m.x, y: m.y, night: 1 });
+  }
+
+  /** Fin de la nuit (aube, ou Ombre terrassée) : l'Ombre surgie se dissipe, le boss éveillé reprend son IA. */
+  endNight(dawn: boolean) {
+    const s = this.state, R = s.rg;
+    if (s.dark <= R.night + 0.05) s.dark = 0;
+    R.night = 0; R.nightW = 0; this.nightAt = null;
+    const tmp = this.shadeTmpOf();
+    if (tmp && dawn) {
+      if (s.possessId === tmp[0]) this.release(); else this.shadeLeave(tmp[0], tmp[1]);
+    } else if (s.possessed && s.possessId === this.bossId && s.monsters.get(this.bossId)?.kind === "shade") this.release();
+    this.broadcast("fx", { t: "night", on: 0, dawn: dawn ? 1 : 0 });
+  }
+
+  /** L'Ombre surgie se fond dans le noir et disparaît. */
+  shadeLeave(mid: string, m: Monster) {
+    if (!this.state.monsters.has(mid)) return;
+    this.state.monsters.delete(mid);
+    this.ms.delete(mid);
+    this.broadcast("fx", { t: "shadeout", x: Math.round(m.x), y: Math.round(m.y) });
+  }
+
+  /** Héros isolé (aucun allié vivant à portée) : la proie que l'Ombre préfère. */
+  shadePreyMult(hid: string, h: Player) {
+    let near = false;
+    this.state.players.forEach((p, id) => {
+      if (id !== hid && (p.role === "hero" || p.role === "ally") && p.alive && Math.hypot(p.x - h.x, p.y - h.y) < NIGHT.alone.r) near = true;
+    });
+    return near ? NIGHT.alone.grouped : NIGHT.alone.mult;
+  }
+
+  shadeDmg(m: Monster, sc: MonScratch, base: number, hid: string, h: Player) {
+    return base * threatDmg(this.avgHeroLv()) * DM_T.monDmg(this.state.dmTalents) * this.shadePreyMult(hid, h)
+      * (!sc.shadeTmp && this.state.rg.night > 0 ? NIGHT.bossDmg : 1);
+  }
+
+  /** Griffes : un arc devant l'Ombre. */
+  shadeClaw(m: Monster, sc: MonScratch, heroes: [string, Player][]) {
+    const C = NIGHT.claw;
+    let n = 0;
+    for (const [hid, h] of heroes) {
+      const d = Math.hypot(h.x - m.x, h.y - m.y);
+      if (d > C.reach + MONSTERS.shade.radius + HERO.radius) continue;
+      if (d > MONSTERS.shade.radius + HERO.radius && angDiff(Math.atan2(h.y - m.y, h.x - m.x), sc.lock) > C.halfArc) continue;
+      const a = d > 1 ? Math.atan2(h.y - m.y, h.x - m.x) : sc.lock;
+      if (this.damageHero(hid, h, this.shadeDmg(m, sc, C.dmg, hid, h), Math.cos(a), Math.sin(a), C.knock, "L'Ombre") && h.role === "hero") n++;
+    }
+    if (n) this.dmXp(NIGHT.xp * n);
+    this.broadcast("fx", { t: "shadeclaw", x: Math.round(m.x), y: Math.round(m.y), r: Math.round(sc.lock * 100) / 100, n });
+  }
+
+  /** Attaques en cours (griffes, bond, hurlement) : communes à l'Ombre pilotée et à son IA. */
+  shadeStates(m: Monster, sc: MonScratch, def: (typeof MONSTERS)[MonsterKind], dt: number, heroes: [string, Player][]): [number, number] | null {
+    const N = NIGHT;
+    if (m.st === MST.WINDUP) {
+      m.stT -= dt;
+      if (m.stT <= 0) {
+        if (m.atk === BATK.LEAP) { m.st = MST.LEAP; m.stT = N.pounce.time; sc.hits = new Set(); m.dir = sc.lock; this.broadcast("fx", { t: "shadeleap", x: Math.round(m.x), y: Math.round(m.y), r: Math.round(sc.lock * 100) / 100 }); }
+        else if (m.atk === BATK.NOVA) this.bossStrike(m, sc, def, heroes);
+        else { this.shadeClaw(m, sc, heroes); m.st = MST.RECOVER; m.stT = N.claw.recover; }
+      }
+      return [0, 0];
+    }
+    if (m.st === MST.LEAP) {
+      m.stT -= dt;
+      let n = 0;
+      for (const [hid, h] of heroes) {
+        if (sc.hits!.has(hid) || Math.hypot(h.x - m.x, h.y - m.y) > def.radius + HERO.radius + 6) continue;
+        sc.hits!.add(hid);
+        if (this.damageHero(hid, h, this.shadeDmg(m, sc, N.pounce.dmg, hid, h), Math.cos(sc.lock), Math.sin(sc.lock), N.pounce.knock, "L'Ombre") && h.role === "hero") n++;
+      }
+      if (n) this.dmXp(N.xp * n);
+      if (m.stT <= 0) { m.st = MST.RECOVER; m.stT = 0.3; return [0, 0]; }
+      const sp = N.pounce.dist / N.pounce.time;
+      return [Math.cos(sc.lock) * sp, Math.sin(sc.lock) * sp];
+    }
+    if (m.st === MST.RECOVER || m.st === MST.CHARGE) {
+      m.stT -= dt;
+      if (m.stT <= 0) m.st = MST.MOVE;
+      return [0, 0];
+    }
+    return null;
+  }
+
+  /** L'Ombre pilotée par le Maître : ZQSD, griffes (clic gauche), bond (clic droit). */
+  pilotShade(m: Monster, sc: MonScratch, def: (typeof MONSTERS)[MonsterKind], dt: number, heroes: [string, Player][]): [number, number] {
+    const N = NIGHT, P = this.pin;
+    const pressG = P.g && !sc.prevG;
+    sc.prevG = P.g;
+    const st = this.shadeStates(m, sc, def, dt, heroes);
+    if (st) return st;
+    if (sc.stun > 0 || P.age > POSSESS.idle) return [0, 0];
+    m.dir = P.r;
+    if (P.a && sc.atkCd <= 0) {
+      m.st = MST.WINDUP; m.atk = BATK.SLAM; m.stT = N.claw.windup; sc.atkCd = N.claw.cd; sc.lock = P.r;
+      this.broadcast("fx", { t: "shadewind", x: Math.round(m.x), y: Math.round(m.y), k: 0 });
+      return [0, 0];
+    }
+    if (pressG && (sc.pounceCd ?? 0) <= 0) {
+      m.st = MST.WINDUP; m.atk = BATK.LEAP; m.stT = N.pounce.windup; sc.pounceCd = N.pounce.cd; sc.lock = P.r;
+      this.broadcast("fx", { t: "shadewind", x: Math.round(m.x), y: Math.round(m.y), k: 1 });
+      return [0, 0];
+    }
+    const L = Math.hypot(P.mx, P.my);
+    if (L < 0.01) return [0, 0];
+    const sp = (sc.shadeTmp || this.state.rg.night > 0 ? N.speed : def.speed * POSSESS.speed) * (m.frozen > 0 ? 0.6 : 1);
+    return [(P.mx / L) * sp, (P.my / L) * sp];
+  }
+
+  /** IA de L'Ombre éveillée (boss du cœur) : traque, bondit sur sa proie, griffe. */
+  shadeAI(m: Monster, sc: MonScratch, def: (typeof MONSTERS)[MonsterKind], dt: number, heroes: [string, Player][], target: Player | null, td: number): [number, number] {
+    const s = this.state, mid = this.curMid;
+    sc.pounceCd = Math.max(0, (sc.pounceCd ?? 0) - dt);
+    if (s.possessed && s.possessId === mid) return this.pilotShade(m, sc, def, dt, heroes);
+    if (sc.shadeTmp) return [0, 0];   // l'Ombre surgie n'a pas d'IA : relâchée, elle se dissipe
+    const st = this.shadeStates(m, sc, def, dt, heroes);
+    if (st) return st;
+    if (!target || sc.stun > 0) return [0, 0];
+    const ang = Math.atan2(target.y - m.y, target.x - m.x);
+    const los = lineOfSight(this.grid!, m.x, m.y, target.x, target.y);
+    m.dir = ang;
+    if (td < def.range + def.radius + HERO.radius && sc.atkCd <= 0) {
+      m.st = MST.WINDUP; m.atk = BATK.SLAM; m.stT = def.windup; sc.atkCd = NIGHT.claw.cd * 1.4; sc.lock = ang;
+      this.broadcast("fx", { t: "shadewind", x: Math.round(m.x), y: Math.round(m.y), k: 0 });
+      return [0, 0];
+    }
+    if (los && td > 2 * TILE && td < NIGHT.pounce.dist && (sc.pounceCd ?? 0) <= 0) {
+      m.st = MST.WINDUP; m.atk = BATK.LEAP; m.stT = NIGHT.pounce.windup * 1.3; sc.pounceCd = NIGHT.pounce.cd * 1.5; sc.lock = ang;
+      this.broadcast("fx", { t: "shadewind", x: Math.round(m.x), y: Math.round(m.y), k: 1 });
+      return [0, 0];
+    }
+    const sp = def.speed * (m.hp < m.maxHp * 0.5 ? 1.3 : 1) * (m.frozen > 0 ? 0.6 : 1);
+    const mv = this.pathDir(m, target, td, los);
+    return [Math.cos(mv) * sp, Math.sin(mv) * sp];
   }
 
   // ── Main du Maître (08/12) ───────────────────────────────────

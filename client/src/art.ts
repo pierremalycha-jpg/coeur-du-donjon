@@ -14,7 +14,7 @@ import type { Tex } from "./fps";
 
 const SPRITES = [
   "warrior", "ranger", "mage", "priest",
-  "grunt", "archer", "brute", "necro", "scout", "lich", "boss", "spider", "spiderling", "mimic", "goblin",
+  "grunt", "archer", "brute", "necro", "scout", "lich", "boss", "spider", "spiderling", "mimic", "goblin", "shade",
 ];
 const BIOMES = ["crypt", "sewers", "cavern", "furnace"];
 
