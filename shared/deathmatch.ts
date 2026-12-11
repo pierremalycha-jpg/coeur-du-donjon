@@ -13,6 +13,18 @@ export const DMATCH = {
   fragDefault: 15,
   minutes: [5, 8, 12] as const,
   minutesDefault: 8,
+  /** Difficulté des bots (11/12, Pierre : « trop durs ») : 0 Facile (défaut), 1 Normal, 2 Difficile (réglage de l'agent d'équilibrage).
+   *  aimErr : erreur de visée ; react : retard de lecture du mouvement (s) ; dodge : chance d'esquiver un projectile ;
+   *  zig/close : zigzag et envie de combler la distance ; wait : temps (s) à garder la cible en vue avant de frapper ;
+   *  dmg : dégâts des bots sur un joueur humain. */
+  botLevels: [
+    { name: "Facile", aimErr: 0.24, react: 0.6, dodge: 0.06, zig: 0.25, close: 0.01, wait: 0.45, dmg: 0.7 },
+    { name: "Normal", aimErr: 0.15, react: 0.4, dodge: 0.16, zig: 0.4, close: 0.022, wait: 0.22, dmg: 0.85 },
+    { name: "Difficile", aimErr: 0.09, react: 0.25, dodge: 0.3, zig: 0.55, close: 0.04, wait: 0, dmg: 1 },
+  ],
+  botLevelDefault: 0,
+  /** Portée de mêlée en arène (×) : on frappe un adversaire qui bouge vite, vu avec un léger retard réseau. */
+  meleeReach: 1.25,
   level: 4,                // niveau fixe des héros (pas d'XP en deathmatch) : les dégâts de base de la classe à ce niveau
   respawn: 2.5,            // s avant de réapparaître
   spawnInvuln: 1.2,        // s d'invulnérabilité à la réapparition (coupée dès qu'on attaque)

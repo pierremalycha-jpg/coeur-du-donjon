@@ -220,6 +220,7 @@ export const Match = schema({
   fragLimit: t.uint8().default(15),
   minutes: t.uint8().default(8),
   bots: t.uint8().default(0),              // bots demandés au salon
+  botLevel: t.uint8().default(0),          // difficulté des bots : 0 Facile, 1 Normal, 2 Difficile
   leader: t.string().default(""),          // id du joueur en tête
 }, "Match");
 export type Match = SchemaType<typeof Match>;

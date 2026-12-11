@@ -38,6 +38,8 @@ export class ArenaRoom extends DungeonRoom {
     const m = new Match();
     m.on = true; m.fragLimit = DMATCH.fragDefault; m.minutes = DMATCH.minutesDefault;
     m.bots = Math.max(0, Math.min(DMATCH.maxPlayers - 1, Math.floor(Number(options?.bots) || 0)));
+    m.botLevel = DMATCH.botLevelDefault;
+    this.aBots.setLevel(m.botLevel);
     this.state.match = m;
     this.state.biomePick = "random";
     // réglages du salon (n'importe quel joueur : pas de Maître ici)
@@ -47,6 +49,7 @@ export class ArenaRoom extends DungeonRoom {
       if (isNum(msg?.frags) && (DMATCH.fragLimits as readonly number[]).includes(msg.frags)) mt.fragLimit = msg.frags;
       if (isNum(msg?.minutes) && (DMATCH.minutes as readonly number[]).includes(msg.minutes)) mt.minutes = msg.minutes;
       if (isNum(msg?.bots)) { mt.bots = Math.max(0, Math.min(DMATCH.maxPlayers - 1, Math.floor(msg.bots))); this.syncBots(); }
+      if (isNum(msg?.botLevel) && msg.botLevel >= 0 && msg.botLevel < DMATCH.botLevels.length) { mt.botLevel = Math.floor(msg.botLevel); this.aBots.setLevel(mt.botLevel); }
       if (msg?.biome === "random" || isBiome(msg?.biome)) this.state.biomePick = msg.biome;
       this.unreadyAll();
     });
@@ -160,6 +163,8 @@ export class ArenaRoom extends DungeonRoom {
     });
   }
 
+  reachMult() { return DMATCH.meleeReach; }
+
   pvpHit(by: string, oid: string, o: Player, dmg: number, kx: number, ky: number, knock: number, heavy: boolean, src = "") {
     const s = this.state, a = s.players.get(by);
     if (!a || by === oid || !o.alive || s.phase !== "run") return;
@@ -169,6 +174,8 @@ export class ArenaRoom extends DungeonRoom {
     if (o.invuln > 0 || o.dashT > 0) return;
     let v = dmg * (DMATCH.pvp[a.cls as HeroClass] ?? 1);
     if ((a.buffs.get("dm_rage") ?? 0) > 0) v *= DM_ITEMS.dm_rage.v;
+    // difficulté : les bots frappent moins fort un joueur humain
+    if (a.bot && !o.bot) v *= DMATCH.botLevels[s.match.botLevel]?.dmg ?? 1;
     // coup plongeant : la mêlée frappe plus fort en retombant
     if (melee && (a.z ?? 0) > 8 && (a.vz ?? 0) < 0) v *= DMATCH.plungeMult;
     knock *= src === "Coup de pied" ? DMATCH.knock.kick : melee ? DMATCH.knock.melee : DMATCH.knock.ranged;

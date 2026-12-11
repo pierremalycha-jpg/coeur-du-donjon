@@ -81,6 +81,7 @@ function buildLobbyPanel() {
     pickRow("dm-frags", "Score", DMATCH.fragLimits.map((v) => ({ v, t: `${v} éliminations` })), send("frags")),
     pickRow("dm-mins", "Durée", DMATCH.minutes.map((v) => ({ v, t: `${v} min` })), send("minutes")),
     pickRow("dm-bots", "Bots", [0, 1, 2, 3, 5, 7].map((v) => ({ v, t: v ? `${v}` : "aucun" })), send("bots")),
+    pickRow("dm-botlv", "Niveau des bots", DMATCH.botLevels.map((L, v) => ({ v, t: L.name })), send("botLevel")),
     pickRow("dm-biome", "Lieu", [{ v: "random", t: "Au hasard" }, ...BIOME_IDS.map((k) => ({ v: k, t: BIOMES[k].name }))], send("biome")),
   );
   const help = document.createElement("p");
@@ -93,7 +94,7 @@ export function renderArenaLobby(s: any) {
   if (!inArena()) return;
   const m = s.match;
   const sel = (id: string, v: any) => $(id).querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.classList.toggle("sel", b.dataset.v === String(v)));
-  sel("dm-frags", m.fragLimit); sel("dm-mins", m.minutes); sel("dm-bots", m.bots);
+  sel("dm-frags", m.fragLimit); sel("dm-mins", m.minutes); sel("dm-bots", m.bots); sel("dm-botlv", m.botLevel ?? 0);
   sel("dm-biome", isBiome(s.biomePick) ? s.biomePick : "random");
 }
 

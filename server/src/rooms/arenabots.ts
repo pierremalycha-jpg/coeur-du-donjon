@@ -18,7 +18,7 @@ export interface ArenaHost {
 
 interface Brain {
   seq: number; strafe: number; strafeT: number; goal: string; goalT: number; lastX: number; lastY: number; stuck: number; err: number; jumpT: number;
-  tid: string; svx: number; svy: number; slideT: number; hop: boolean; seen: Set<string>; chargeT: number;
+  tid: string; svx: number; svy: number; slideT: number; hop: boolean; seen: Set<string>; chargeT: number; seenT: number;
 }
 
 export class ArenaBots {
@@ -35,9 +35,17 @@ export class ArenaBots {
   /** Mêlée : ampleur du zigzag en approche, et envie de glisser / d'esquiver vers la cible (par pas). */
   zig = 0.55;
   closeRate = 0.04;
+  /** Temps (s) à garder la cible en vue avant de frapper (un humain met un instant à réagir). */
+  wait = 0;
   constructor(private host: ArenaHost) {}
 
-  add(id: string) { this.ids.add(id); this.brains.set(id, { seq: 0, strafe: 1, strafeT: 0, goal: "", goalT: 0, lastX: 0, lastY: 0, stuck: 0, err: 0, jumpT: 0, tid: "", svx: 0, svy: 0, slideT: 0, hop: false, seen: new Set(), chargeT: 0 }); }
+  /** Difficulté choisie au salon (voir DMATCH.botLevels). */
+  setLevel(n: number) {
+    const L = DMATCH.botLevels[Math.max(0, Math.min(DMATCH.botLevels.length - 1, n))];
+    this.aimErr = L.aimErr; this.react = L.react; this.dodge = L.dodge; this.zig = L.zig; this.closeRate = L.close; this.wait = L.wait;
+  }
+
+  add(id: string) { this.ids.add(id); this.brains.set(id, { seq: 0, strafe: 1, strafeT: 0, goal: "", goalT: 0, lastX: 0, lastY: 0, stuck: 0, err: 0, jumpT: 0, tid: "", svx: 0, svy: 0, slideT: 0, hop: false, seen: new Set(), chargeT: 0, seenT: 0 }); }
   remove(id: string) { this.ids.delete(id); this.brains.delete(id); }
   clear() { this.ids.clear(); this.brains.clear(); }
   reset() { this.tiles = ""; this.fields.clear(); }
@@ -148,7 +156,8 @@ export class ArenaBots {
       if (t) {
         // ce que le bot « voit » du mouvement de sa cible : une moyenne qui suit avec un temps de réaction
         // (un changement de direction ou un zigzag le trompe un instant, comme un joueur)
-        if (b.tid !== tid) { b.tid = tid; b.svx = 0; b.svy = 0; }
+        if (b.tid !== tid) { b.tid = tid; b.svx = 0; b.svy = 0; b.seenT = 0; }
+        b.seenT += dt;
         const kr = Math.min(1, dt / this.react);
         b.svx += ((t.vx ?? 0) - b.svx) * kr; b.svy += ((t.vy ?? 0) - b.svy) * kr;
         const spd = p.cls === "ranger" ? HERO_PROJ.h_arrow.speed : p.cls === "mage" ? HERO_PROJ.fire.speed : 0;
@@ -184,7 +193,7 @@ export class ArenaBots {
         const ahead = 26;
         if (!air && (!g.isFloorAt(p.x + mx * ahead, p.y + my * ahead) || g.terrainAt(p.x + mx * ahead, p.y + my * ahead) === LAVA)) { b.strafe = -b.strafe; mx = -mx * 0.5; my = -my * 0.5; }
         const range = p.cls === "warrior" ? 64 : p.cls === "priest" ? 56 : p.cls === "mage" ? 420 : 470;
-        inp.a = td < range ? 1 : 0;
+        inp.a = td < range && b.seenT >= this.wait ? 1 : 0;
         // archère : tir chargé pour achever de loin (flèche lourde, plus rapide et plus longue)
         if (p.cls === "ranger") {
           const heavy = this.power(p) * (1 + CHARGE.mult);
@@ -193,7 +202,7 @@ export class ArenaBots {
             if (b.chargeT >= CHARGE.full) { inp.c = 1; b.chargeT = 0; }
           }
         }
-        if (p.skillCd <= 0) inp.k = (p.cls === "warrior" && td < 80) || (p.cls === "mage" && td < 110) || (p.cls === "ranger" && td < 130) || (p.cls === "priest" && (td < 150 || p.hp < p.maxHp * 0.5)) ? 1 : 0;
+        if (p.skillCd <= 0 && b.seenT >= this.wait) inp.k = (p.cls === "warrior" && td < 80) || (p.cls === "mage" && td < 110) || (p.cls === "ranger" && td < 130) || (p.cls === "priest" && (td < 150 || p.hp < p.maxHp * 0.5)) ? 1 : 0;
         if (td < 40 && Math.random() < 0.05) inp.b = 1;
         if (td < 60 && Math.random() < 0.02) inp.d = 1;
       } else { b.hop = false; b.chargeT = 0; }
