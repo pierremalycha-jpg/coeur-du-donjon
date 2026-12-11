@@ -44,6 +44,8 @@ export function texFromCanvas(c: HTMLCanvasElement | HTMLImageElement | ImageBit
 export interface Sprite3D {
   /** Repère vu au-delà de la lanterne (le cœur au fond de sa nef). */
   farSee?: boolean;
+  /** Créature (monstre, adversaire) : un peu plus visible que le décor dans la pénombre. */
+  foe?: boolean;
   tex: Tex;
   x: number; y: number;        // position au sol (px du jeu)
   /** Hauteur affichée, en tuiles. Par défaut : hauteur de la texture × SPRITE_K. */
@@ -97,6 +99,11 @@ export interface Decal {
 export interface FpsFrame {
   /** Portée de vision en tuiles (au-delà : noir). */
   vision: number;
+  /** Portée du regard en tuiles (retours du 11/12) : au-delà de la lanterne, le décor et les ennemis restent
+   *  visibles dans une pénombre qui s'éteint jusqu'à cette distance. Par défaut : la lanterne seule. */
+  far?: number;
+  /** Lumière ambiante de la pénombre (0..1) à bout portant ; elle décroît jusqu'à far. */
+  amb?: number;
   t: number;                   // temps (s) pour les animations du sol
   /** Lumières ponctuelles du moment (feu, sorts, héros) : px du jeu. */
   lights?: { x: number; y: number; r: number; k: number; color?: number }[];
@@ -114,6 +121,8 @@ export function setWallHeight(h: number) { WALL_H = h; }
 export const wallHeight = () => WALL_H;
 /** Hauteur des yeux du héros (tuiles) : au niveau de ceux des monstres (~0,9 tuile de haut), plus de contre-plongée. */
 export const EYE_H = 0.74;
+/** Dans la pénombre, les créatures (monstres, adversaires) ressortent plus que le décor : on les voit venir. */
+const FOE_AMB = 1.7;
 const PLANE = 0.8;        // demi-largeur du plan caméra par défaut (≈ 77° de champ horizontal)
 
 /** Demi-largeur du plan caméra pour un champ de vision horizontal donné (degrés). */
@@ -402,6 +411,10 @@ export class FpsView {
     const EYE = cam.eye ?? EYE_H;
     Object.assign(this.cam, { px, py, dx, dy, plx, ply, hor, eye: EYE });
     const vis = Math.max(1, f.vision);
+    // portée du regard : la lanterne éclaire jusqu'à vis, la pénombre laisse deviner jusqu'à far
+    const far = Math.max(vis * 1.05, f.far ?? 0), amb = f.far ? (f.amb ?? 0) : 0;
+    // pénombre : presque pleine jusqu'à mi-distance, puis elle s'éteint (même courbe que le shader, voir SHADE)
+    const ambAt = (d: number) => { const r = d / far; return r >= 1 ? 0 : amb * (1 - r * r); };
     const gw = g.w, gh = g.h, tiles = g.tiles;
     // lumières du moment (sorts, objets, flammes) : mêmes règles que les torches, recalculées à chaque image
     const lf = this.field!;
@@ -428,14 +441,16 @@ export class FpsView {
       lf.sample(x, y, lr);
       const far = Math.max(0, 1 - d / (vis * 3.6));
       const r = LA[0] * k + lr[0] * far, g2 = LA[1] * k + lr[1] * far, b = LA[2] * k + lr[2] * far;
-      const m = Math.max(r, g2, b);
+      let m = Math.max(r, g2, b);
+      // pénombre : un minimum de lumière qui s'éteint avec la distance (on voit venir les ennemis de loin)
+      if (amb > 0 && d < far) { const a = ambAt(d); if (a > m) m = a; }
       if (m > 0.001) { this.tR = r / m; this.tG = g2 / m; this.tB = b / m; } else { this.tR = LA[0]; this.tG = LA[1]; this.tB = LA[2]; }
       return m > 1.25 ? 1.25 : m;
     };
     const shade = (d: number, tx: number, ty: number) => shadeP(d, tx + 0.5, ty + 0.5);
     const tinted = (c: number) => this.tint(c);
 
-    if (this.gl) { this.renderGL(cam, sprites, f, vis, hor, EYE, shadeP, dark); return; }
+    if (this.gl) { this.renderGL(cam, sprites, f, vis, hor, EYE, shadeP, dark, far, amb, ambAt); return; }
 
     depth.fill(1e9);
     const fog = this.fog;
@@ -443,7 +458,7 @@ export class FpsView {
     for (let x = 0; x < W; x++) { rdx[x] = dx - dy * colTan[x]; rdy[x] = dy + dx * colTan[x]; }
     let vMin = proj;
     if (pan) for (let x = 0; x < W; x++) if (colV[x] < vMin) vMin = colV[x];
-    const visCut = vis * 1.05;
+    const visCut = far;
 
     // ── Sol et plafond (projection ligne par ligne) ──
     const lx0 = dx - plx, ly0 = dy - ply, lx1 = dx + plx, ly1 = dy + ply;
@@ -524,10 +539,10 @@ export class FpsView {
         if (sdx < sdy) { sdx += ddx; mapX += stepX; side = 0; } else { sdy += ddy; mapY += stepY; side = 1; }
         const tt = mapX < 0 || mapY < 0 || mapX >= gw || mapY >= gh ? WALL : tiles[mapY * gw + mapX];
         dist = side === 0 ? sdx - ddx : sdy - ddy;
-        if (dist > vis * 1.05) {
+        if (dist > far) {
           // au-delà de la lanterne : rien à dessiner, on note seulement où est le mur (repères d'objectif)…
           // sauf un mur éclairé (torche, brasero d'arène) : on devine de loin le fond d'une salle illuminée
-          if (tt === WALL) { if (dist < vis * 3 && lightAt(mapX, mapY) > 0.12) { hit = 1; break; } far = dist; break; }
+          if (tt === WALL) { if (dist < Math.max(far, vis * 3) && lightAt(mapX, mapY) > 0.12) { hit = 1; break; } far = dist; break; }
           continue;
         }
         if (tt === GATE && !gateDone) {
@@ -558,7 +573,7 @@ export class FpsView {
       const d = dx * ox + dy * oy;
       s.out = s.out ?? { sx: 0, sy: 0, scale: 0, visible: false, depth: 0 };
       s.out.visible = false;
-      if (d < 0.15 || d > vis * (s.farSee ? 3 : 1.05)) continue;
+      if (d < 0.15 || d > (s.farSee ? Math.max(far, vis * 3) : far)) continue;
       list.push({ s, d, lat });
     }
     list.sort((a, b) => b.d - a.d);
@@ -584,7 +599,7 @@ export class FpsView {
       const tx = Math.floor(s.x / TILE), ty = Math.floor(s.y / TILE);
       // une silhouette reste lisible au bord de la lanterne ; les créatures (lit) gardent un éclairage minimal plus
       // haut, comme les sprites de Doom qui ne plongent jamais dans le noir complet de leur secteur
-      const k = s.bright ? 1.1 : Math.max(d < vis * 1.15 ? (s.lit ?? 0.4) : 0, shade(d, tx, ty));
+      const k = s.bright ? 1.1 : Math.max(s.foe ? ambAt(d) * FOE_AMB : 0, d < vis * 1.15 ? (s.lit ?? 0.4) : 0, shade(d, tx, ty));
       const a = s.alpha ?? 1, fl = s.flash ?? 0;
       // éclair blanc d'un coup reçu (teinte pleine blanche) : plein feu, même dans le noir
       const whiteFill = s.fill === 0xffffff;
@@ -624,7 +639,7 @@ export class FpsView {
 
   /** Rendu WebGL : décor 3D façon PS1, sprites cernés de noir. Mêmes sorties (sprite.out, wallDepth) que le raycaster. */
   private renderGL(cam: FpsCamera, sprites: Sprite3D[], f: FpsFrame, vis: number, hor: number, EYE: number,
-    shadeP: (d: number, x: number, y: number) => number, dark: number) {
+    shadeP: (d: number, x: number, y: number) => number, dark: number, far: number, amb: number, ambAt: (d: number) => number) {
     const gl = this.gl!, g = this.grid!, { W, H } = this;
     const { px, py, dx, dy } = this.cam;
     const gw = g.w, gh = g.h, tiles = g.tiles;
@@ -653,7 +668,7 @@ export class FpsView {
         const tt = mapX < 0 || mapY < 0 || mapX >= gw || mapY >= gh ? WALL : tiles[mapY * gw + mapX];
         dist = side === 0 ? sdx - ddx : sdy - ddy;
         if (tt === WALL) { res = dist; break; }
-        if (dist > vis * 3) break;
+        if (dist > Math.max(far, vis * 3)) break;
       }
       this.colDepth[x] = res;
     }
@@ -666,7 +681,7 @@ export class FpsView {
       const lat = -dy * ox + dx * oy, d = dx * ox + dy * oy;
       s.out = s.out ?? { sx: 0, sy: 0, scale: 0, visible: false, depth: 0 };
       s.out.visible = false;
-      if (d < 0.15 || d > vis * (s.farSee ? 3 : 1.05)) continue;
+      if (d < 0.15 || d > (s.farSee ? Math.max(far, vis * 3) : far)) continue;
       list.push({ s, d, lat });
     }
     list.sort((a, b) => b.d - a.d);
@@ -691,7 +706,7 @@ export class FpsView {
       if (x0 > x1 || Math.max(0, top) > Math.min(H - 1, footY) || wPx <= 0) continue;
       for (let x = x0, st = Math.max(1, (x1 - x0) >> 3); x <= x1; x += st) if (this.colDepth[x] > d) { o.visible = true; break; }
       if (!o.visible && this.colDepth[x1] > d) o.visible = true;
-      const k = s.bright ? 1.1 : Math.max(d < vis * 1.15 ? (s.lit ?? 0.4) : 0, shadeP(d, s.x / TILE, s.y / TILE));
+      const k = s.bright ? 1.1 : Math.max(s.foe ? ambAt(d) * FOE_AMB : 0, d < vis * 1.15 ? (s.lit ?? 0.4) : 0, shadeP(d, s.x / TILE, s.y / TILE));
       const a = s.alpha ?? 1, fl = s.flash ?? 0;
       const whiteFill = s.fill === 0xffffff;
       const kk = whiteFill ? 1.05 : fl > 0 ? Math.max(k, fl) : k;
@@ -724,7 +739,7 @@ export class FpsView {
     const decals: GLDecal[] = [];
     for (const dc of f.decals ?? []) {
       const rr = (dc.lane ? dc.lane.len : dc.r) / TILE;
-      if (Math.hypot(dc.x / TILE - px, dc.y / TILE - py) >= vis + rr) continue;
+      if (Math.hypot(dc.x / TILE - px, dc.y / TILE - py) >= far + rr) continue;
       decals.push({
         cx: dc.x / TILE, cy: dc.y / TILE, rr, tex: dc.tex, tint: c3(dc.tint ?? 0xffffff), color: c3(dc.color ?? 0xff3030), a: dc.a,
         ring: !!dc.ring, mode: dc.tex ? 3 : dc.lane ? 2 : dc.sector ? 1 : 0,
@@ -734,7 +749,7 @@ export class FpsView {
     let vMin = this.proj;
     if (this.pan !== 0) for (let x = 0; x < W; x++) if (this.colV[x] < vMin) vMin = this.colV[x];
     gl.render({
-      px, py, dx, dy, eye: EYE, hor, vis, t: f.t, plane: this.plane, pan: this.pan, proj: this.proj, hf: this.hf, vmin: vMin,
+      px, py, dx, dy, eye: EYE, hor, vis, far, amb, t: f.t, plane: this.plane, pan: this.pan, proj: this.proj, hf: this.hf, vmin: vMin,
       fog: this.fogShift > 0.01 ? mixFog(this.fog, 0xff140630, this.fogShift) : this.fog, lantern: this.lantern, light: lf.out, lightW: lf.w, lightH: lf.h, lightDirty: lf.version !== this.fieldVer,
       dark, grade: this.grade,
       door: (f.exitAlarm ? 5 : 0) + Math.max(0, Math.min(4, f.exitPlanks ?? 4)), sprites: out, models, decals,

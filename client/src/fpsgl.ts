@@ -84,6 +84,8 @@ export interface GLDecal {
 export interface GLFrame {
   px: number; py: number; dx: number; dy: number; eye: number;
   hor: number; vis: number; t: number;
+  /** Portée du regard (tuiles) et lumière de la pénombre au-delà de la lanterne (voir FpsFrame.far). */
+  far: number; amb: number;
   plane: number; pan: number; proj: number; hf: number; vmin: number;
   fog: number;                                 // ABGR
   lantern: [number, number, number];
@@ -128,7 +130,7 @@ void main() {
  * lissée, qui vacille doucement. gKl : part de la lanterne ; gLt : lumière des feux à cette distance.
  */
 const SHADE = `
-uniform sampler2D uLight; uniform vec2 uGrid; uniform float uVis; uniform vec3 uFog; uniform vec3 uLantern;
+uniform sampler2D uLight; uniform vec2 uGrid; uniform float uVis; uniform float uFar; uniform float uAmb; uniform vec3 uFog; uniform vec3 uLantern;
 float gL; float gKl; vec3 gLt;
 float max3(vec3 v) { return max(v.r, max(v.g, v.b)); }
 vec3 lightAt(vec2 lp) { return texture(uLight, lp / uGrid).rgb * ${LIGHT_MAX.toFixed(1)}; }
@@ -151,6 +153,9 @@ vec4 shadeAt(float d, vec2 lp) {
   lm *= 1.0 + 0.085 * sin(uT * 9.7 + lp.x * 1.3 + lp.y * 0.7) * sin(uT * 6.1 - lp.x * 0.6 + lp.y * 1.1);
   gL = max3(lm);
   gLt = lm * max(0.0, 1.0 - d / (uVis * 3.6));
+  // pénombre (11/12) : au-delà de la lanterne, un reste de lumière qui s'éteint jusqu'à uFar
+  float r = min(1.0, d / uFar);
+  gKl = max(gKl, uAmb * (1.0 - r * r));
   return lightMix(1.0, 1.0);
 }
 vec3 mixk(vec3 c, float k) {
@@ -174,7 +179,7 @@ void main() {
   float k = sh.a;
   bool wall = vKind == 2 || vKind == 5 || vKind == 12;
   // au-delà de la lanterne : on voit encore les murs et les sols éclairés par des feux (salles clés lisibles de loin, 09/12)
-  if (d > uVis * 1.05 && !((wall || vKind == 0) && gL > 0.12 && d < uVis * 3.0)) { o = vec4(uFog, 1.0); return; }
+  if (d > uFar && !((wall || vKind == 0) && gL > 0.12 && d < max(uFar, uVis * 3.0))) { o = vec4(uFog, 1.0); return; }
   vec3 c; bool bright = false;
   if (vKind == 3) c = texture(uTex, vec3(vUv, uAnim.x + mod(floor(uT * 6.0), uAnim.y))).rgb;
   else if (vKind == 4) { c = texture(uTex, vec3(vUv, uAnim.z + mod(floor(uT * 6.0), uAnim.w))).rgb; bright = true; }
@@ -301,7 +306,7 @@ ${SHADE}
 out vec4 o;
 void main() {
   float d = dot(vPos.xy - uCam.xy, uDir);
-  if (d > uVis * 1.05) discard;
+  if (d > uFar) discard;
   vec2 q = vPos.xy - uDcen.xy; float rr = uDcen.z;
   vec3 c = uDc; float a;
   float pulse = 0.7 + 0.3 * sin(uT * 12.0);
@@ -945,6 +950,8 @@ export class FpsGL {
       gl.uniform4f(this.U(p, "uProj"), f.plane, ytMin, ytR, 0);
       gl.uniform1f(this.U(p, "uT"), f.t);
       gl.uniform1f(this.U(p, "uVis"), f.vis);
+      gl.uniform1f(this.U(p, "uFar"), Math.max(f.vis * 1.05, f.far));
+      gl.uniform1f(this.U(p, "uAmb"), f.amb);
       gl.uniform3f(this.U(p, "uFog"), fog[0], fog[1], fog[2]);
       gl.uniform3f(this.U(p, "uLantern"), f.lantern[0], f.lantern[1], f.lantern[2]);
       gl.uniform2f(this.U(p, "uGrid"), lv.grid.w, lv.grid.h);
@@ -969,7 +976,7 @@ export class FpsGL {
     gl.bindVertexArray(this.vao);
     {
       // au-delà de trois fois la portée de la lanterne, le décor n'est plus que la couleur du brouillard (voir FS_WORLD)
-      const far = f.vis * 3.05 + 1.5, pl = f.plane * 1.12 + 0.08;
+      const far = Math.max(f.vis * 3.05, f.far) + 1.5, pl = f.plane * 1.12 + 0.08;
       let runStart = -1, runCount = 0, tris = 0, calls = 0;
       const flush = () => { if (runCount) { gl.drawElements(gl.TRIANGLES, runCount, gl.UNSIGNED_INT, runStart * 4); tris += runCount / 3; calls++; } runCount = 0; };
       for (const c of this.chunks) {

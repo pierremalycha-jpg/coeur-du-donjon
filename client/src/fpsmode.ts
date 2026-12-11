@@ -43,6 +43,9 @@ const EXTRA_MODELS: Record<string, ModelKind> = {
 };
 /** Simple décor (on n'interagit pas avec) : contour plus fin et violet sombre ; le noir épais reste aux objets à actionner. */
 const DECOR_EDGE = { outline: 0x1c1228, ow: 1.3 };
+/** Portée du regard au-delà de la lanterne (multiple de la vision) et pénombre à bout portant (retours du 11/12). */
+const SIGHT = { dungeon: { far: 2.4, amb: 0.42 }, arena: { far: 3.4, amb: 0.6 } };
+const HIT_REACT = 0.34;             // durée de la réaction d'un adversaire touché en deathmatch (s)
 const PITCH_MAX = 0.6;             // regard vertical maximal (radians, ≈ 34° vers le haut ou le bas)
 
 /** Éclat (étincelle, os, sang) projeté dans le monde : petit sprite soumis à la gravité. */
@@ -338,22 +341,50 @@ export class FpsMode {
   turnAround() { if (this.active && this.quickTurn <= 0) this.quickTurn = Math.PI; }
   /** Touche V : regard remis à l'horizontale. */
   recenter() { if (this.active) this.pitch = 0; }
+  /**
+   * Portée du regard (retours du 11/12 : « on n'arrive pas à voir les ennemis au loin ») : la lanterne éclaire
+   * toujours ~7 cases, mais au-delà le décor et les silhouettes restent visibles dans une pénombre qui s'éteint
+   * vers 17 cases (22 dans l'arène du deathmatch, plus éclairée). Les Ténèbres du Maître la réduisent.
+   */
+  private sightRange() {
+    const sc = this.sc, vis = (sc.heroCanSeeR / 0.92) / TILE, dk = Math.max(0, Math.min(1, sc.darkK ?? 0));
+    const k = sc.arena ? SIGHT.arena : SIGHT.dungeon;
+    return { far: vis * k.far, amb: k.amb * (1 - 0.8 * dk) };
+  }
   /** Notre coup a touché : croix sur le réticule, arme qui marque un temps d'arrêt puis recule, éclats sur la cible. */
-  onHitConfirm(crit: boolean, x?: number, y?: number, dx = 0, dy = 0) {
+  onHitConfirm(crit: boolean, x?: number, y?: number, dx = 0, dy = 0, foe = false) {
     if (!this.active) return;
     this.hitT = 0.16; this.hitCrit = crit;
     const now = performance.now();
-    // hitstop de l'arme et de la caméra, au plus un toutes les 100 ms (sinon les coups en zone saccadent)
-    if (now - this.lastFreeze >= 100) { this.freezeT = crit ? 0.075 : 0.045; this.lastFreeze = now; }
+    // hitstop de l'arme et de la caméra, au plus un toutes les 100 ms (sinon les coups en zone saccadent) ;
+    // contre un autre héros (deathmatch), l'arrêt est plus long : chaque coup compte et doit se sentir (11/12)
+    if (now - this.lastFreeze >= 100) { this.freezeT = foe ? (crit ? 0.11 : 0.07) : crit ? 0.075 : 0.045; this.lastFreeze = now; }
     this.recoil = 1; this.recoilCrit = crit;
     // la caméra suit le sens du coup (à-coup latéral du côté où part la lame), plus fort sur le coup final
     // (le serveur confirme le coup un peu après le geste : on regarde le dernier coup de mêlée récent)
     const melee = this.swingMelee && performance.now() - this.swingAt < 600;
     const lat = melee ? this.swingSide * (this.fin ? 0 : 0.012) : (Math.random() - 0.5) * 0.006;
-    this.kick(crit || (melee && this.fin) ? 0.026 : 0.012, lat + (Math.random() - 0.5) * (crit ? 0.01 : 0.004));
+    const kf = foe && melee ? 1.5 : 1;
+    this.kick((crit || (melee && this.fin) ? 0.026 : 0.012) * kf, (lat + (Math.random() - 0.5) * (crit ? 0.01 : 0.004)) * kf);
     // tremblement de l'écran au contact : léger sur un coup simple, franc sur un critique ou le coup final
-    this.trauma = Math.min(1, this.trauma + (crit ? 0.55 : melee && this.fin ? 0.45 : 0.3));
+    this.trauma = Math.min(1, this.trauma + (crit ? 0.55 : melee && this.fin ? 0.45 : 0.3) + (foe && melee ? 0.15 : 0));
     if (x === undefined || y === undefined) return;
+    if (foe) {
+      // un héros touché : giclée sombre (le sang reste sobre, façon Doom/Quake) et éclats dans le sens du coup
+      this.impacts.push({ x, y, t: 0, crit, side: melee ? this.swingSide : 0 });
+      let ux = dx, uy = dy;
+      if (Math.hypot(ux, uy) < 0.1) { ux = x - this.sc.pred.x; uy = y - this.sc.pred.y; }
+      const l = Math.hypot(ux, uy) || 1; ux /= l; uy /= l;
+      const n = crit ? 18 : 10;
+      for (let i = 0; i < n; i++) {
+        const sp = (crit ? 4.5 : 3.2) * (0.4 + Math.random());
+        const a = Math.atan2(uy, ux) + (Math.random() - 0.5) * 1.3;
+        const blood = i % 3 !== 0;
+        this.shard(x, y, 0.5 + Math.random() * 0.3, Math.cos(a) * sp, Math.sin(a) * sp, 1.2 + Math.random() * 2.5,
+          0.3 + Math.random() * 0.25, blood ? (crit ? 0xc01818 : 0x9a1010) : 0xfff0c0, blood ? 0.07 : 0.045, !blood);
+      }
+      return;
+    }
     // le monstre touché réagit du côté du coup (image de côté PixelLab, recul latéral, éclair blanc)
     let best = "", bd = 1.6 * TILE;
     this.sc.monsters.forEach((v: any, id: string) => { const d = Math.hypot(v.img.x - x, v.img.y - y); if (d < bd) { bd = d; best = id; } });
@@ -613,7 +644,7 @@ export class FpsMode {
     view.render(
       { x: cx, y: cy, a: this.yaw + shx * 0.004 + this.kickY + tqY, bob: -shy, pitch: pitchPx, eye: dead ? Math.max(0.12, EYE_H - this.deadT * 1.6) : this.arenaEye(EYE_H + eyeBob, dt) },
       sprites,
-      { vision: (sc.heroCanSeeR / 0.92) / TILE, t, lights, decals, dark: sc.darkK, exitPlanks: Math.ceil((s.barricade ?? 1) * 4 - 0.01), exitAlarm: this.scoutCount() > 0 },
+      { vision: (sc.heroCanSeeR / 0.92) / TILE, ...this.sightRange(), t, lights, decals, dark: sc.darkK, exitPlanks: Math.ceil((s.barricade ?? 1) * 4 - 0.01), exitAlarm: this.scoutCount() > 0 },
     );
     this.drawWeapon(dt, meP, bob);
     view.present();
@@ -695,9 +726,13 @@ export class FpsMode {
     if (sc.arena) reach.range *= DMATCH.meleeReach;   // même portée que le serveur en arène
     const melee = classOf(meP0?.cls ?? "warrior").attack === "melee";
     let bestAim = 0.09;
-    const near = (x: number, y: number, r = 14) => Math.abs(x - cx) < r * TILE && Math.abs(y - cy) < r * TILE;
-    const add = (img: Phaser.GameObjects.Image, x = img.x, y = img.y, extra: Partial<Sprite3D> = {}) => {
-      if (!img.visible || img.alpha < 0.04 || !near(x, y)) return null;
+    // portée du regard : on rassemble les sprites jusqu'au bout de la pénombre
+    const farT = this.sightRange().far, R0 = Math.max(14, Math.ceil(farT) + 1);
+    const near = (x: number, y: number, r = R0) => Math.abs(x - cx) < r * TILE && Math.abs(y - cy) < r * TILE;
+    // seeFar : un monstre caché par le brouillard de la vue de dessus (hors lanterne) reste visible en FPS dans la pénombre
+    const add = (img: Phaser.GameObjects.Image, x = img.x, y = img.y, extra: Partial<Sprite3D> = {}, seeFar = false) => {
+      const shown = img.visible || (seeFar && Math.hypot(x - cx, y - cy) < farT * TILE);
+      if (!shown || img.alpha < 0.04 || !near(x, y)) return null;
       const tex = this.texOf(img);
       if (!tex) return null;
       const tintFill = (img as any).tintFill as boolean;
@@ -742,7 +777,7 @@ export class FpsMode {
       const ghost = foe && (p.buffs?.get?.("dm_ghost") ?? 0) > 0 && !((p.buffs?.get?.("dm_reveal") ?? 0) > 0);
       const sz0 = hd ? (hdd ? hdd.k : ha ? ha.k : 1.0) : tex.h * SPRITE_K;
       const sp: Sprite3D = {
-        tex, x: v.rx, y: v.ry, flip: hdd ? hdd.flip : hd ? false : flip,
+        tex, x: v.rx, y: v.ry, flip: hdd ? hdd.flip : hd ? false : flip, foe: foe || undefined,
         alpha: ghost ? 0.1 : foe ? v.c.alpha : v.c.alpha * (close < 0.9 ? 0 : close < 1.8 ? 0.2 + 0.8 * (close - 0.9) / 0.9 : 1),
         size: foe && p.pose ? sz0 * 0.72 : sz0,
         ...(foe && (p.z ?? 0) > 0 ? { z: (p.z ?? 0) / TILE } : {}),
@@ -751,6 +786,18 @@ export class FpsMode {
         ...(v.hurtT > 0.6 ? { flash: (v.hurtT - 0.6) * 2 } : {}),
         label: ghost ? undefined : { name: p.alive ? p.name : `${p.name} — K.O.`, hp: p.alive ? Math.min(1, p.hp / Math.max(1, p.maxHp)) : -1, color: foe ? 0xff6a5a : HERO_COLORS[p.color % 4] },
       };
+      // deathmatch : l'adversaire touché encaisse (image de coup reçu, éclair blanc, tressaut, recul dans le sens du coup)
+      const vh: any = v, hk = foe && vh.hitAt !== undefined ? (sc.time.now - vh.hitAt) / 1000 : 9;
+      if (hk < HIT_REACT && p.alive) {
+        const pr = hk / HIT_REACT;
+        if (!ha) { const hr = artHurt(p.cls, d, Math.min(0.999, pr)); if (hr) { sp.tex = hr.tex; sp.flip = false; sp.size = (sp.size ?? 1) * hr.k; } }
+        if (hk < 0.08) sp.flash = vh.hitCrit ? 1 : 0.85;
+        const jit = (vh.hitCrit ? 0.08 : 0.05) * TILE * Math.max(0, 1 - hk / 0.22) * Math.sin(hk * 150);
+        const push = (vh.hitCrit ? 0.3 : 0.2) * TILE * Math.pow(1 - pr, 2);
+        sp.x += -Math.sin(this.yaw) * jit + (vh.hitKx ?? 0) * push; sp.y += Math.cos(this.yaw) * jit + (vh.hitKy ?? 0) * push;
+        // le corps plie sous le coup puis se redresse
+        sp.size = (sp.size ?? 1) * (1 - 0.1 * Math.sin(Math.min(1, pr * 2.2) * Math.PI));
+      }
       out.push(sp);
       // deathmatch, arme de mêlée : l'adversaire à portée de coup est marqué (cercle au sol + crochets du réticule),
       // et un cercle pâle quand il est presque à portée — de quoi juger la distance en vue FPS
@@ -771,11 +818,11 @@ export class FpsMode {
     const possessed = s.possessed && s.possessId ? s.possessId : "";
     sc.monsters.forEach((v, id) => {
       const m = s.monsters.get(id);
-      const sp = add(v.img, v.img.x, v.img.y + (m ? 0 : 0));
+      const sp = add(v.img, v.img.x, v.img.y + (m ? 0 : 0), {}, !!m);
       if (!sp) return;
       if (m) {
         // lisibilité (Doom, Barony) : contour sombre « Nuit de Velours » et éclairage minimal plus haut
-        sp.edge = 0x140a1c; sp.lit = 0.62;
+        sp.edge = 0x140a1c; sp.lit = 0.62; sp.foe = true;
         // regarde à gauche ou à droite de l'écran selon sa direction
         if (m.kind !== "spider" && m.kind !== "spiderling" && m.kind !== "lair") sp.flip = Math.sin(m.dir - this.yaw) < 0;
         // pixel art en 8 orientations : l'image dépend de l'angle sous lequel on voit le monstre

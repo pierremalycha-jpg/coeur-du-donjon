@@ -92,6 +92,8 @@ export function installTips(scene: GameScene) {
   window.setInterval(() => {
     const s = scene.state;
     if (!settings.tips || !s || document.body.dataset.screen !== "game") return;
+    // deathmatch : ni leviers ni cœur, les conseils du donjon n'ont pas lieu d'être
+    if (scene.arena) return;
     const me = s.players?.get(scene.me);
     if (scene.role === "hero" && me) {
       if (s.phase !== "run") return;
