@@ -13,6 +13,7 @@ import { tip } from "./tips";
 import Phaser from "phaser";
 import { KEYS, KICK, BATK, BOSS, CLASSES, meleeReach, GAME, HERO, HERO_COLORS, INVASION, ITEMS, LICH, MST, MONSTERS, ROOMS, SPIDER, TILE, isBoss, CHAMP, CHAMP_INFO, isChamp, ANNEX, TRIAL, WELL, type ChampKind, type HeroClass, type MonsterKind } from "../../shared/constants";
 import { WALL, lineOfSight, tileInRect } from "../../shared/dungeon";
+import { DM_ITEMS, DM_ITEM_COLOR, isDmItem, type DmItem } from "../../shared/deathmatch";
 import { doorShut, keyRoom } from "./landmarks";
 import { FpsView, SPRITE_K, EYE_H, setWallHeight, wallHeight, type Decal, type Sprite3D, type Tex } from "./fps";
 import { fpWeapon } from "./weapons";
@@ -678,7 +679,7 @@ export class FpsMode {
     if (this.aimSeen.size > 64) this.aimSeen.clear();
     this.bangs = []; this.threats = []; this.target = null; this.inReach = false; this.chestPts = []; this.beams = []; this.legendPts = [];
     // objectif du moment et chemin lumineux au sol (les petites lueurs filent vers l'objectif)
-    this.gi = s.phase === "run" ? this.guide.update(sc.grid!, s, cx, cy) : null;
+    this.gi = s.phase === "run" && !sc.arena ? this.guide.update(sc.grid!, s, cx, cy) : null;
     const gm = this.gi?.main;
     if (gm && settings.heroTrail && gm.trail.length) {
       const tt = sc.time.now / 1000;
@@ -932,6 +933,17 @@ export class FpsMode {
     sc.pickups.forEach((img, pid) => {
       if (!img.name) img.name = pid;
       const pkS = s.pickups?.get(pid);
+      if (pkS && isDmItem(pkS.kind)) {
+        // deathmatch : objet qui tourne et flotte, halo et lumière de sa couleur (se repère de loin)
+        const tex = this.texOf(img);
+        if (!tex || !near(pkS.x, pkS.y)) return;
+        const tt = sc.time.now / 1000, big = !!DM_ITEMS[pkS.kind as DmItem].big, col = DM_ITEM_COLOR[pkS.kind as DmItem];
+        out.push({ tex, x: pkS.x, y: pkS.y, z: 0.22 + 0.06 * Math.sin(tt * 2.6 + pkS.x), size: big ? 0.5 : 0.36, lit: 1, bright: true, aura: col, flip: Math.sin(tt * 1.5 + pkS.y) < 0, wk: Math.max(0.15, Math.abs(Math.cos(tt * 1.5 + pkS.y))) });
+        lights.push({ x: pkS.x, y: pkS.y, r: (big ? 3.2 : 1.8) * TILE, k: big ? 0.7 : 0.45, color: lightTint(col) });
+        decals.push({ x: pkS.x, y: pkS.y, r: (big ? 0.7 : 0.45) * TILE, color: col, a: 0.25 });
+        if (big && near(pkS.x, pkS.y, 26)) this.beams.push({ x: pkS.x, y: pkS.y, cyan: pkS.kind === "dm_shield" });
+        return;
+      }
       if (pkS?.kind === "key") {
         // clé (09/12) : une vraie clé dorée qui tourne au-dessus d'un socle à couronne cyan, colonne de lumière cyan
         if (near(pkS.x, pkS.y, 26)) this.beams.push({ x: pkS.x, y: pkS.y, cyan: true });
@@ -1030,8 +1042,19 @@ export class FpsMode {
     });
     // Salles spéciales : fontaine, autel, leviers…
     sc.feats.forEach((v, id) => {
-      const sp = add(v.img);
       const f = s.features?.get(id);
+      if (f?.kind === "pad") {
+        // tremplin : une plaque lumineuse au sol, qui pulse, et des chevrons vers sa cible
+        if (!near(f.x, f.y)) return;
+        const tt = sc.time.now / 1000, k = 0.5 + 0.5 * Math.sin(tt * 5);
+        decals.push({ x: f.x, y: f.y, r: 0.55 * TILE, color: 0x50ffb0, a: 0.35 + 0.25 * k });
+        decals.push({ x: f.x, y: f.y, r: 0.3 * TILE, color: 0xd0fff0, a: 0.4 + 0.3 * k });
+        const ang = Math.atan2(f.ky - f.y, f.kx - f.x);
+        for (let i = 1; i <= 3; i++) { const d = (i + ((tt * 2) % 1)) * 0.45 * TILE; decals.push({ x: f.x + Math.cos(ang) * d, y: f.y + Math.sin(ang) * d, r: 5, color: 0x50ffb0, a: 0.5 * (1 - i / 4) }); }
+        lights.push({ x: f.x, y: f.y, r: 2.4 * TILE, k: 0.5 + 0.2 * k, color: 0x60ffc0 });
+        return;
+      }
+      const sp = add(v.img);
       if (sp && f?.kind === "lever") {
         // le socle de la vue de dessus (grande ombre) est remplacé par un levier dressé sur un piédestal
         out.splice(out.indexOf(sp), 1);

@@ -68,6 +68,11 @@ export const DM_ITEMS: Record<DmItem, { name: string; desc: string; respawn: num
   dm_arcane: { name: "Fiole d'arcane", desc: "Compétence, esquive et coup de pied rechargés", respawn: 30, v: 0 },
 };
 export const DM_ITEM_IDS = Object.keys(DM_ITEMS) as DmItem[];
+/** Couleur de chaque objet (halo, lumière, fil d'événements). */
+export const DM_ITEM_COLOR: Record<DmItem, number> = {
+  dm_hp: 0xff5060, dm_mega: 0xff4fb0, dm_armor: 0xc8d0ff, dm_shard: 0x8fb0ff, dm_shield: 0x50e8ff,
+  dm_rage: 0xff3020, dm_haste: 0xffd040, dm_regen: 0x70ff80, dm_ghost: 0xa070ff, dm_arcane: 0x5090ff,
+};
 export const isDmItem = (k: unknown): k is DmItem => typeof k === "string" && k in DM_ITEMS;
 /** Buffs temporaires (map Player.buffs : genre → s restantes). */
 export const DM_BUFFS = ["dm_rage", "dm_haste", "dm_regen", "dm_ghost", "dm_shield"] as const;
