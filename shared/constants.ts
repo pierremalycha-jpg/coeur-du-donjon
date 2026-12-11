@@ -786,7 +786,7 @@ export const LAIR = {
   every: [1, 0.75, 0.55, 0.4],       // × intervalle de production
   cap: [1, 1.6, 2.4, 3.4],           // × rejetons vivants par repaire
   burst: [1, 2, 3, 4],               // rejetons par fournée
-  hunt: [0, 14, 30, 999],            // tuiles : distance (chemin) à laquelle les rejetons partent chasser les héros
+  hunt: [10, 16, 30, 999],           // tuiles (rang I : 0 avant le 11/12, les rejetons restaient chez eux) : distance (chemin) à laquelle les rejetons partent chasser les héros
   hp: [1, 1.25, 1.5, 1.9],           // × PV du repaire
   elite: [0, 0, 0.1, 0.2],           // chance d'élite en plus du talent
   max: [12, 16, 24, 32],             // repaires en même temps (3/4/6/8 avant le 06/12 au soir : Pierre en veut 3 à 4 fois plus)
@@ -1021,6 +1021,28 @@ export const unitDmg = (lv: number) => 1 + UNIT_LV.dmg * Math.max(0, lv - 1);
 export const unitXp = (lv: number) => 1 + UNIT_LV.xp * Math.max(0, lv - 1);
 export const UNIT_ROMAN = ["", "I", "II", "III", "IV", "V"];
 export const UNIT_NAMES: Record<UnitKind, string> = { grunt: "squelettes", archer: "archers", brute: "ogres", necro: "nécromanciens" };
+
+// ── Menace (11/12, retours de Pierre et ses frères) : le Maître était vite débordé, les héros ne sentaient aucun danger.
+// Journal des 4 vraies parties : héros vainqueurs 4/4, 0 à 3 K.O. par partie, héros niveau 11 à 24 contre Maître niveau 6 à 8,
+// cœur fondu en 1 à 3 min une fois les grilles levées, mana du Maître pleine 42 % du temps (perdue faute de la dépenser).
+export const THREAT = {
+  // Les monstres suivent le niveau moyen des héros : les héros restent plus forts chaque minute, mais le donjon s'endurcit avec eux
+  hpPerLv: 0.18,         // +18 % de PV par niveau moyen au-delà du 1er (niveau 11 : ×2,8 ; le héros, lui, frappe ×3,9 plus fort)
+  dmgPerLv: 0.11,        // +11 % de dégâts (niveau 11 : ×2,1 ; PV du héros ×2,4), onde du cœur comprise
+  maxLv: 20,             // au-delà, plus rien ne monte
+  heartArmorPerLv: 0.08, // le cœur encaisse ÷(1 + 8 % par niveau moyen) : niveau 11 → ÷1,8
+  // Mort d'un héros (choix de Pierre, 11/12) : l'attente grandit avec son niveau (4 s au niveau 1, 9 s au niveau 11, 12 s au plus)
+  respawnPerLv: 0.5, respawnMax: 12,
+  // Traque : la mana que le Maître laisse déborder (mana pleine) n'est plus perdue, le donjon s'en sert seul
+  // pour lâcher une meute qui chasse les héros. Un Maître débordé met quand même la pression.
+  hunt: { mana: 60, gap: 30, pack: ["grunt", "grunt", "archer"] as const, from: 12 * TILE, to: 26 * TILE },
+};
+/** Niveau moyen des héros ramené à la menace (1 = rien de plus). */
+export const threatLv = (avg: number) => Math.max(0, Math.min(THREAT.maxLv, avg) - 1);
+export const threatHp = (avg: number) => 1 + THREAT.hpPerLv * threatLv(avg);
+export const threatDmg = (avg: number) => 1 + THREAT.dmgPerLv * threatLv(avg);
+export const heartArmor = (avg: number) => 1 + THREAT.heartArmorPerLv * threatLv(avg);
+export const respawnFor = (level: number) => Math.min(THREAT.respawnMax, HERO.respawn + THREAT.respawnPerLv * Math.max(0, level - 1));
 
 // Le Maître peut retenir jusqu'à 2 marées (les repaires gonflent à vue) pour les lâcher au moment choisi (touche X).
 export const TIDE = { every: 40, warn: 2, first: 6 };

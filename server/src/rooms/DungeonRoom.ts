@@ -18,7 +18,7 @@ import {
   DEFAULT_MINUTES, isDuration, paceOf, hourglassCut, invasionCd, invasionFirst, heartPace,
   ALLY, TOME, TOME_IDS, TOMES, WEAPON, RELIC, LOOT, COMMON_ITEMS, WEAPON_ITEMS, RELIC_ITEMS, BOSS_ORDERS, BOSS_ORDER_RANGE, effMult,
   CHAMP, CHAMP_INFO, CRATE, BREAK, CHARGE, FALL, KICK, GIANT_HAND, champMax, isChamp, CHAMP_IDS, NATIVE, KEYS,
-  WELL, UNIT_LV, UNIT_NAMES, isUnitKind, unitHp, unitDmg, unitXp,
+  WELL, UNIT_LV, UNIT_NAMES, isUnitKind, unitHp, unitDmg, unitXp, THREAT, threatHp, threatDmg, heartArmor, respawnFor,
   type ItemKind, type MonsterKind, type Role, type TomeKind,
 } from "../../../shared/constants";
 import { ringField, WATER } from "../../../shared/dungeon";
@@ -96,7 +96,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   grid: Grid | null = null;
   dungeon: Dungeon | null = null;
-  journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0, downsAt: [] as [number, number, number, string][], manaFull: 0 };
+  journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0, downsAt: [] as [number, number, number, string][], manaFull: 0, hunts: 0 };
   deathAt = new Map<Player, { x: number; y: number }>();   // lieu de la dernière mort (temps de marche pour y revenir)
   walkBack = new Map<Player, { x: number; y: number; t: number }>();   // journal de partie (vision : mesurer les 45 %)
   story: { t: number; k: string; text: string }[] = [];   // récit de la partie (vision I17)
@@ -153,6 +153,11 @@ export class DungeonRoom extends Room<{ state: GameState }> {
   vaults = new Map<string, Set<string>>();                      // coffre à clé → ses gardiens
   natives = new Set<string>();
   nativeT = 0;
+  /** Menace (11/12) : × PV appliqué aux monstres en jeu, mana débordée en réserve pour la traque, temps depuis la dernière traque. */
+  threatMult = 1;
+  huntBank = 0;
+  noHunt = false;
+  huntGap = 0;
   nativeTarget = 0;
   testCalm = false;
   hintAt = new Map<string, number>();
@@ -319,6 +324,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (typeof m?.bossHp === "number" && this.bossAlive()) this.state.monsters.get(this.bossId)!.hp = m.bossHp;
       if (m?.tp) this.state.players.forEach((p) => { if (p.role === "hero") { p.x = m.tp.x; p.y = m.tp.y; p.vx = 0; p.vy = 0; } });
       if (typeof m?.heroHp === "number") this.state.players.forEach((p) => { if (p.role === "hero" && p.alive) p.hp = Math.min(p.maxHp, m.heroHp); });
+      if (typeof m?.hunt === "boolean") this.noHunt = !m.hunt;   // tests : couper la traque (11/12)
       if (m?.kill) this.state.players.forEach((p, id) => { if (p.role === "hero" && p.alive) { p.invuln = 0; p.dashT = 0; this.damageHero(id, p, 99999, 0, 0, 0); } });
       if (m?.orb && isNum(m.orb.x) && isNum(m.orb.y)) { const pk = new Pickup(); pk.kind = "orb"; pk.x = m.orb.x; pk.y = m.orb.y; this.state.pickups.set(this.newId("p"), pk); }
       if (typeof m?.drop === "number" && isNum(m.x) && isNum(m.y)) this.dropGear(m.x, m.y, this.gear(Math.max(0, Math.min(LEG, m.drop)), 5, m.slot ?? "weapon", m.cls));
@@ -651,7 +657,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     s.dmTalents.clear(); s.dmChoices.clear(); s.dmPicks = 0; s.possessed = false; s.possessId = "";
     s.dmKos = 0; s.dmRenown = 0;
     this.stats = newStats();
-    this.journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0, downsAt: [] as [number, number, number, string][], manaFull: 0 }; this.deathAt.clear(); this.walkBack.clear();
+    this.journal = { curve: [] as number[], levers: [] as number[], downs: [] as number[], sample: 0, deathsBy: {} as Record<string, number>, at5: null as null | { lairs: number; levels: number[] }, equips: 0, walkBack: [] as number[], dmUsed: new Set<string>(), dmAssault: 0, downsAt: [] as [number, number, number, string][], manaFull: 0, hunts: 0 }; this.deathAt.clear(); this.walkBack.clear();
     this.story = []; this.risers = []; this.herseTiles.clear(); this.herseOrig.clear();
     this.siegeUsed.clear();
     s.annexes.clear(); s.herses.clear(); s.rg.siege.clear(); s.rg.siegeT = 0; s.rg.siegeStep = 0; s.rg.heartShield = 0; s.rg.collapse = 0;
@@ -694,6 +700,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     if (st.gold > 0) { st.mana = Math.min(st.manaMax, st.mana + st.gold * GAME.goldToMana); this.broadcast("fx", { t: "savings", v: Math.round(st.gold * GAME.goldToMana) }); st.gold = 0; }
     this.state.phase = "run";
     this.state.timer = this.state.runTime;
+    this.threatMult = 1; this.huntBank = 0; this.huntGap = THREAT.hunt.gap;
     this.elapsed = 0;
     const s = this.state;
     s.dark = 0; s.cdDark = 0; s.cdCurse = 0; s.cdFreeze = 0; s.cdGust = 0; s.cdChamp = 0; s.cdThrow = 0; s.cdOrder0 = 0; s.cdOrder1 = 0; s.cdOrder2 = 0;
@@ -846,7 +853,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         sc.native = true;
         if (isChamp(k)) {
           const mo = s.monsters.get(id)!;
-          mo.hp = mo.maxHp = Math.round(MONSTERS[k].hp * KEYS.champHp * (1 + CHAMP.hpPerExtraHero * (nh - 1)));
+          mo.hp = mo.maxHp = Math.round(MONSTERS[k].hp * KEYS.champHp * (1 + CHAMP.hpPerExtraHero * (nh - 1)) * this.threatHpOf(k));
           sc.champ = true; sc.spT = 2; sc.raiseT = 4; sc.hits = new Set();
         }
         ids.add(id);
@@ -995,7 +1002,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         walkBack: this.journal.walkBack, dmUsed: [...this.journal.dmUsed].sort(), dmAssault: this.journal.dmAssault,
         // confort (10/12) : lieux des K.O., temps de recherche de chaque levier, mana pleine inutilisée
         downsAt: this.journal.downsAt, leverGaps: this.journal.levers.map((t, i, a) => t - (i ? a[i - 1] : 0)),
-        manaFull: Math.round(this.journal.manaFull), manaFullPct: Math.round((100 * this.journal.manaFull) / Math.max(1, this.elapsed)),
+        hunts: this.journal.hunts, manaFull: Math.round(this.journal.manaFull), manaFullPct: Math.round((100 * this.journal.manaFull) / Math.max(1, this.elapsed)),
         heroLevels: st.heroes.map((h: any) => h.lvl), gear: [...s.players.values()].filter((p) => p.role === "hero").map((p) => [...p.gear].map((g) => decodeGear(g)?.r ?? -1)),
       };
       fs.appendFileSync(file, JSON.stringify(line) + "\n");
@@ -1802,7 +1809,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const id = this.spawnMonster(k, x, y, false, true);
     const mo = s.monsters.get(id)!;
     const heroes = Math.max(1, this.countRole("hero"));
-    mo.hp = mo.maxHp = Math.round(def.hp * DM_T.monHp(s.dmTalents) * (1 + CHAMP.hpPerExtraHero * (heroes - 1)) * (1 + CHAMP.hpPerDmLevel * (s.dmLevel - 1)) * (s.doctrine === "warlord" ? 1.25 : 1));
+    mo.hp = mo.maxHp = Math.round(def.hp * DM_T.monHp(s.dmTalents) * (1 + CHAMP.hpPerExtraHero * (heroes - 1)) * (1 + CHAMP.hpPerDmLevel * (s.dmLevel - 1)) * (s.doctrine === "warlord" ? 1.25 : 1) * this.threatHpOf(k));
     const sc = this.ms.get(id)!;
     sc.champ = true; sc.spT = 2; sc.raiseT = 4; sc.hits = new Set();
     this.stats.dm.champs++;
@@ -2099,7 +2106,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     mo.kind = kind; mo.x = x; mo.y = y; mo.st = MST.MOVE;
     // niveau d'unité (08/12) : les monstres du Maître suivent le niveau de leur espèce, pas les habitants du donjon
     mo.lv = owned && isUnitKind(kind) ? (this.state.rg.units.get(kind) ?? 1) : 0;
-    mo.hp = mo.maxHp = isBoss(kind) ? def.hp : Math.round(def.hp * DM_T.monHp(this.state.dmTalents) * (this.state.doctrine === "necro" && kind !== "lair" ? 0.9 : 1) * (mo.lv ? unitHp(mo.lv) : 1));
+    mo.hp = mo.maxHp = isBoss(kind) ? def.hp : Math.round(def.hp * DM_T.monHp(this.state.dmTalents) * (this.state.doctrine === "necro" && kind !== "lair" ? 0.9 : 1) * (mo.lv ? unitHp(mo.lv) : 1) * this.threatHpOf(kind));
     this.state.monsters.set(id, mo);
     this.ms.set(id, { aggro, kbx: 0, kby: 0, stun: aggro ? 0.6 : 0, atkCd: 0.5, lock: 0 });
     if (!quiet) this.broadcast("fx", { t: "spawn", x, y, k: kind });
@@ -2133,7 +2140,12 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         }
         // Le Maître panique (et se renforce) quand le cœur passe sous la moitié
         const panic = s.heart.hp < s.heart.maxHp * 0.5 ? GAME.panicRegen : 1;
-        s.mana = Math.min(s.manaMax, s.mana + manaRegenAt(this.elapsed / s.runTime) * this.manaMult * panic * DM_T.regen(s.dmTalents) * dt);
+        {
+          const m0 = s.mana + manaRegenAt(this.elapsed / s.runTime) * this.manaMult * panic * DM_T.regen(s.dmTalents) * dt;
+          // menace (11/12) : ce qui déborde n'est plus perdu, le donjon le garde pour sa traque
+          if (m0 > s.manaMax) this.huntBank += m0 - s.manaMax;
+          s.mana = Math.min(s.manaMax, m0);
+        }
         // journal : temps passé par le Maître à mana pleine (de la mana perdue faute de la dépenser)
         if (s.mana >= s.manaMax - 0.5) this.journal.manaFull += dt;
         this.dmXp(DM_PROG.xpPassive * dt);
@@ -2161,6 +2173,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.updateInvasion(dt);
         this.updateSiege(dt);
         this.updateTides(dt);
+        this.updateThreat(dt);
         this.updateAnnexes(dt);
         this.updateHerses(dt);
         this.updateSecrets(dt);
@@ -2361,6 +2374,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
       if (this.elapsed - this.shieldFx > 0.35) { this.shieldFx = this.elapsed; this.broadcast("fx", { t: "shield", x: s.heart.x, y: s.heart.y }); }
       return;
     }
+    dmg /= heartArmor(this.avgHeroLv());   // menace (11/12) : le cœur s'endurcit avec le niveau des héros
     this.dmXp(Math.min(dmg, s.heart.hp) * DM_PROG.xpHeart);
     if (s.players.get(by)?.role === "hero") heroStat(this.stats, by).heart += Math.min(dmg, s.heart.hp);
     s.heart.hp = Math.max(0, s.heart.hp - dmg);
@@ -2384,7 +2398,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     const heroes = Math.max(1, this.countRole("hero"));
     const id = this.spawnMonster(kind, x, y, true);
     const b = s.monsters.get(id)!;
-    b.hp = b.maxHp = Math.round(MONSTERS[kind].hp * (1 + BOSS.hpPerExtraHero * (heroes - 1)) * DM_T.bossHp(s.dmTalents));
+    b.hp = b.maxHp = Math.round(MONSTERS[kind].hp * (1 + BOSS.hpPerExtraHero * (heroes - 1)) * DM_T.bossHp(s.dmTalents) * threatHp(this.avgHeroLv()));
     const sc = this.ms.get(id)!;
     sc.stun = 0; sc.atkCd = 1.5; sc.hits = new Set(); sc.blinkCd = 2; sc.webCd = 2;
     sc.summonT = kind === "lich" ? LICH.summonEvery : kind === "spider" ? SPIDER.broodEvery : BOSS.summonEvery;
@@ -3052,7 +3066,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
         this.broadcast("fx", { t: "phoenix", id, x: p.x, y: p.y });
         return true;
       }
-      p.hp = 0; p.alive = false; p.respawn = p.role === "ally" ? 2.5 : HERO.respawn;
+      p.hp = 0; p.alive = false; p.respawn = p.role === "ally" ? 2.5 : respawnFor(p.level);
       p.kbx = 0; p.kby = 0; p.vx = 0; p.vy = 0; p.dashT = 0; p.cursed = 0; p.frozen = 0; p.held = 0;
       this.broadcast("fx", { t: "down", id, x: p.x, y: p.y });
       if (p.role === "hero") this.broadcast("feed", { k: "ko", n: p.name, s: src, x: Math.round(p.x), y: Math.round(p.y) });
@@ -4283,7 +4297,69 @@ export class DungeonRoom extends Room<{ state: GameState }> {
 
   dmCost(c: number) { return Math.round(c * DM_T.cost(this.state.dmTalents)); }
 
-  monDmg(m: Monster, base: number) { return base * DM_T.monDmg(this.state.dmTalents) * (m.elite ? ELITE.dmg : 1) * (m.cry > 0 ? WARCRY.dmg : 1) * (m.lv ? unitDmg(m.lv) : 1); }
+  monDmg(m: Monster, base: number) { return base * DM_T.monDmg(this.state.dmTalents) * (m.elite ? ELITE.dmg : 1) * (m.cry > 0 ? WARCRY.dmg : 1) * (m.lv ? unitDmg(m.lv) : 1) * threatDmg(this.avgHeroLv()); }
+  /** Menace (11/12) : les monstres en jeu suivent le niveau moyen des héros ; la mana débordée lâche une traque. */
+  updateThreat(dt: number) {
+    const s = this.state, t = threatHp(this.avgHeroLv());
+    if (Math.abs(t - this.threatMult) > 0.005) {
+      const r = t / this.threatMult;
+      this.threatMult = t;
+      s.monsters.forEach((m) => {
+        if (this.threatHpOf(m.kind as MonsterKind) === 1) return;
+        m.maxHp = Math.round(m.maxHp * r); m.hp = Math.min(m.maxHp, m.hp * r);
+      });
+    }
+    this.huntGap -= dt;
+    if (this.testCalm || this.noHunt || this.huntBank < THREAT.hunt.mana || this.huntGap > 0) return;
+    if (s.monsters.size >= GAME.maxMonsters - 8) return;
+    if (this.releaseHunt()) { this.huntBank -= THREAT.hunt.mana; this.huntGap = THREAT.hunt.gap; }
+    else this.huntGap = 3;   // pas de salle libre : on réessaie bientôt
+  }
+
+  /** Traque : une meute surgit dans une salle hors de vue, assez près d'un héros, et le prend en chasse. */
+  releaseHunt() {
+    const s = this.state, d = this.dungeon!, g = this.grid!;
+    const heroes: Player[] = [];
+    s.players.forEach((p) => { if (p.role === "hero" && p.alive) heroes.push(p); });
+    if (!heroes.length) return false;
+    const prey = heroes[Math.floor(Math.random() * heroes.length)];
+    const H = THREAT.hunt;
+    const rooms = d.rooms.map((r, i) => ({ r, i, c: roomCenter(r) })).filter(({ i, c }) => {
+      if (i === d.entrance || (!this.gatesOpen && i === d.heartRoom)) return false;
+      if (!g.isFloor(c.tx, c.ty)) return false;
+      const x = (c.tx + 0.5) * TILE, y = (c.ty + 0.5) * TILE;
+      for (const h of heroes) if (Math.hypot(h.x - x, h.y - y) < H.from) return false;
+      const dp = Math.hypot(prey.x - x, prey.y - y);
+      return dp <= H.to && !lineOfSight(g, prey.x, prey.y, x, y);
+    });
+    if (!rooms.length) return false;
+    const c = rooms[Math.floor(Math.random() * rooms.length)].c;
+    const kinds: MonsterKind[] = [...H.pack];
+    for (let i = 1; i < heroes.length; i++) kinds.push(i % 2 ? "grunt" : "brute");
+    kinds.forEach((k, i) => {
+      const a = (i / kinds.length) * Math.PI * 2 + Math.random();
+      let x = (c.tx + 0.5) * TILE + Math.cos(a) * 30, y = (c.ty + 0.5) * TILE + Math.sin(a) * 30;
+      if (g.circleHitsWall(x, y, MONSTERS[k].radius) || !g.isFloorAt(x, y)) { x = (c.tx + 0.5) * TILE; y = (c.ty + 0.5) * TILE; }
+      this.spawnMonster(k, x, y, true, true, true);
+    });
+    const at = { x: Math.round((c.tx + 0.5) * TILE), y: Math.round((c.ty + 0.5) * TILE) };
+    this.broadcast("feed", { k: "hunt", n: prey.name, v: kinds.length, ...at });
+    this.broadcast("fx", { t: "rumble" });
+    this.journal.hunts++;
+    return true;
+  }
+
+  /** Niveau moyen des héros (menace du 11/12 : les monstres suivent). */
+  avgHeroLv() {
+    let n = 0, t = 0;
+    this.state.players.forEach((p) => { if (p.role === "hero") { n++; t += p.level; } });
+    return n ? t / n : 1;
+  }
+  /** PV × selon la menace, pour un monstre qui vient d'apparaître (ni repaire, ni pillard, ni porteur, ni Main). */
+  threatHpOf(kind: MonsterKind) {
+    if (kind === "lair" || kind === "scout" || kind === "goblin" || kind === "hand" || isBoss(kind)) return 1;
+    return threatHp(this.avgHeroLv());
+  }
 
   dmXp(v: number) {
     const s = this.state;
@@ -4748,7 +4824,7 @@ export class DungeonRoom extends Room<{ state: GameState }> {
     this.broadcast("fx", { t: "pulse", x: heart.x, y: heart.y });
     for (const [id, p] of near) {
       const a = Math.atan2(p.y - heart.y, p.x - heart.x);
-      this.damageHero(id, p, GAME.heartPulseDmg, Math.cos(a), Math.sin(a), GAME.heartPulseKnock, "Onde du cœur");
+      this.damageHero(id, p, GAME.heartPulseDmg * threatDmg(this.avgHeroLv()), Math.cos(a), Math.sin(a), GAME.heartPulseKnock, "Onde du cœur");
     }
   }
 }
