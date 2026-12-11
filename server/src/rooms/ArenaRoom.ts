@@ -182,7 +182,11 @@ export class ArenaRoom extends DungeonRoom {
     const dealt = this.hurt(oid, o, v, kx, ky, knock, by, src || weaponOf(a.cls));
     const fs = this.fstat.get(by);
     if (fs) fs.dmg += dealt;
-    if (dealt > 0) this.clients.find((c) => c.sessionId === by)?.send("fx", { t: "hitmark", v: Math.round(dealt), k: o.hp <= 0 ? 1 : 0, h: heavy ? 1 : 0 });
+    if (dealt > 0) this.clients.find((c) => c.sessionId === by)?.send("fx", {
+      t: "hitmark", v: Math.round(dealt), k: o.hp <= 0 ? 1 : 0, h: heavy ? 1 : 0, m: melee ? 1 : 0,
+      // où et dans quel sens : le client fait réagir la cible, gicler les éclats et secouer la caméra (11/12)
+      id: oid, x: Math.round(o.x), y: Math.round(o.y), kx: Math.round(kx * 100) / 100, ky: Math.round(ky * 100) / 100,
+    });
   }
 
   /** Applique des dégâts à un héros (bouclier, puis armure, puis PV). Renvoie les PV réellement retirés. */

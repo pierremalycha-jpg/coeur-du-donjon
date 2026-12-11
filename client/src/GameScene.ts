@@ -1427,6 +1427,27 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Vrai si un point est visible par l'équipe des héros (pour le joueur héros). */
+  /**
+   * Deathmatch : notre coup a touché un autre héros (retours du 11/12 : « on n'a pas la sensation de frapper »).
+   * Hitstop, à-coup de caméra, giclée dans le sens du coup, réaction de la cible, impact sonore en couches.
+   */
+  arenaHit(m: any) {
+    if (this.role !== "hero") return;
+    const heavy = !!m.h || !!m.k, melee = !!m.m;
+    if (m.x !== undefined) this.fps.onHitConfirm(heavy, m.x, m.y - 10, m.kx ?? 0, m.ky ?? 0, true);
+    if (m.k) this.fps.onKillConfirm(true);
+    const hv: any = this.heroes.get(m.id);
+    if (hv) { hv.hitAt = this.time.now; hv.hitKx = m.kx ?? 0; hv.hitKy = m.ky ?? 0; hv.hitCrit = heavy; }
+    // la lame s'efface, l'impact passe devant : coup sourd + corps, craquement sur un coup lourd
+    if (melee) duckSwish();
+    playPan("thud", heavy ? 1 : 0.85);
+    playPan("impactBody", heavy ? 1 : 0.85);
+    if (heavy) playPan("crunch", 0.9, 0, 15);
+    if (m.k) playPan("killMe", 0.9, 0, 40);
+    this.hitStopUntil = this.time.now + (heavy ? 110 : 70);
+    this.shake(heavy ? 120 : 60, heavy ? 0.005 : 0.002);
+  }
+
   heroCanSee(x: number, y: number) {
     if (this.role !== "hero") return true;
     let ok = false;

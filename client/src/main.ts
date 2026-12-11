@@ -751,6 +751,7 @@ function banner(html: string, ms = 2200, icon = "") {
 
 function onFx(m: any) {
   faceFx(m, room?.sessionId, room?.state.players.get(room.sessionId));
+  if (m.t === "hitmark") scene.arenaHit(m);
   if (arenaFx(m, room?.sessionId ?? "")) return;
   if (m.t === "go") {
     banner("Les portes du donjon s'ouvrent !<small>Détruisez le cœur avant la fin du temps</small>", 2200, "ic-time");
