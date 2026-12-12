@@ -344,7 +344,7 @@ export const HERO_PROJ = {
 };
 
 export type MonsterKind = "grunt" | "archer" | "brute" | "necro" | "boss" | "lich" | "spider" | "spiderling" | "mimic" | "scout" | "lair"
-  | "warlord" | "bonelord" | "blackknight" | "hand" | "goblin";
+  | "warlord" | "bonelord" | "blackknight" | "hand" | "goblin" | "shade";
 export interface MonsterDef {
   name: string; hp: number; speed: number; radius: number; dmg: number;
   range: number; windup: number; recover: number; xp: number;
@@ -360,6 +360,8 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
   // Boss : jamais posé par le Maître, il se réveille quand le cœur tombe à 50 %
   boss: { name: "Gardien du cœur", hp: 2200, speed: 70, radius: 24, dmg: 30, range: 58, windup: 0.85, recover: 0.8, xp: 300, cost: 0, prepCost: 0, knock: 620, aggro: 99 * TILE },
   lich: { name: "Liche", hp: 1000, speed: 62, radius: 18, dmg: 14, range: 8 * TILE, windup: 0.8, recover: 0.55, xp: 300, cost: 0, prepCost: 0, knock: 160, aggro: 99 * TILE },
+  // L'Ombre (11/12) : boss traqueur qui voit dans le noir ; son ultime « Nuit noire » la fait surgir, pilotée par le Maître (voir NIGHT)
+  shade: { name: "L'Ombre", hp: 1500, speed: 105, radius: 16, dmg: 22, range: 40, windup: 0.35, recover: 0.45, xp: 300, cost: 0, prepCost: 0, knock: 300, aggro: 99 * TILE },
   spider: { name: "Reine araignée", hp: 1600, speed: 96, radius: 22, dmg: 24, range: 40, windup: 0.5, recover: 0.6, xp: 300, cost: 0, prepCost: 0, knock: 420, aggro: 99 * TILE },
   // petite araignée pondue par la Reine (jamais posée par le Maître)
   spiderling: { name: "Araignée", hp: 16, speed: 150, radius: 8, dmg: 6, range: 18, windup: 0.3, recover: 0.5, xp: 8, cost: 0, prepCost: 0, knock: 80, aggro: 12 * TILE },
@@ -394,7 +396,7 @@ export const BOSS = {
  * Ordres du Maître au boss réveillé (3 par boss) : mana, recharge, nom.
  * 0 = attaque vers le point visé, 1 = mouvement/contrôle, 2 = invocation.
  */
-export const BOSS_ORDERS: Record<"boss" | "lich" | "spider", { name: string; desc: string; cost: number; cd: number }[]> = {
+export const BOSS_ORDERS: Record<"boss" | "lich" | "spider" | "shade", { name: string; desc: string; cost: number; cd: number }[]> = {
   boss: [
     { name: "Charge", desc: "Fonce vers le point visé", cost: 15, cd: 7 },
     { name: "Onde de choc", desc: "Repousse tout autour de lui", cost: 20, cd: 11 },
@@ -410,6 +412,11 @@ export const BOSS_ORDERS: Record<"boss" | "lich" | "spider", { name: string; des
     { name: "Toile", desc: "Crache une toile au point visé", cost: 15, cd: 6 },
     { name: "Couvée", desc: "Pond 4 araignées", cost: 30, cd: 16 },
   ],
+  shade: [
+    { name: "Bond", desc: "Bondit sur le point visé", cost: 15, cd: 6 },
+    { name: "Hurlement", desc: "Repousse tout autour d'elle", cost: 20, cd: 11 },
+    { name: "Ombres", desc: "Fait surgir 3 squelettes", cost: 30, cd: 18 },
+  ],
 };
 export const BOSS_ORDER_RANGE = 10 * TILE;
 
@@ -417,7 +424,7 @@ export const BOSS_ORDER_RANGE = 10 * TILE;
 export const BATK = { SLAM: 0, CHARGE: 1, NOVA: 2, VOLLEY: 3, BLINK: 4, LEAP: 5, WEB: 6, QUAKE: 7, RAISE: 8 } as const;
 
 /** Les boss que le Maître peut choisir (un seul se réveille par partie). */
-export const BOSS_KINDS = ["boss", "lich", "spider"] as const;
+export const BOSS_KINDS = ["boss", "lich", "spider", "shade"] as const;
 export type BossKind = (typeof BOSS_KINDS)[number];
 export const isBoss = (k: string): k is BossKind => (BOSS_KINDS as readonly string[]).includes(k);
 /** Monstres que le Maître peut faire apparaître lui-même. */
@@ -426,6 +433,34 @@ export const BOSS_INFO: Record<BossKind, { short: string; desc: string }> = {
   boss: { short: "Gardien", desc: "Colosse de mêlée : coup de masse, charge, onde de choc en rage." },
   lich: { short: "Liche", desc: "Mage à distance : salves d'âmes, se téléporte si on l'approche, relève des squelettes." },
   spider: { short: "Reine", desc: "Bondit sur les héros, crache des toiles qui ralentissent, pond des araignées." },
+  shade: { short: "Ombre", desc: "Traqueuse qui voit dans le noir. Donne l'ultime Nuit noire (I) : le donjon s'éteint et tu la pilotes pour chasser les héros." },
+};
+
+/**
+ * Nuit noire (11/12, demande de Pierre) : ultime du Maître qui a choisi L'Ombre comme boss.
+ * Le donjon plonge dans un noir presque complet ; l'Ombre surgit au point visé et le Maître la pilote
+ * (griffes au clic gauche, bond au clic droit). Elle voit dans le noir, les héros presque plus.
+ * Contre-jeu : annonce avant la nuit, souffle et grognement audibles, yeux qui luisent, dégâts réduits
+ * sur un héros entouré de ses alliés (le héros isolé est la proie), coup de pied qui l'étourdit, nuit
+ * qui s'achève si on la blesse assez (elle fuit), coût et recharge élevés.
+ */
+export const NIGHT = {
+  cost: 100, cd: 120, cdDead: 180,   // réglages de l'agent d'équilibrage (11/12)
+  firstAt: 75,              // s après l'ouverture des portes avant la première nuit
+  warn: 1.6,                // s d'annonce (les torches vacillent) avant le noir
+  dur: 16,                  // s de nuit
+  vision: 0.30,             // vision des héros × (≈ 2 cases : on voit tout juste l'Ombre armer sa griffe)
+  lanternVision: 0.45,      // … avec la Lanterne
+  minDist: 6 * TILE,        // l'Ombre surgit hors de portée immédiate des héros
+  hp: 600, hpPerExtraHero: 0.5,   // un duo niveau 15 la repousse en ~11 s sur 16 : une nuit sur deux
+  speed: 205,               // plus vive que tous les héros : on ne la distance pas, on lui fait face
+  claw: { windup: 0.35, cd: 0.75, reach: 42, halfArc: 0.95, dmg: 14, knock: 260, recover: 0.25 },
+  alone: { r: 3.5 * TILE, mult: 1.6, grouped: 0.6 },   // proie isolée ×1,8 ; héros épaulé ×0,7
+  pounce: { windup: 0.4, cd: 4.5, dist: 4.5 * TILE, time: 0.3, dmg: 10, knock: 520 },
+  kickStun: 1.2,            // un coup de pied l'étourdit (et annule son attaque)
+  bossDmg: 1.25,            // le boss éveillé incarné de nuit frappe plus fort
+  breath: 1.3,              // s entre deux souffles audibles
+  xp: 18,                   // XP du Maître par coup qui porte
 };
 
 export const LICH = {
@@ -677,8 +712,9 @@ export const MERCHANT = {
 };
 
 /** Rayon de vision des héros selon les Ténèbres (dark = temps restant) et la Lanterne. */
-export const visionNow = (dark: number, lantern = false) =>
-  GAME.heroVision * (lantern ? RELIC.lanternVision : 1) * (dark > 0 ? (lantern ? RELIC.lanternDark : SPELLS.dark.vision) : 1);
+export const visionNow = (dark: number, lantern = false, night = 0) =>
+  GAME.heroVision * (lantern ? RELIC.lanternVision : 1) * (night > 0 ? (lantern ? NIGHT.lanternVision : NIGHT.vision)
+    : dark > 0 ? (lantern ? RELIC.lanternDark : SPELLS.dark.vision) : 1);
 /** Distance minimale d'apparition : plus courte quand les héros sont dans le noir, plus longue avec la Lanterne. */
 export const spawnMinDistNow = (dark: number, lantern = false) =>
   Math.max(4 * TILE, GAME.spawnMinDist * visionNow(dark, lantern) / GAME.heroVision);

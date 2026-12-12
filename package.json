@@ -40,7 +40,8 @@
     "test:progression": "tsx tools/test-progression.ts",
     "test:confort": "tsx tools/test-confort.ts",
     "test:deathmatch": "tsx tools/test-deathmatch.ts",
-    "journal": "tsx tools/journal.ts"
+    "journal": "tsx tools/journal.ts",
+    "test:nuit": "tsx tools/test-nuit.ts"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",

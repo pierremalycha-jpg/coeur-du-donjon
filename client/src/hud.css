@@ -381,3 +381,6 @@ body:not([data-screen="game"]) #tip, body[data-phase="lobby"] #tip { display: no
 #hh-face[data-face="dead"] .face-pic { filter: grayscale(.85) brightness(.6); }
 body.low-hp[data-role="hero"] #hh-face .face-pic { box-shadow: inset 0 0 0 2px #000, inset 0 0 0 3px #c02040, inset 0 0 18px rgba(255, 30, 50, .45); }
 body.cursed[data-role="hero"] #hh-face .face-pic { box-shadow: inset 0 0 0 2px #000, inset 0 0 0 3px #b060ff, inset 0 0 18px rgba(176, 96, 255, .5); }
+
+/* Nuit noire (11/12) : le Maître voit par les yeux de l'Ombre, son interface habituelle s'efface */
+body.stalk #dm-hud, body.stalk #top, body.stalk #team, body.stalk #minimap, body.stalk #boss-bar, body.stalk #dm-hint, body.stalk .fps-guide, body.stalk #dm-arrows, body.stalk #vig-possess { display: none !important; }

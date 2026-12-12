@@ -8,7 +8,7 @@ import type { Room } from "@colyseus/sdk";
 import {
   ARROW, BATK, BOSS, CLASSES, GAME, HERO, HERO_COLORS, INPUT_DT, INPUT_BUFFER, LICH, MONSTERS, MST, ROOMS, SPIDER, TILE, TRAPS, TST, atkCdFor, auraRadius, classOf, isBoss,
   holyRadius, meleeReach, novaRadius, whirlRadius, SPELLS, spawnMinDistNow, FLAMES, type MonsterKind, type SpellKind, type TrapKind,
-  ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, KICK, GIANT_HAND, isBiome, type Biome, type TomeKind,
+  ITEMS, RELIC, TOME, TOMES, BOSS_ORDERS, BOSS_ORDER_RANGE, DM_T, POSSESS, HAND, MIMIC, KICK, GIANT_HAND, NIGHT, isBiome, type Biome, type TomeKind,
   INVASION, ASSAULT, packSize, LAIR, LAIR_KINDS, LAIR_ROMAN, lairTier, WELL, UNIT_ROMAN,
   CHAMP, CHAMP_IDS, CHAMP_INFO, CRATE, champMax, isChamp, type ChampKind,
   ANNEX, ANNEX_IDS, type AnnexKind, HERSE, DOCTRINES, DOCTRINE_IDS, isDoctrine, SIEGE, type SiegeKind, TRIAL,
@@ -43,7 +43,7 @@ const ART_DM_K = 1.35;
 const HEART_LIFT = 26;
 
 /** Outil du Maître. « move » = piège tenu par la main (id du piège saisi). */
-export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave" | "champ" | "throw" | "annex" | "herse" | "hand"; k: string; label: string; key: string; id?: string }
+export interface Tool { a: "lair" | "trap" | "spell" | "order" | "move" | "mimic" | "wave" | "champ" | "throw" | "annex" | "herse" | "hand" | "night"; k: string; label: string; key: string; id?: string }
 export const TOOLS: Tool[] = [
   { a: "lair", k: "grunt", label: "Ossuaire", key: "1" },
   { a: "lair", k: "archer", label: "Nid d'archers", key: "2" },
@@ -71,10 +71,13 @@ export const TOOLS: Tool[] = [
   { a: "spell", k: "warcry", label: SPELLS.warcry.name, key: "j" },
   // Main du Maître (08/12) : elle descend dans le donjon et le Maître la pilote (gifles, saisie des héros)
   { a: "hand", k: "hand", label: "Main du Maître", key: "u" },
+  // Nuit noire (11/12) : ultime de L'Ombre, seulement si c'est le boss choisi
+  { a: "night", k: "night", label: "Nuit noire", key: "i" },
 ];
 /** Pouvoirs du grimoire du Maître (les autres sont cachés). */
 export const buildOf = (s: any): string[] => s?.rg?.build?.length ? [...s.rg.build] : defaultBuild(s?.doctrine ?? "necro");
 export const toolAllowed = (t: Tool, s: any) => {
+  if (t.a === "night") return s?.bossKind === "shade";
   if (t.a !== "spell") return true;
   const d = isDoctrine(s?.doctrine) ? DOCTRINES[s.doctrine as keyof typeof DOCTRINES] : null;
   const excl = DOCTRINE_IDS.flatMap((k) => DOCTRINES[k].spells);
@@ -99,7 +102,7 @@ export const orderCd = (s: any, k: string): number => s[`cdOrder${k}`] ?? 0;
 /** Boss réveillé (ou null). */
 export function bossOf(s: any): any {
   let b: any = null;
-  s?.monsters?.forEach((m: any) => { if (isBoss(m.kind)) b = m; });
+  s?.monsters?.forEach((m: any) => { if (isBoss(m.kind) && !(m.kind === "shade" && m.life > 0)) b = m; });   // l'Ombre d'une Nuit noire n'est pas le boss
   return b;
 }
 /** Champions du Maître en jeu. */
@@ -132,6 +135,7 @@ export function toolCost(t: Tool, prep: boolean, bossKind = "boss", tal?: any, n
   if (t.a === "champ") return Math.round((prep ? CHAMP.prepCost : CHAMP.cost) * DM_T.cost(tal));
   if (t.a === "throw") return CRATE.cost;
   if (t.a === "hand") return GIANT_HAND.cost;
+  if (t.a === "night") return NIGHT.cost;
   if (t.a === "mimic") return Math.round((prep ? MIMIC.prepCost : MIMIC.cost) * DM_T.cost(tal));
   if (t.a === "order") return Math.round(BOSS_ORDERS[(isBoss(bossKind) ? bossKind : "boss")][Number(t.k)].cost);
   const def = t.a === "lair" ? LAIR_KINDS[t.k as keyof typeof LAIR_KINDS] : TRAPS[t.k as TrapKind];
@@ -556,6 +560,16 @@ export class GameScene extends Phaser.Scene {
     const id = b ? s.possessId : undefined;
     const v = id ? this.monsters.get(id) : undefined;
     if (!b || !v) return;
+    if (this.fps.active && this.fps.stalk) {
+      // Nuit noire : le Maître voit par les yeux de l'Ombre (ZQSD relatif au regard, souris pour tourner)
+      const inp = this.fps.input(dt);
+      this.binAcc += dt;
+      if (this.binAcc >= 1 / 30) {
+        this.binAcc = 0;
+        this.room!.send("bin", { mx: inp.mx, my: inp.my, a: inp.held ? 1 : 0, g: this.fps.btnRight && this.fps.locked ? 1 : 0, r: inp.aim });
+      }
+      return;
+    }
     const k = this.keys;
     const mx = (k.d.isDown || k.right.isDown ? 1 : 0) - (k.a.isDown || k.q.isDown || k.left.isDown ? 1 : 0);
     const my = (k.s.isDown || k.down.isDown ? 1 : 0) - (k.w.isDown || k.z.isDown || k.up.isDown ? 1 : 0);
@@ -1223,13 +1237,17 @@ export class GameScene extends Phaser.Scene {
     else if (!this.possessed) this.updateFreeCamera(dt);
 
     const wv = this.cameras.main.worldView;
-    if (this.fps.active) setListener(this.pred.x, this.pred.y, this.fps.yaw);
+    const stalkM = this.fps.active && this.fps.stalk ? this.monsters.get(s.possessId) : undefined;
+    if (stalkM) setListener(stalkM.rx, stalkM.ry, this.fps.yaw);
+    else if (this.fps.active) setListener(this.pred.x, this.pred.y, this.fps.yaw);
     else setListener(wv.centerX, wv.centerY);
     const lantern = !!meP?.relics?.includes?.("lantern");
-    const targetK = (lantern ? RELIC.lanternVision : 1) * (s.dark > 0 ? (lantern ? RELIC.lanternDark : SPELLS.dark.vision) : 1);
+    const night = (s.rg?.night ?? 0) > 0;
+    const targetK = (lantern ? RELIC.lanternVision : 1) * (night ? (lantern ? NIGHT.lanternVision : NIGHT.vision) : s.dark > 0 ? (lantern ? RELIC.lanternDark : SPELLS.dark.vision) : 1);
     this.visionK += (targetK - this.visionK) * lerpK(dt, 3);
     this.heroCanSeeR = GAME.heroVision * this.visionK * 0.92;
     this.updateSounds(dt);
+    this.shadeBreath(dt);
 
     this.syncHeroes(dt);
     this.syncMonsters(dt);
@@ -2750,8 +2768,26 @@ export class GameScene extends Phaser.Scene {
   private lightKey = "";
   private lightVeil?: Phaser.GameObjects.Image;
   private lightSeen = "";
+  /** Souffle de l'Ombre pendant la Nuit noire : les héros l'entendent approcher (de plus en plus fort, placé en stéréo). */
+  private breathT = 0;
+  shadeBreath(dt: number) {
+    const s = this.state;
+    if (!s || (s.rg?.night ?? 0) <= 0 || this.role !== "hero") return;
+    this.breathT -= dt;
+    if (this.breathT > 0) return;
+    this.breathT = NIGHT.breath * (0.85 + Math.random() * 0.3);
+    s.monsters.forEach((m: any, id: string) => {
+      if (m.kind !== "shade") return;
+      const v = this.monsters.get(id), x = v ? v.rx : m.x, y = v ? v.ry : m.y;
+      const d = Math.hypot(x - this.pred.x, y - this.pred.y);
+      const k = Math.max(0, 1 - d / (12 * TILE));
+      if (k > 0.02) play("shadeBreath", { x, y }, 0.4 + 1.6 * k * k);
+    });
+  }
   /** Ténèbres du Maître, lissées (0 → 1) : les torches s'éteignent vite et se rallument plus doucement. */
   darkK = 0;
+  /** Nuit noire (ultime de L'Ombre), lissée 0 → 1 : presque plus rien ne se voit côté héros. */
+  nightK = 0;
   private hudH = 0; private hudHAt = -1e9;
   /** Feux du lieu : torches et braseros (soufflés par les Ténèbres), cristaux et champignons (lueurs naturelles). */
   torchList(): TorchLight[] {
@@ -2779,12 +2815,15 @@ export class GameScene extends Phaser.Scene {
   updateLighting(dt: number) {
     const to = (this.state?.dark ?? 0) > 0 ? 1 : 0;
     this.darkK += Math.max(-dt / DARK.fade, Math.min(dt / (DARK.fade * 0.5), to - this.darkK));
-    if (this.fxp) this.fxp.toon.dark = this.darkK;
+    const nTo = (this.state?.rg?.night ?? 0) > 0 ? 1 : 0;
+    this.nightK += Math.max(-dt / DARK.fade, Math.min(dt / 0.6, nTo - this.nightK));
+    if (this.fxp) this.fxp.toon.dark = Math.min(1, this.darkK + 0.4 * this.nightK);
     const lf = this.mapKey ? this.lighting() : undefined;
     if (!lf || this.fps.active) { this.lightVeil?.setVisible(false); return; }
     lf.beginFrame();
     lf.bake(1 - this.darkK * (1 - DARK.torchLeft));
-    const amb = Math.round((1 - DARK.dmDim * this.darkK) * 50) / 50;
+    // Nuit noire : la vue du Maître s'assombrit nettement (les héros, eux, n'y voient presque plus rien)
+    const amb = Math.round((1 - DARK.dmDim * this.darkK) * (1 - 0.4 * this.nightK) * 50) / 50;
     const seen = `${lf.version}:${amb}`;
     const key = "lightveil";
     let tex = this.textures.exists(key) ? this.textures.get(key) as Phaser.Textures.CanvasTexture : null;
@@ -3203,6 +3242,19 @@ export class GameScene extends Phaser.Scene {
       if (this.entrance && tileInRect(Math.floor(x / TILE), Math.floor(y / TILE), this.entrance, 1)) return "Interdit dans la salle d'entrée.";
       return s.mana < GIANT_HAND.cost ? "Pas assez de mana." : null;
     }
+    if (this.tool.a === "night") {
+      if (s.phase !== "run") return "La nuit attendra l'ouverture des portes.";
+      if ((s.rg?.night ?? 0) > 0 || (s.rg?.nightW ?? 0) > 0) return "La nuit est déjà tombée.";
+      if ((s.rg?.cdNight ?? 0) > 0) return `L'Ombre reprend des forces (${Math.ceil(s.rg.cdNight)} s).`;
+      if (s.mana < NIGHT.cost) return "Pas assez de mana.";
+      const b = bossOf(s);
+      if (b?.kind === "shade") return null;   // l'Ombre éveillée : c'est elle que tu incarnes
+      if (!g.isFloor(Math.floor(x / TILE), Math.floor(y / TILE)) || g.circleHitsWall(x, y, MONSTERS.shade.radius)) return "Il faut viser un sol dégagé.";
+      if (this.entrance && tileInRect(Math.floor(x / TILE), Math.floor(y / TILE), this.entrance, 1)) return "Interdit dans la salle d'entrée.";
+      let near = Infinity;
+      s.players.forEach((p: any) => { if ((p.role === "hero" || p.role === "ally") && p.alive) near = Math.min(near, Math.hypot(p.x - x, p.y - y)); });
+      return near < NIGHT.minDist ? "Trop près des héros : l'Ombre surgit à l'écart, puis traque." : null;
+    }
     if (this.tool.a === "champ") {
       const max = champMax(s.dmLevel) + (s.doctrine === "warlord" ? 1 : 0);
       if (champCount(s) >= max) return `Pas plus de ${max} champion${max > 1 ? "s" : ""} à la fois${max < 3 ? " (monte de niveau pour en avoir plus)" : ""}.`;
@@ -3386,7 +3438,7 @@ export class GameScene extends Phaser.Scene {
     if (t.a === "throw") { this.tool = null; this.onToolChange(null); return; }   // la caisse est partie (pas de « drop »)
     // un sort = un clic ; un piège déplacé est reposé. Maj tenue : on garde en main ce qui se pose en série (mimique, meute, nid, herse…)
     const keep = (p.event as MouseEvent | undefined)?.shiftKey && (t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || t.a === "herse");
-    if (!keep && (t.a === "spell" || t.a === "hand" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || (t.a === "herse" && s.phase === "run"))) this.setTool(null);
+    if (!keep && (t.a === "spell" || t.a === "hand" || t.a === "night" || t.a === "order" || t.a === "move" || t.a === "mimic" || t.a === "wave" || t.a === "champ" || t.a === "annex" || (t.a === "herse" && s.phase === "run"))) this.setTool(null);
   }
 
   // ── Effets (messages "fx" du serveur) ────────────────────────
@@ -4404,6 +4456,31 @@ export class GameScene extends Phaser.Scene {
         play("fall", m, 0.9);
         break;
       case "handdrop": this.handDescend(m.x, m.y, m.d); break;
+      // ── Nuit noire (11/12) ──
+      case "nightwarn":
+        play("nightFall", undefined, 1);
+        if (isHero) { this.shake(500, 0.004); this.flash(400, 0, 0, 0); }
+        break;
+      case "night":
+        if (m.on) { play("roar", undefined, 0.5); if (isHero) this.shake(300, 0.006); }
+        else play("release", undefined, 0.8);
+        break;
+      case "shadewind": play("shadeGrowl", m, 1.2); break;
+      case "shadeclaw":
+        playFx(this, "slash", m.x + Math.cos(m.r) * 26, m.y + Math.sin(m.r) * 26, { size: 64, alpha: 0.9, rot: m.r + 1.6 });
+        play(m.n > 0 ? "crunch" : "swing", m, 1);
+        break;
+      case "shadeleap": play("charge", m, 0.9); break;
+      case "shadedaze":
+        this.burst(m.x, m.y - 10, 0xfff0a0, 12, 140);
+        this.floatText(m.x, m.y - 40, "Étourdie !", "#fff0a0", 17, 1000);
+        play("block", m, 1);
+        break;
+      case "shadeout":
+        this.implode(m.x, m.y, 80, 0x302040, 500);
+        this.burst(m.x, m.y, 0x120c18, 18, 160);
+        play("release", m, 0.7);
+        break;
       case "handland":
         playFx(this, "shockwave", m.x, m.y, { size: m.r * 2 * 64 / 112, alpha: 0.6, depth: 5 });
         this.ring(m.x, m.y, m.r, 0x9a6cff, 420);

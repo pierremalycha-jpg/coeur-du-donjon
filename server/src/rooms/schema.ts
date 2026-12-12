@@ -209,6 +209,9 @@ export const Reign = schema({
   go: t.float32().default(0),              // salon : s avant le lancement (tout le monde est prêt), 0 = pas de compte à rebours
   keys: t.uint8().default(0),              // clés en poche des héros (une ouvre la porte scellée d'un levier)
   cdHand: t.float32().default(0),          // recharge de la Main du Maître
+  night: t.float32().default(0),           // s de Nuit noire restantes (ultime de L'Ombre)
+  nightW: t.float32().default(0),          // s d'annonce avant que la nuit tombe
+  cdNight: t.float32().default(0),         // recharge de la Nuit noire
   units: t.map("uint8"),                   // niveau des unités du Maître par espèce (absent = 1)
   chokes: t.string().default(""),          // seuils à herse « tx,ty;… » (milieux, en tuiles), désignés par le générateur
 }, "Reign");
